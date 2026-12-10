@@ -127,6 +127,12 @@ static void gd_show(int g, const char *why) {
 extern "C" void menu_guide_open(int g) { if (g >= 0 && g <= GD_PANEL) InterlockedExchange(&g_gd_req, g); }
 static int guide_asked(void) { return g_gd_req >= 0; }
 static int g_iv_row;                                    /* (GD_PANEL) the link chosen */
+static int g_iv_autocopy; static char g_iv_newest[200];  /* (owner: "a copy button, easy") a link just asked: copied when it comes */
+static void iv_copy(const char *link, const char *why) {
+    ImGui::SetClipboardText(link);
+    menu_toast("Enlace copiado: pégalo en WhatsApp por privado a tu amigo (Ctrl+V).", 5000);
+    printf("menu: invite: link copied (%s)\n", why); fflush(stdout);
+}
 static int iv_panel_tick(uint64_t down);
 static void draw_iv_panel(void);
 static const char *iv_flag_path(const char *name) {     /* config\club_<name>.txt: a one-time notice was shown */
@@ -260,14 +266,18 @@ static int iv_panel_tick(uint64_t down) {
     if ((down & BIT(B_UP)) && g_iv_row > 0) g_iv_row--;
     if ((down & BIT(B_DOWN)) && g_iv_row + 1 < s->ninv) g_iv_row++;
     if (down & BIT(B_A)) {
-        if (s->inv_known && s->inv_can) { net_shop_op(NET_SH_INVITE, 0, ""); g_iv_row = 0; printf("menu: invite: a new link asked%c", 10); fflush(stdout); }
+        if (s->inv_known && s->inv_can) {
+            net_shop_op(NET_SH_INVITE, 0, ""); g_iv_row = 0; g_iv_autocopy = 1;
+            snprintf(g_iv_newest, sizeof g_iv_newest, "%s", s->ninv ? s->inv[0].link : "");
+            printf("menu: invite: a new link asked%c", 10); fflush(stdout);
+        }
         else menu_toast(s->inv_why[0] ? s->inv_why : "Todavía no puedes invitar.", 4000);
     }
-    if ((down & BIT(B_X)) && s->ninv && s->inv[g_iv_row].state == 0) {
-        ImGui::SetClipboardText(s->inv[g_iv_row].link);
-        menu_toast("Enlace copiado: pégalo en WhatsApp por privado a tu amigo.", 4000);
-        printf("menu: invite: link %d copied%c", g_iv_row, 10); fflush(stdout);
+    if (g_iv_autocopy && s->ninv && s->inv[0].state == 0 && strcmp(s->inv[0].link, g_iv_newest)) {      /* the new link: copied at once */
+        g_iv_autocopy = 0; g_iv_row = 0; iv_copy(s->inv[0].link, "new link");
     }
+    if (g_iv_autocopy && !s->pending && s->msg[0] && s->ninv && !strcmp(s->inv[0].link, g_iv_newest)) g_iv_autocopy = 0;      /* (refused: no new one) */
+    if ((down & BIT(B_X)) && s->ninv && s->inv[g_iv_row].state == 0) iv_copy(s->inv[g_iv_row].link, "X");
     if (down & BIT(B_B)) gd_show(-1, "B (invite panel)");
     return 1;
 }
@@ -332,11 +342,21 @@ static void draw_iv_panel(void) {
             hs_text(dl, g, ls, ImVec2(x0, y), c, row);
             y += rh;
         }
-        if (s->ninv && s->inv[g_iv_row].state == 0) {    /* the chosen link itself */
-            char fit[220]; hs_fit(fit, sizeof fit, f, H * 0.022f, pw * 0.9f, s->inv[g_iv_row].link);
-            hs_text(dl, f, H * 0.022f, ImVec2(x0, py + ph - H * 0.11f), dim, fit);
+        if (s->ninv && s->inv[g_iv_row].state == 0) {    /* the chosen link itself, and a big COPY button (X, or a click) */
+            float ly = py + ph - H * 0.155f, lz = H * 0.022f;
+            char fit[220]; hs_fit(fit, sizeof fit, f, lz, pw * 0.9f, s->inv[g_iv_row].link);
+            dl->AddRectFilled(ImVec2(x0 - lz * 0.4f, ly - lz * 0.3f), ImVec2(x0 + hs_w(f, lz, fit) + lz * 0.4f, ly + lz * 1.3f), IM_COL32(0, 0, 0, 140), lz * 0.3f);
+            hs_text(dl, f, lz, ImVec2(x0, ly), white, fit);
+            const char *cp = "COPIAR ENLACE";
+            float bz = H * 0.034f, bw = hs_w(g, bz, cp) + bz * 2.2f, bh = bz * 1.7f, bx0 = x0, by0 = ly + lz * 1.8f;
+            ImVec2 a(bx0, by0), b(bx0 + bw, by0 + bh); ImVec2 m = ImGui::GetIO().MousePos;
+            int hover = m.x >= a.x && m.x <= b.x && m.y >= a.y && m.y <= b.y;
+            dl->AddRectFilled(a, b, hover ? IM_COL32(255, 225, 120, 255) : gold, bh * 0.3f);
+            hs_text(dl, g, bz, ImVec2(bx0 + bz * 1.1f, by0 + (bh - bz) * 0.5f), IM_COL32(30, 20, 0, 255), cp);
+            hs_text(dl, f, H * 0.022f, ImVec2(b.x + bz * 0.6f, by0 + (bh - H * 0.022f) * 0.5f), dim, "X o clic  ·  se copia solo al crearlo");
+            if (hover && ImGui::IsMouseClicked(0)) iv_copy(s->inv[g_iv_row].link, "click");
         }
-        if (!s->inv_can && s->inv_why[0]) { char fit[200]; hs_fit(fit, sizeof fit, g, H * 0.024f, pw * 0.9f, s->inv_why); hs_text(dl, g, H * 0.024f, ImVec2(x0, py + ph - H * 0.075f), orange, fit); }
+        if (!s->inv_can && s->inv_why[0]) { char fit[200]; hs_fit(fit, sizeof fit, g, H * 0.024f, pw * 0.9f, s->inv_why); hs_text(dl, g, H * 0.024f, ImVec2((W - hs_w(g, H * 0.024f, fit)) * 0.5f, py + ph + H * 0.075f), orange, fit); }      /* (under the panel: the COPY button is inside) */
     }
     if (s->msg[0]) { char fit[200]; hs_fit(fit, sizeof fit, g, H * 0.026f, W * 0.9f, s->msg); hs_text(dl, g, H * 0.026f, ImVec2((W - hs_w(g, H * 0.026f, fit)) * 0.5f, py + ph + H * 0.03f), gold, fit); }
     if (s->pending) hs_spinner(dl, ImVec2(px + pw - H * 0.04f, py + H * 0.04f), H * 0.016f, gold);

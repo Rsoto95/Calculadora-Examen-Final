@@ -1894,6 +1894,16 @@ static void sec_online(void) {
         if (ImGui::Button("Invite a friend to the club (+500 SotoCoins each)##invite")) { menu_guide_open(3); set_open(0); }      /* (2026-12-10) the invite panel */
         ImGui::SameLine();
         if (ImGui::Button("Invitations: how it works##gdinv")) { menu_guide_open(2); set_open(0); }
+        {   static NetShop iv; static ULONGLONG at; ULONGLONG now = GetTickCount64();      /* (owner: "a copy button") my links, each with Copy */
+            if (now - at > 1000) { net_shop_get(&iv); at = now; }
+            for (int i = 0; i < iv.ninv && i < 6; i++) {
+                if (iv.inv[i].state != 0) continue;
+                ImGui::PushID(i);
+                if (ImGui::Button("Copy link")) { ImGui::SetClipboardText(iv.inv[i].link); menu_toast("Enlace copiado: pégalo en WhatsApp por privado a tu amigo (Ctrl+V).", 5000); }
+                ImGui::SameLine(); ImGui::TextDisabled("%.60s...", iv.inv[i].link);
+                ImGui::PopID();
+            }
+        }
     }
     if (menu_online_mode_closed()) {      /* (2026-12-06) the Online mode is closed: rivals are found in the Ranked Room */
         ImGui::Separator();
