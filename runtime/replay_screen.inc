@@ -240,7 +240,9 @@ static void rs_list_local(const char *why) {            /* no server: this PC's 
     snprintf(g_rs_msg, sizeof g_rs_msg, "%s: the replays kept on this PC (%d).", why, g_rs_n);
     printf("menu: replays: %s: this PC's own files (%d)\n", why, g_rs_n); fflush(stdout);
 }
+#include "shop_screen.inc"                       /* (2026-12-10) the SHOP and LOCKER tabs (L / R) */
 static void rs_show(int on, const char *why) {
+    if (on) g_ss_tab = SS_REPLAYS;
     if (on == (g_rs_open != 0)) return;
     InterlockedExchange(&g_rs_open, on ? 1 : 0);
     InterlockedExchange(&g_guard, 1);                    /* (closing: nothing reaches the game until every button is up) */
@@ -347,6 +349,7 @@ static int replay_screen_tick(uint64_t b, uint64_t down) {
     }
     if (!g_rs_open) return 0;
     if (g_open) { rs_show(0, "F1 opened"); return 0; }
+    if (g_ss_tab && !g_rs_q_busy) return shop_screen_tick(b, down);      /* (2026-12-10) the SHOP / LOCKER tabs */
     LONG qd = InterlockedExchange(&g_rs_q_done, 0);
     if (qd == 1) {
         if (g_rs_q_for) snprintf(g_rf_vs, sizeof g_rf_vs, "%s", g_rs_q_new); else snprintf(g_rs_q, sizeof g_rs_q, "%s", g_rs_q_new);
@@ -387,6 +390,7 @@ static int replay_screen_tick(uint64_t b, uint64_t down) {
         if (down & BIT(B_B)) { g_rs_state = 0; g_rs_msg[0] = 0; }
         return 1;
     }
+    if (ss_tab_keys(down)) return 1;                     /* (2026-12-10) L / R: the SHOP / LOCKER tabs */
     int rows = g_rs_n + (g_rs_more ? 1 : 0);
     if (rows) {
         if (down & BIT(B_UP)) g_rs_row = (g_rs_row + rows - 1) % rows;
@@ -578,12 +582,14 @@ static void draw_replay_filters(ImDrawList *dl, ImFont *f, float W, float H) {
 static void draw_replay_screen(void) {
     draw_replay_bar();
     if (!g_rs_open) return;
+    if (g_ss_tab) { draw_shop_screen(); return; }      /* (2026-12-10) */
     ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = ImGui::GetForegroundDrawList(); ImFont *f = ImGui::GetFont();
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), amber = IM_COL32(255, 205, 60, 255), gold = IM_COL32(255, 191, 64, 255),
                 panel = IM_COL32(30, 28, 62, 235), edge = IM_COL32(110, 96, 200, 255), sel_fill = IM_COL32(120, 70, 215, 255);
     hs_background(dl, W, H);
     hs_text_outline(dl, f, H * 0.07f, ImVec2(W * 0.035f, H * 0.04f), white, IM_COL32(110, 0, 10, 255), "REPLAYS");
+    if (!g_rf_open) ss_draw_tabs(dl, f, W, H);          /* (2026-12-10) L / R: SHOP, LOCKER */
     {   char t[260], s[200]; rf_summary(s, sizeof s);      /* (2026-12-07) the filters in use */
         if (s[0]) snprintf(t, sizeof t, "Filters: %s", s); else snprintf(t, sizeof t, "%s", g_rs_local ? "The fights kept on this PC" : "Every online fight of the group, newest first");
         char fit[260]; hs_fit(fit, sizeof fit, f, H * 0.028f, W * 0.93f, t);
@@ -637,6 +643,7 @@ static void draw_replay_screen(void) {
         hs_button(dl, f, bs, &bx, by, "A", "Watch");
         hs_button(dl, f, bs, &bx, by, "X", rf_active() ? "Filters (on)" : "Filters");
         hs_button(dl, f, bs, &bx, by, "Y", "Search a player");
+        hs_button(dl, f, bs, &bx, by, "L/R", "Shop");
         hs_button(dl, f, bs, &bx, by, "B", "Back");
     }
     if (g_rs_state == 2 || (g_rs_state == 1 && !g_rs_n)) hs_spinner(dl, ImVec2(W * 0.5f, H * 0.8f), H * 0.02f, gold);

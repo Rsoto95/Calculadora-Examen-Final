@@ -32,8 +32,48 @@ static const char *stage_file(const char *id) {
     if (!strcmp(id, "battle_field_s")) return "battlefields";
     return id;
 }
+#ifdef _WIN32
+#include <wincodec.h>
+static const GUID k_art_clsid_wic = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};      /* CLSID_WICImagingFactory */
+static const GUID k_art_iid_wic = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};        /* IID_IWICImagingFactory */
+static const GUID k_art_rgba = {0xf5c7ad2d, 0x6a8d, 0x43dd, {0xa7, 0xa8, 0xa2, 0x99, 0x35, 0x26, 0x1a, 0xe9}};          /* GUID_WICPixelFormat32bppRGBA */
+static unsigned char *art_wic(const char *path, int *w, int *h) {      /* (shop) a jpg / png file -> RGBA, by Windows' own decoder */
+    wchar_t wp[MAX_PATH]; if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wp, MAX_PATH)) return NULL;
+    IWICImagingFactory *fac = NULL; IWICBitmapDecoder *dec = NULL; IWICBitmapFrameDecode *fr = NULL; IWICFormatConverter *cv = NULL;
+    unsigned char *px = NULL; UINT W = 0, H = 0;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (SUCCEEDED(CoCreateInstance(&k_art_clsid_wic, NULL, CLSCTX_INPROC_SERVER, &k_art_iid_wic, (void **)&fac))
+        && SUCCEEDED(fac->lpVtbl->CreateDecoderFromFilename(fac, wp, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec))
+        && SUCCEEDED(dec->lpVtbl->GetFrame(dec, 0, &fr)) && SUCCEEDED(fac->lpVtbl->CreateFormatConverter(fac, &cv))
+        && SUCCEEDED(cv->lpVtbl->Initialize(cv, (IWICBitmapSource *)fr, &k_art_rgba, WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom))
+        && SUCCEEDED(cv->lpVtbl->GetSize(cv, &W, &H)) && W && H && W <= 2048 && H <= 2048 && (px = (unsigned char *)malloc((size_t)W * H * 4))) {
+        if (FAILED(cv->lpVtbl->CopyPixels(cv, NULL, W * 4, W * H * 4, px))) { free(px); px = NULL; }
+    }
+    if (cv) cv->lpVtbl->Release(cv);
+    if (fr) fr->lpVtbl->Release(fr);
+    if (dec) dec->lpVtbl->Release(dec);
+    if (fac) fac->lpVtbl->Release(fac);
+    *w = (int)W; *h = (int)H;
+    return px;
+}
+#endif
 static int art_load(Art *a) {
     char p[160];
+    if (a->kind == ART_SKIN) {                          /* (2026-12-10) <exe folder>/skins/thumbs/<id>.jpg */
+#ifdef _WIN32
+        char path[MAX_PATH + 64]; DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
+        while (n && path[n - 1] != '\\' && path[n - 1] != '/') n--;
+        if (!n) return 0;
+        snprintf(path + n, sizeof path - n, "skins\\thumbs\\%s.jpg", a->id);
+        int w = 0, h = 0; unsigned char *px = art_wic(path, &w, &h);
+        if (!px) return 0;
+        px = rgba_shrink(px, &w, &h, 384, 216);
+        a->rgba = px; a->w = w; a->h = h;
+        return 1;
+#else
+        return 0;
+#endif
+    }
     if (a->kind == ART_OURS) {                          /* (2026-12-08) <exe folder>/<id>.rgba */
         char path[MAX_PATH + 64]; DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
         while (n && path[n - 1] != '\\' && path[n - 1] != '/') n--;
@@ -81,7 +121,7 @@ static DWORD WINAPI art_thread(void *arg) {
         LeaveCriticalSection(&g_lock);
         if (!job) { WaitForSingleObject(g_wake, 2000); continue; }
         if (art_load(job)) { InterlockedExchange(&job->state, A_DECODED); InterlockedIncrement(&g_loaded); }
-        else { InterlockedExchange(&job->state, A_MISSING); InterlockedIncrement(&g_missing); printf("hall art: no picture for %s (%s)\n", job->id, job->kind == ART_STAGE ? "stage" : "fighter"); }
+        else { InterlockedExchange(&job->state, A_MISSING); InterlockedIncrement(&g_missing); printf("hall art: no picture for %s (%s)\n", job->id, job->kind == ART_STAGE ? "stage" : job->kind == ART_SKIN ? "skin" : "fighter"); }
         int queued = 0;
         EnterCriticalSection(&g_lock);
         for (int i = 0; i < g_nart; i++) if (g_art[i].state == A_QUEUED) queued++;

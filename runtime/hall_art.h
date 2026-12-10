@@ -13,6 +13,8 @@ enum {
     ART_STAGE = 2,      /* stage picture (stage_2: 512x256) */
     ART_OURS = 3,       /* (2026-12-08) a picture of ours beside the exe: <id>.rgba ("RGBA", u32 width, u32 height, the pixels;
                          * media/, copied there by setup.py / run.py): the owner's logo (sotosmash_logo) */
+    ART_SKIN = 4,       /* (2026-12-10, shop) a skin's picture: <exe folder>\skins\thumbs\<id>.jpg (net_shop.inc; Windows' WIC decodes it;
+                         * ask only once the file is there: net_skin_thumb) */
     ART_KINDS
 };
 /* the texture id to draw (>= 2) once the picture is uploaded; 0 = not yet (asked for now) or none. Render thread. */

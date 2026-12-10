@@ -1,0 +1,206 @@
+/* shop_screen.inc - (2026-12-10, owner: "una tienda de skins con SotoCoins") THE SHOP and THE LOCKER: two tabs beside REPLAYS
+ * (the Ranked Room's Y), L / R go from one to the other. Included by replay_screen.inc (the same hs_* helpers, its g_rs_open:
+ * the three tabs are one screen). The data: net_shop.inc (NetShop, the skins' files); the lobby: tools/net/shop.py.
+ *   SHOP     this week's skins (a new list every Monday): the picture, its name and author (the credit, always), the fighter,
+ *            the price. A: buy (asked first); the skin downloads by itself. Y: the author's page in the browser.
+ *   LOCKER   the skins this player owns: A puts it on its fighter (A again: the normal colours). One skin per fighter. It shows
+ *            in every match: in the Ranked Room the rival sees it too once its file came (a skin only changes what is drawn).
+ *   B: back to the Ranked Room. */
+enum { SS_REPLAYS = 0, SS_SHOP, SS_LOCKER, SS_TABS };
+static int g_ss_tab;                                    /* the tab shown (g_rs_open) */
+static int g_ss_row[SS_TABS];
+static int g_ss_ask_buy;                                /* the item asked about (0: no question) */
+static NetShop g_ss;                                    /* (render / tick threads: the menu's) the last state */
+static const char *ss_fighter_name(const char *f) {
+    for (int i = 0; i < HALL_FIGHTERS; i++) if (!strcmp(k_hall_fighters[i].id, f)) return k_hall_fighters[i].name;
+    if (!strcmp(f, "popo") || !strcmp(f, "nana")) return "Ice Climbers";
+    if (!strcmp(f, "eflame")) return "Pyra"; if (!strcmp(f, "elight")) return "Mythra";
+    return f;
+}
+static const char *ss_fighter_art(const char *f) {      /* the fighter's picture id (k_hall_fighters) */
+    for (int i = 0; i < HALL_FIGHTERS; i++) if (!strcmp(k_hall_fighters[i].id, f)) return k_hall_fighters[i].id;
+    if (!strcmp(f, "popo") || !strcmp(f, "nana")) return "ice_climber";
+    if (!strcmp(f, "eflame")) return "element"; if (!strcmp(f, "elight")) return "element";
+    return f;
+}
+static ImU32 ss_rarity_col(const char *r) {
+    if (!strcmp(r, "legendaria")) return IM_COL32(255, 191, 64, 255);
+    if (!strcmp(r, "epica")) return IM_COL32(200, 120, 255, 255);
+    if (!strcmp(r, "rara")) return IM_COL32(90, 170, 255, 255);
+    return IM_COL32(190, 195, 210, 255);
+}
+static const char *ss_rarity_name(const char *r) {
+    return !strcmp(r, "legendaria") ? "Legendary" : !strcmp(r, "epica") ? "Epic" : !strcmp(r, "rara") ? "Rare" : "Common";
+}
+static int ss_rows(const NetShop *s, int tab, int *idx, int most) {     /* the items of a tab: indexes into s->items */
+    int n = 0;
+    for (int i = 0; i < s->n && n < most; i++) if (tab == SS_SHOP ? s->items[i].in_week : s->items[i].owned) idx[n++] = i;
+    return n;
+}
+static uint32_t ss_equipped(const NetShop *s, const char *fighter) {
+    for (int i = 0; i < s->neq; i++) if (!strcmp(s->eq[i].fighter, fighter)) return s->eq[i].id;
+    return 0;
+}
+static void ss_show(int tab, const char *why) {
+    g_ss_tab = tab; g_ss_ask_buy = 0;
+    if (tab) net_shop_watch();
+    printf("menu: %s tab (%s)\n", tab == SS_SHOP ? "shop" : tab == SS_LOCKER ? "locker" : "replays", why); fflush(stdout);
+}
+static void ss_open_link(const char *url) {
+    if (strncmp(url, "https://", 8)) return;
+#ifdef _WIN32
+    ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+#else
+    char cmd[300]; int ok = 1; for (const char *q = url; *q; q++) if (!isalnum((unsigned char)*q) && !strchr(":/._-?=&%#", *q)) ok = 0;
+    if (ok) { snprintf(cmd, sizeof cmd, "xdg-open '%s' >/dev/null 2>&1 &", url); if (system(cmd)) {} }
+#endif
+    printf("menu: shop: opened %s\n", url); fflush(stdout);
+}
+/* L / R on any of the three tabs (the Replays list: only when nothing else is open there) */
+static int ss_tab_keys(uint64_t down) {
+    int d = (down & BIT(B_R)) ? 1 : (down & BIT(B_L)) ? -1 : 0;
+    if (!d) return 0;
+    ss_show((g_ss_tab + d + SS_TABS) % SS_TABS, d > 0 ? "R" : "L");
+    return 1;
+}
+static int shop_screen_tick(uint64_t b, uint64_t down) {      /* (g_rs_open, g_ss_tab != 0) */
+    (void)b;
+    net_shop_watch();
+    net_shop_get(&g_ss);
+    if (g_ss_ask_buy) {                                  /* "buy it?" A yes, B no */
+        if (down & BIT(B_A)) { net_shop_op(NET_SH_BUY, (uint32_t)g_ss_ask_buy, ""); printf("menu: shop: buy item %d\n", g_ss_ask_buy); fflush(stdout); g_ss_ask_buy = 0; }
+        else if (down & BIT(B_B)) g_ss_ask_buy = 0;
+        return 1;
+    }
+    if (ss_tab_keys(down)) return 1;
+    int idx[NET_SHOP_ITEMS], n = ss_rows(&g_ss, g_ss_tab, idx, NET_SHOP_ITEMS), *row = &g_ss_row[g_ss_tab];
+    if (n) {
+        if (down & BIT(B_UP)) *row = (*row + n - 1) % n;
+        if (down & BIT(B_DOWN)) *row = (*row + 1) % n;
+        if (*row >= n) *row = n - 1;
+    }
+    const NetShopItem *it = n ? &g_ss.items[idx[*row]] : NULL;
+    if ((down & BIT(B_A)) && it && !g_ss.pending) {
+        if (g_ss_tab == SS_SHOP && !it->owned) g_ss_ask_buy = (int)it->id;
+        else if (g_ss_tab == SS_SHOP && it->owned) { g_ss_tab = SS_LOCKER; for (int k = 0, m = 0; k < g_ss.n; k++) if (g_ss.items[k].owned) { if (g_ss.items[k].id == it->id) g_ss_row[SS_LOCKER] = m; m++; } }
+        else if (g_ss_tab == SS_LOCKER) {
+            int on = ss_equipped(&g_ss, it->fighter) == it->id;
+            net_shop_op(NET_SH_EQUIP, on ? 0 : it->id, it->fighter);
+            printf("menu: locker: %s %d on %s\n", on ? "took off" : "put on", (int)it->id, it->fighter); fflush(stdout);
+            if (!on && net_skin_status(it->id, NULL) == 0) net_skin_fetch(it->id, it->size, it->sha);
+        }
+    }
+    if ((down & BIT(B_Y)) && it && it->link[0]) ss_open_link(it->link);
+    if (down & BIT(B_B)) {
+        rs_show(0, "B in the shop");
+        g_ss_tab = SS_REPLAYS;
+        NetHall h; net_hall_get(&h);
+        if (h.known && h.status == NET_HALL_IN) hall_screen_show(1, "back from the shop");
+    }
+    return 1;
+}
+static void ss_draw_tabs(ImDrawList *dl, ImFont *f, float W, float H) {      /* "L  REPLAYS  SHOP  LOCKER  R" over every tab */
+    static const char *const names[SS_TABS] = {"REPLAYS", "SHOP", "LOCKER"};
+    float s = H * 0.03f, x = W * 0.42f, y = H * 0.055f;
+    hs_text(dl, f, s * 0.8f, ImVec2(x, y + s * 0.1f), IM_COL32(160, 165, 185, 255), "L");
+    x += hs_w(f, s, "L") + W * 0.015f;
+    for (int i = 0; i < SS_TABS; i++) {
+        float w = hs_w(f, s, names[i]);
+        if (i == g_ss_tab) hs_slant(dl, ImVec2(x - W * 0.008f, y - H * 0.006f), ImVec2(x + w + W * 0.008f, y + s + H * 0.006f), H * 0.008f, IM_COL32(120, 70, 215, 255), IM_COL32(80, 40, 160, 255));
+        hs_text(dl, f, s, ImVec2(x, y), i == g_ss_tab ? IM_COL32(255, 255, 255, 255) : IM_COL32(160, 165, 185, 255), names[i]);
+        x += w + W * 0.03f;
+    }
+    hs_text(dl, f, s * 0.8f, ImVec2(x - W * 0.012f, y + s * 0.1f), IM_COL32(160, 165, 185, 255), "R");
+}
+static void draw_shop_screen(void) {
+    ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = ImGui::GetForegroundDrawList(); ImFont *f = ImGui::GetFont();
+    const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), amber = IM_COL32(255, 205, 60, 255), gold = IM_COL32(255, 191, 64, 255),
+                green = IM_COL32(110, 230, 140, 255), panel = IM_COL32(30, 28, 62, 235), edge = IM_COL32(110, 96, 200, 255), sel_fill = IM_COL32(120, 70, 215, 255);
+    hs_background(dl, W, H);
+    hs_text_outline(dl, f, H * 0.07f, ImVec2(W * 0.035f, H * 0.04f), white, IM_COL32(110, 0, 10, 255), g_ss_tab == SS_SHOP ? "SHOP" : "LOCKER");
+    ss_draw_tabs(dl, f, W, H);
+    const NetShop *s = &g_ss;
+    {   char t[200];                                     /* the coins, the week's time left */
+        if (s->known && !s->off[0]) {
+            if (s->held) snprintf(t, sizeof t, "%d SotoCoins   (%d held in a moneymatch)", s->balance, s->held); else snprintf(t, sizeof t, "%d SotoCoins", s->balance);
+            hs_text(dl, f, H * 0.034f, ImVec2(W * 0.965f - hs_w(f, H * 0.034f, t), H * 0.05f), gold, t);
+            if (g_ss_tab == SS_SHOP && s->week[0]) {
+                int d = s->week_left / 86400, hh = s->week_left % 86400 / 3600;
+                snprintf(t, sizeof t, "New skins in %d d %d h", d, hh);
+                hs_text(dl, f, H * 0.024f, ImVec2(W * 0.965f - hs_w(f, H * 0.024f, t), H * 0.095f), dim, t);
+            }
+        }
+        const char *sub = g_ss_tab == SS_SHOP ? "This week's skins. Buy with SotoCoins: 1000 every month, more by winning moneymatches."
+                                              : "Your skins. A: put it on its fighter (A again: normal colours). Your rival sees it too.";
+        hs_text(dl, f, H * 0.026f, ImVec2(W * 0.035f, H * 0.125f), dim, sub);
+    }
+    int idx[NET_SHOP_ITEMS], n = ss_rows(s, g_ss_tab, idx, NET_SHOP_ITEMS), row = g_ss_row[g_ss_tab];
+    const float lx = W * 0.035f, lw = W * 0.93f, rh = H * 0.092f, gap = H * 0.008f, top = H * 0.175f;
+    int show = 7, first = row >= show - 1 ? row - (show - 2) : 0;
+    if (first > n - show) first = n - show > 0 ? n - show : 0;
+    for (int v = 0; v < show && first + v < n; v++) {
+        int i = first + v, sel = row == i;
+        const NetShopItem *it = &s->items[idx[i]];
+        float y = top + v * (rh + gap);
+        hs_slant(dl, ImVec2(lx, y), ImVec2(lx + lw, y + rh), H * 0.012f, sel ? sel_fill : panel, sel ? IM_COL32(80, 40, 160, 255) : IM_COL32(20, 18, 44, 235));
+        hs_slant_edge(dl, ImVec2(lx, y), ImVec2(lx + lw, y + rh), H * 0.012f, sel ? white : edge, sel ? H * 0.004f : H * 0.0015f);
+        float ph = rh * 0.86f, pw = ph * 16.0f / 9.0f, px = lx + lw * 0.015f, py = y + (rh - ph) * 0.5f;
+        char tp[MAX_PATH], tid[24]; snprintf(tid, sizeof tid, "%u", it->id);
+        int pic = net_skin_thumb(it->id, tp, sizeof tp) && hs_slant_image(dl, ART_SKIN, tid, ImVec2(px, py), ImVec2(px + pw, py + ph), 0, IM_COL32(255, 255, 255, 255));
+        if (!pic && !hs_slant_image(dl, ART_SQUARE, ss_fighter_art(it->fighter), ImVec2(px + (pw - ph) * 0.5f, py), ImVec2(px + (pw + ph) * 0.5f, py + ph), 0, IM_COL32(255, 255, 255, 255)))
+            dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + ph), IM_COL32(60, 60, 90, 255));
+        float tx = px + pw + lw * 0.015f, fs = H * 0.03f;
+        char nm[80]; hs_fit(nm, sizeof nm, f, fs, lw * 0.45f, it->name);
+        hs_text(dl, f, fs, ImVec2(tx, y + rh * 0.1f), white, nm);
+        char sub[160]; snprintf(sub, sizeof sub, "%s   |   by %s", ss_fighter_name(it->fighter), it->author);
+        char sf[160]; hs_fit(sf, sizeof sf, f, H * 0.021f, lw * 0.5f, sub);
+        hs_text(dl, f, H * 0.021f, ImVec2(tx, y + rh * 0.52f), dim, sf);
+        hs_text(dl, f, H * 0.019f, ImVec2(tx, y + rh * 0.76f), ss_rarity_col(it->rarity), ss_rarity_name(it->rarity));
+        char right[80] = ""; ImU32 rc = white; float done = 0;
+        int st = it->owned ? net_skin_status(it->id, &done) : 0;
+        int on = it->owned && ss_equipped(s, it->fighter) == it->id;
+        if (g_ss_tab == SS_SHOP && !it->owned) { snprintf(right, sizeof right, "%d SotoCoins", it->price); rc = it->price > s->balance ? IM_COL32(255, 110, 100, 255) : gold; }
+        else if (on) { snprintf(right, sizeof right, "ON"); rc = green; }
+        else if (it->owned) { snprintf(right, sizeof right, g_ss_tab == SS_SHOP ? "YOURS" : "Owned"); rc = dim; }
+        hs_text(dl, f, H * 0.03f, ImVec2(lx + lw * 0.985f - hs_w(f, H * 0.03f, right), y + rh * 0.12f), rc, right);
+        if (it->owned) {                                 /* its file on this PC */
+            const char *fs_ = st == 2 ? "On this PC" : st == 1 ? "Downloading..." : st == -1 ? "Download failed: it tries again" : it->on_server ? "Not downloaded yet" : "Coming to the server (a few minutes)";
+            char t[80]; if (st == 1) snprintf(t, sizeof t, "Downloading %d%%", (int)(done * 100)); else snprintf(t, sizeof t, "%s", fs_);
+            hs_text(dl, f, H * 0.02f, ImVec2(lx + lw * 0.985f - hs_w(f, H * 0.02f, t), y + rh * 0.6f), st == 2 ? dim : amber, t);
+            if (st == 1) { float bx0 = lx + lw * 0.78f, bx1 = lx + lw * 0.985f, by = y + rh * 0.86f;
+                dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx1, by + H * 0.006f), IM_COL32(40, 40, 70, 255));
+                dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx0 + (bx1 - bx0) * (done > 1 ? 1 : done), by + H * 0.006f), gold); }
+        }
+    }
+    const char *st = s->msg;
+    if (!s->known) st = "Asking the server for the shop...";
+    else if (s->off[0]) st = s->off;
+    else if (!st[0] && !n) st = g_ss_tab == SS_SHOP ? "This week's skins are on their way: come back in a while." : "No skins yet: buy one in the SHOP tab (R / L).";
+    else if (!st[0] && n && g_ss_row[g_ss_tab] < n) {    /* the credit of the one chosen */
+        static char cr[220]; const NetShopItem *it = &s->items[idx[g_ss_row[g_ss_tab]]];
+        snprintf(cr, sizeof cr, "\"%s\" by %s   %s", it->name, it->author, it->link); st = cr;
+    }
+    if (st[0]) { float z = H * 0.024f; char fit[260]; hs_fit(fit, sizeof fit, f, z, W * 0.93f, st); hs_text(dl, f, z, ImVec2((W - hs_w(f, z, fit)) * 0.5f, H * 0.87f), s->msg[0] ? amber : dim, fit); }
+    dl->AddRectFilledMultiColor(ImVec2(0, H * 0.918f), ImVec2(W, H), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
+    float bx = W * 0.035f, by = H * 0.955f, bs = H * 0.026f;
+    if (g_ss_tab == SS_SHOP) hs_button(dl, f, bs, &bx, by, "A", "Buy");
+    else hs_button(dl, f, bs, &bx, by, "A", "Put on / take off");
+    hs_button(dl, f, bs, &bx, by, "Y", "Author's page");
+    hs_button(dl, f, bs, &bx, by, "L/R", "Tabs");
+    hs_button(dl, f, bs, &bx, by, "B", "Back");
+    if (s->pending || !s->known) hs_spinner(dl, ImVec2(W * 0.5f, H * 0.8f), H * 0.02f, gold);
+    if (g_ss_ask_buy) {                                  /* the question */
+        const NetShopItem *it = NULL; for (int k = 0; k < s->n; k++) if ((int)s->items[k].id == g_ss_ask_buy) it = &s->items[k];
+        float bw = W * 0.5f, bh = H * 0.22f, x0 = (W - bw) * 0.5f, y0 = H * 0.36f;
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 140));
+        hs_slant(dl, ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), H * 0.014f, IM_COL32(40, 30, 90, 250), IM_COL32(20, 14, 50, 250));
+        hs_slant_edge(dl, ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), H * 0.014f, gold, H * 0.003f);
+        char t[200]; snprintf(t, sizeof t, "Buy \"%s\" for %d SotoCoins?", it ? it->name : "?", it ? it->price : 0);
+        char fit[200]; hs_fit(fit, sizeof fit, f, H * 0.032f, bw * 0.92f, t);
+        hs_text(dl, f, H * 0.032f, ImVec2(x0 + (bw - hs_w(f, H * 0.032f, fit)) * 0.5f, y0 + bh * 0.2f), white, fit);
+        snprintf(t, sizeof t, "You have %d. It is yours forever; put it on in the LOCKER.", s->balance);
+        hs_text(dl, f, H * 0.023f, ImVec2(x0 + (bw - hs_w(f, H * 0.023f, t)) * 0.5f, y0 + bh * 0.48f), dim, t);
+        float qx = x0 + bw * 0.3f; hs_button(dl, f, H * 0.026f, &qx, y0 + bh * 0.75f, "A", "Buy"); hs_button(dl, f, H * 0.026f, &qx, y0 + bh * 0.75f, "B", "No");
+    }
+}

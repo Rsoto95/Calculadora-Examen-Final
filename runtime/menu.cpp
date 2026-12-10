@@ -2690,6 +2690,11 @@ static int sec_hall(void) {
 static int g_hs_col, g_hs_row[2];
 static ULONGLONG g_hs_leave_t;
 static int g_hs_ask_leave;
+/* (2026-12-10, owner: moneymatches) A on a free player: a normal challenge or a moneymatch (BO3/BO5, SotoCoins held at its
+ * acceptance, the winner takes both: tools/net/shop.py) */
+static uint32_t g_hs_mm_to;                              /* the player asked about (0: no panel) */
+static int g_hs_mm_row, g_hs_mm_bo = 3, g_hs_mm_coins = 100;
+static ULONGLONG g_hs_mm_hold_t, g_hs_mm_rep_t;
 static void hall_leave_all(const char *code) {          /* (2026-12-05, owner: "leaving the Custom Room clears everything and goes to the main menu") */
     net_hall_op(NET_HALL_LEAVE, 0, "");
     if (rbn_hs_waiting()) { rbn_hs_stop(); printf("menu: hall: the wait for a rival stopped (the game leaves that match)%c", 10); }
@@ -3166,7 +3171,14 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         char u[512]; ct_text(u, sizeof u);
         if (u[0] && g_hall_open && in) { net_hall_chat_say(u); printf("menu: hall screen: chat message sent (%d bytes, typed in the chat box)\n", (int)strlen(u)); fflush(stdout); }
     }
-    if (!g_hall_open) { g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_chat_panel = 0; g_chat_scroll = 0; ct_stop("the room's screen closed"); return; }
+    {   static uint32_t mm_was;                         /* (lobby 3.5) a moneymatch starts: its set's screen (strikes, ready) */
+        if (h.mm_known && h.mm_rival && h.mm_rival != mm_was) {
+            if (g_hall_open) hall_screen_show(0, "a moneymatch starts");
+            menu_tourney_open_now();
+            printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
+        }
+        mm_was = h.mm_known ? h.mm_rival : 0; }
+    if (!g_hall_open) { g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; ct_stop("the room's screen closed"); return; }
     if (InterlockedExchange(&g_chat_fail, 0)) hs_toast("Typing is not possible here: use the quick messages (right stick)", IM_COL32(255, 120, 90, 255));
     if (g_ct_on) {                                       /* typing: the controller's B cancels; nothing else until it ends */
         if (h.from) ct_stop("a challenge came");
@@ -3264,6 +3276,28 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     if (!h.from && chat_req) { ct_start(); return; }      /* (2026-12-09: in the chat box itself) */      /* (2026-12-08) the chat: T writes, the right stick opens the quick messages */
     if (!h.from && (down & (BIT(B_RS_UP) | BIT(B_RS_DOWN)))) { g_chat_scroll += (down & BIT(B_RS_UP)) ? 3 : -3; if (g_chat_scroll < 0) g_chat_scroll = 0; return; }      /* (2026-12-09, owner: "the chat cannot be scrolled") up: older lines */
     if (!h.from && (down & (BIT(B_RS_LEFT) | BIT(B_RS_RIGHT)))) { g_chat_panel = 1; g_chat_row = 1; return; }
+    if (h.mm_known && h.mm_n > 0 && !h.from) {          /* (lobby 3.5) a moneymatch offered to this player: A accept, B decline */
+        g_hs_mm_to = 0;
+        if (down & BIT(B_A)) { net_hall_money(NET_HALL_MONEY_ACCEPT, h.mm_off[0].who, 0, 0); printf("menu: hall screen: moneymatch of %s accepted\n", net_hall_name(&h, h.mm_off[0].who)); fflush(stdout); }
+        else if (down & BIT(B_B)) { net_hall_money(NET_HALL_MONEY_DECLINE, h.mm_off[0].who, 0, 0); printf("menu: hall screen: moneymatch of %s declined\n", net_hall_name(&h, h.mm_off[0].who)); fflush(stdout); }
+        return;
+    }
+    if (g_hs_mm_to && !h.from) {                         /* (lobby 3.5) the challenge panel: normal or moneymatch */
+        int dir = (down & BIT(B_LEFT)) ? -1 : (down & BIT(B_RIGHT)) ? 1 : 0;
+        ULONGLONG t_ = GetTickCount64();
+        if (dir) g_hs_mm_hold_t = g_hs_mm_rep_t = t_;
+        else if ((b & (BIT(B_LEFT) | BIT(B_RIGHT))) && t_ - g_hs_mm_hold_t > 350 && t_ - g_hs_mm_rep_t > 80) { dir = (b & BIT(B_LEFT)) ? -1 : 1; g_hs_mm_rep_t = t_; }
+        if (down & (BIT(B_UP) | BIT(B_DOWN))) g_hs_mm_row = (g_hs_mm_row + ((down & BIT(B_UP)) ? 2 : 1)) % 3;
+        if (dir && g_hs_mm_row == 1) g_hs_mm_bo = g_hs_mm_bo == 3 ? 5 : 3;
+        if (dir && g_hs_mm_row == 2) { g_hs_mm_coins += dir * 50; if (g_hs_mm_coins < 50) g_hs_mm_coins = 50; if (g_hs_mm_coins > 1000) g_hs_mm_coins = 1000;
+                                       if (h.mm_known && g_hs_mm_coins > h.mm_balance) g_hs_mm_coins = h.mm_balance / 50 * 50 < 50 ? 50 : h.mm_balance / 50 * 50; }
+        if (down & BIT(B_A)) {
+            if (g_hs_mm_row == 0) { net_hall_op(NET_HALL_CHALLENGE, g_hs_mm_to, ""); printf("menu: hall screen: %s challenged\n", net_hall_name(&h, g_hs_mm_to)); }
+            else { net_hall_money(NET_HALL_MONEY, g_hs_mm_to, g_hs_mm_bo, g_hs_mm_coins); printf("menu: hall screen: %s challenged to a moneymatch (BO%d, %d)\n", net_hall_name(&h, g_hs_mm_to), g_hs_mm_bo, g_hs_mm_coins); }
+            fflush(stdout); g_hs_mm_to = 0;
+        } else if (down & BIT(B_B)) g_hs_mm_to = 0;
+        return;
+    }
     if (h.from) {                                        /* a challenge to answer: nothing else until it is */
         if (down & BIT(B_A)) { net_hall_op(NET_HALL_ACCEPT, h.from, ""); printf("menu: hall screen: challenge of %s accepted\n", h.from_name); fflush(stdout); }
         else if (down & BIT(B_B)) { net_hall_op(NET_HALL_DECLINE, h.from, ""); printf("menu: hall screen: challenge of %s declined\n", h.from_name); fflush(stdout); }
@@ -3303,6 +3337,8 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             const NetHallMember *m = &h.members[g_hs_row[1]];
             int free_ = m->state == NET_HP_FREE || m->state == NET_HP_SEATED;
             if (m->ip != h.me && h.to == m->ip) net_hall_op(NET_HALL_CANCEL, 0, "");      /* (A again on the challenged player: taken back) */
+            else if (m->ip != h.me && h.mm_known && h.mm_mine.who == m->ip) net_hall_money(NET_HALL_MONEY_CANCEL, m->ip, 0, 0);      /* (lobby 3.5: the moneymatch offer taken back) */
+            else if (m->ip != h.me && can && free_ && h.mm_known && !h.mm_mine.who) { g_hs_mm_to = m->ip; g_hs_mm_row = 0; }      /* (lobby 3.5) normal, or a moneymatch */
             else if (m->ip != h.me && can && free_) { net_hall_op(NET_HALL_CHALLENGE, m->ip, ""); printf("menu: hall screen: %s challenged\n", m->name); fflush(stdout); }
         }
     }
@@ -3809,7 +3845,13 @@ static void draw_hall_screen(void) {
         dl->AddLine(ImVec2(i0.x + ki, sep_y), ImVec2(i1.x - ki, sep_y), IM_COL32(110, 120, 190, 150), H * 0.0018f);
     }
     float ix = i0.x + cw * 0.04f, iy = i0.y + H * 0.016f, ls = H * 0.026f, ss = H * 0.02f, tw_ = tr - ix;
-    if (h.from) {
+    if (!h.from && h.mm_known && h.mm_n > 0) {           /* (lobby 3.5) a moneymatch offered */
+        snprintf(t, sizeof t, "%s: MONEYMATCH BO%d for %d SotoCoins! (%d s)", net_hall_name(&h, h.mm_off[0].who), h.mm_off[0].bo, h.mm_off[0].coins, h.mm_off[0].secs); hs_fit(cut, sizeof cut, f, ls * 1.1f, cw * 0.92f, t);
+        dl->AddText(f, ls * 1.1f, ImVec2(ix, iy), gold, cut);
+        snprintf(t, sizeof t, "You have %d. The winner takes both stakes.", h.mm_balance);
+        dl->AddText(f, ss, ImVec2(ix, iy + H * 0.042f), white, t);
+        float bx = ix; hs_button(dl, f, ss * 1.2f, &bx, iy + H * 0.075f, "A", "Accept"); hs_button(dl, f, ss * 1.2f, &bx, iy + H * 0.075f, "B", "Decline");
+    } else if (h.from) {
         snprintf(t, sizeof t, "%s challenges you!", h.from_name); hs_fit(cut, sizeof cut, f, ls * 1.15f, cw * 0.92f, t);
         dl->AddText(f, ls * 1.15f, ImVec2(ix, iy), gold, cut);
         float bx = ix; hs_button(dl, f, ss * 1.2f, &bx, iy + H * 0.068f, "A", "Accept"); hs_button(dl, f, ss * 1.2f, &bx, iy + H * 0.068f, "B", "Decline");
@@ -3830,6 +3872,7 @@ static void draw_hall_screen(void) {
             if (h.sp_playing && !h.sp_watch) { l2 = wt_ ? "A match is on: it started before you came," : "A match is on: it started before you got in line,"; l3 = wt_ ? "so you watch the next one.  Y: stop watching." : "so you watch the next one.  Y: leave the line."; } }
         else { l1 = "You are at no station."; l2 = "A on a station: sit (if a seat is free) or get in its line,"; l3 = "or choose a free player and press A to challenge."; }
         if (h.to) { snprintf(a, sizeof a, "You challenged %s: waiting for the answer...", net_hall_name(&h, h.to)); l1 = a; l2 = "A on that player again takes it back."; l3 = ""; }
+        if (h.mm_known && h.mm_mine.who) { snprintf(a, sizeof a, "Moneymatch offered to %s (BO%d, %d): %d s left...", net_hall_name(&h, h.mm_mine.who), h.mm_mine.bo, h.mm_mine.coins, h.mm_mine.secs); l1 = a; l2 = "A on that player again takes it back."; l3 = ""; }
         int pilot = nnhid_pilot_on(), ready = rbn_hs_waiting();
         if (h.state == NET_HP_MATCHED && ready) { l2 = "Your match starts when both games are ready."; l3 = ""; }
         static char wb[160];
@@ -4040,6 +4083,26 @@ static void draw_hall_screen(void) {
         }
         float bx = p0.x, by = p1.y + H * 0.012f, bs = H * 0.024f;
         hs_button(dl, f, bs, &bx, by, "A", "Choose"); hs_button(dl, f, bs, &bx, by, "L/R", "Colour"); hs_button(dl, f, bs, &bx, by, "B", "Back");
+    }
+    if (g_hs_mm_to && !h.from) {                         /* ---- (lobby 3.5) challenge: normal or moneymatch, over everything */
+        ImVec2 p0(W * 0.25f, H * 0.3f), p1(W * 0.75f, H * 0.7f);
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 150));
+        hs_slant(dl, p0, p1, H * 0.035f, IM_COL32(28, 30, 72, 252), IM_COL32(10, 10, 28, 252));
+        hs_slant_edge(dl, p0, p1, H * 0.035f, gold, H * 0.004f);
+        char tt[120]; snprintf(tt, sizeof tt, "Challenge %s", net_hall_name(&h, g_hs_mm_to));
+        float x_ = p0.x + W * 0.03f, y_ = p0.y + H * 0.025f, rs_ = H * 0.03f;
+        dl->AddText(f, H * 0.036f, ImVec2(x_, y_), gold, tt);
+        const char *rows_[3]; char r1[80], r2[80];
+        snprintf(r1, sizeof r1, "Moneymatch:  < Best of %d >", g_hs_mm_bo); snprintf(r2, sizeof r2, "SotoCoins each:  < %d >   (you have %d)", g_hs_mm_coins, h.mm_balance);
+        rows_[0] = "A normal match (no coins)"; rows_[1] = r1; rows_[2] = r2;
+        for (int i = 0; i < 3; i++) {
+            float ry = y_ + H * 0.075f + i * H * 0.058f;
+            if (i == g_hs_mm_row) hs_slant(dl, ImVec2(x_ - W * 0.01f, ry - H * 0.008f), ImVec2(p1.x - W * 0.03f, ry + rs_ + H * 0.008f), H * 0.01f, IM_COL32(120, 70, 215, 255), IM_COL32(80, 40, 160, 255));
+            dl->AddText(f, rs_, ImVec2(x_, ry), i == g_hs_mm_row ? white : IM_COL32(190, 195, 215, 255), rows_[i]);
+        }
+        const char *hint = g_hs_mm_row == 0 ? "A: send the normal challenge." : "A: send the moneymatch. Each puts in the coins; the winner takes both.";
+        dl->AddText(f, H * 0.022f, ImVec2(x_, p1.y - H * 0.1f), IM_COL32(190, 195, 215, 255), hint);
+        float bx2 = x_, by2 = p1.y - H * 0.055f; hs_button(dl, f, H * 0.026f, &bx2, by2, "A", "Send"); hs_button(dl, f, H * 0.026f, &bx2, by2, "Left/Right", "Change"); hs_button(dl, f, H * 0.026f, &bx2, by2, "B", "Cancel");
     }
     if (g_hs_ask_leave && !h.from) {                     /* ---- leave the Custom Room? over everything (2026-12-05) */
         ImVec2 p0(W * 0.25f, H * 0.36f), p1(W * 0.75f, H * 0.62f);

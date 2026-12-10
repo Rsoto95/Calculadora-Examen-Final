@@ -109,3 +109,13 @@ void net_arena_kick(const char *name) { (void)name; }
 void net_relay_prefer(uint32_t peer, int on) { (void)peer; (void)on; }      /* (2026-12-09) net_session.c: an owner's match through the relay */
 int net_relay_preferred(void) { return 0; }
 int net_relay_in_use(void) { return 0; }
+/* (2026-12-10, lobby 3.5) SotoCoins: no shop without online play */
+void net_hall_money(int op, uint32_t who, int bo, int coins) { (void)op; (void)who; (void)bo; (void)coins; }
+void net_shop_get(NetShop *o) { memset(o, 0, sizeof *o); }
+void net_shop_watch(void) {}
+void net_shop_op(int op, uint32_t arg, const char *text) { (void)op; (void)arg; (void)text; }
+int net_skin_status(uint32_t id, float *done) { (void)id; if (done) *done = 0; return 0; }
+void net_skin_fetch(uint32_t id, uint32_t size, const char *sha) { (void)id; (void)size; (void)sha; }
+int net_skin_thumb(uint32_t id, char *path, int n) { (void)id; (void)path; (void)n; return 0; }
+int net_skin_for(uint64_t ui_chara, int mine, char *dir, int n) { (void)ui_chara; (void)mine; (void)dir; (void)n; return 0; }
+void net_skin_failed(uint32_t id) { (void)id; }

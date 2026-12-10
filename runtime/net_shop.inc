@@ -1,0 +1,429 @@
+/* ---------------------------------------------------------------- (2026-12-10, lobby 3.5) SotoCoins: the shop, the locker, the skins
+ * Included by net_relay.c (its socket, sha256, say, menu_popup). Plan: ~/.claude/plans/estaba-pensando-en-que-vast-flute.md.
+ * SHOP 52 = cookie u64 + seq u16 + op u8 + argument u32 + text (NUL-ended): op 0 look, 1 buy <item>, 2 equip <item> on
+ * <fighter> (0: normal colours), 3 report <item> (did not load), 4 want <item> (the server lacks its file). A request (a new
+ * seq) goes every 400 ms until a SHOP_STATE 53 acknowledges its seq. SHOP_STATE = seq u16, part u8, parts u8, version u32,
+ * text lines (tools/net/shop.py lines / rival_lines): bal, wk, it, inv, eq, msg, rv (the rival's skins on), up (the server
+ * lacks a skin of mine: this game sends it), off.
+ * Skin files (tools/net/shop.py pack_files) come over https from the lobby's web port (/shop/item/<id>.skn, the picture
+ * /shop/thumb/<id>.jpg) into <exe folder>\skins\<id>\ (its .sha: the package's sha256, checked against the catalog's), and
+ * never go away. A skin only changes what is drawn (loose_files.c refuses one that is not whole): each game shows the skins
+ * it has (its own, the rival's once here), the fight is the same either way. */
+#define T_SHOP 52
+#define T_SHOP_STATE 53
+#define SH_PART_MOST 32
+static SRWLOCK g_sh_lock = SRWLOCK_INIT;
+static NetShop g_sh;                                    /* (g_sh_lock) */
+static volatile LONG64 g_sh_watch;                      /* when the Shop / Locker screen last asked */
+static uint16_t g_sh_seq; static int g_sh_req_op, g_sh_pending; static uint32_t g_sh_req_arg; static char g_sh_req_txt[40];      /* (g_sh_lock) */
+static uint64_t g_sh_tx;
+static uint32_t g_sh_asm_ver; static int g_sh_asm_n; static uint32_t g_sh_asm_have; static uint16_t g_sh_asm_seq;
+static uint8_t g_sh_asm[SH_PART_MOST][1200]; static int g_sh_asm_len[SH_PART_MOST];
+
+/* ---- the web base of the lobby: SSBU_SHOP_URL (a test's lobby), the project's server over https, another one's :8080 */
+static void sk_web(char *scheme_host, int n, int *port, int *secure) {
+    const char *e = getenv("SSBU_SHOP_URL");
+    char h[256]; *secure = 0; *port = 8080;
+    if (e && *e) {
+        const char *p = e; if (!strncmp(p, "https://", 8)) { *secure = 1; *port = 443; p += 8; } else if (!strncmp(p, "http://", 7)) { *port = 80; p += 7; }
+        snprintf(h, sizeof h, "%s", p); char *sl = strchr(h, '/'); if (sl) *sl = 0;
+        char *c = strrchr(h, ':'); if (c) { *port = atoi(c + 1); *c = 0; }
+        snprintf(scheme_host, (size_t)n, "%s", h); return;
+    }
+    snprintf(h, sizeof h, "%s", g_server); char *c = strrchr(h, ':'); if (c) *c = 0;
+    if (!strcmp(h, "160.34.219.118") || !strcmp(h, "160-34-219-118.sslip.io")) { snprintf(scheme_host, (size_t)n, "160-34-219-118.sslip.io"); *port = 8443; *secure = 1; }
+    else snprintf(scheme_host, (size_t)n, "%s", h);
+}
+static void sk_root(char *out, int n) {                 /* <exe folder>\skins */
+    char p[MAX_PATH + 16]; DWORD k = GetModuleFileNameA(NULL, p, MAX_PATH);
+    while (k && p[k - 1] != '\\' && p[k - 1] != '/') k--;
+    p[k] = 0; snprintf(out, (size_t)n, "%sskins", p);
+}
+#ifdef _WIN32
+#include <direct.h>
+#define sk_mkdir(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define sk_mkdir(p) mkdir(p, 0755)
+#endif
+static int sk_have(uint32_t id, const char *sha) {      /* the skin's folder is complete (and of that package, when sha is given) */
+    char r[MAX_PATH], p[MAX_PATH + 64], got[80] = ""; sk_root(r, sizeof r);
+    snprintf(p, sizeof p, "%s/%u/.sha", r, id);
+    FILE *f = fopen(p, "rb"); if (!f) return 0;
+    size_t n = fread(got, 1, 64, f); fclose(f); got[n] = 0;
+    return n == 64 && (!sha || !sha[0] || !strcmp(got, sha));
+}
+
+/* ---- http: a GET into a file (with its bytes counted as they come), a POST of a file. Windows: WinHTTP; else curl */
+#ifdef _WIN32
+typedef void *(WINAPI *ShOpen)(const wchar_t *, DWORD, const wchar_t *, const wchar_t *, DWORD);
+typedef void *(WINAPI *ShConnect)(void *, const wchar_t *, WORD, DWORD);
+typedef void *(WINAPI *ShOpenRequest)(void *, const wchar_t *, const wchar_t *, const wchar_t *, const wchar_t *, const wchar_t **, DWORD);
+typedef BOOL (WINAPI *ShSend)(void *, const wchar_t *, DWORD, void *, DWORD, DWORD, DWORD_PTR);
+typedef BOOL (WINAPI *ShReceive)(void *, void *);
+typedef BOOL (WINAPI *ShRead)(void *, void *, DWORD, DWORD *);
+typedef BOOL (WINAPI *ShQuery)(void *, DWORD, const wchar_t *, void *, DWORD *, DWORD *);
+typedef BOOL (WINAPI *ShClose)(void *);
+typedef BOOL (WINAPI *ShTimeouts)(void *, int, int, int, int);
+static int sk_http(const char *method, const char *path, const char *in_file, const char *out_file, volatile LONG *count, uint32_t most) {
+    static HMODULE w; if (!w) w = LoadLibraryA("winhttp.dll");
+    if (!w) return -1;
+    ShOpen o_ = (ShOpen)GetProcAddress(w, "WinHttpOpen"); ShConnect c_ = (ShConnect)GetProcAddress(w, "WinHttpConnect");
+    ShOpenRequest q_ = (ShOpenRequest)GetProcAddress(w, "WinHttpOpenRequest"); ShSend s_ = (ShSend)GetProcAddress(w, "WinHttpSendRequest");
+    ShReceive r_ = (ShReceive)GetProcAddress(w, "WinHttpReceiveResponse"); ShRead d_ = (ShRead)GetProcAddress(w, "WinHttpReadData");
+    ShQuery h_ = (ShQuery)GetProcAddress(w, "WinHttpQueryHeaders"); ShClose x_ = (ShClose)GetProcAddress(w, "WinHttpCloseHandle");
+    ShTimeouts t_ = (ShTimeouts)GetProcAddress(w, "WinHttpSetTimeouts");
+    if (!(o_ && c_ && q_ && s_ && r_ && d_ && h_ && x_)) return -1;
+    char host[256]; int port, secure; sk_web(host, sizeof host, &port, &secure);
+    wchar_t wh[256], wp[512], wm[8]; mbstowcs(wh, host, 255); wh[255] = 0; mbstowcs(wp, path, 511); wp[511] = 0; mbstowcs(wm, method, 7); wm[7] = 0;
+    uint8_t *body = NULL; DWORD blen = 0;
+    if (in_file) {
+        FILE *f = fopen(in_file, "rb"); if (!f) return -1;
+        fseek(f, 0, SEEK_END); long l = ftell(f); fseek(f, 0, SEEK_SET);
+        if (l <= 0 || l > (80l << 20) || !(body = (uint8_t *)malloc((size_t)l))) { fclose(f); return -1; }
+        blen = (DWORD)fread(body, 1, (size_t)l, f); fclose(f);
+    }
+    int status = -1;
+    void *s = o_(L"ssbu-shop", 0, NULL, NULL, 0);
+    if (s && t_) t_(s, 15000, 15000, 30000, 60000);
+    void *c = s ? c_(s, wh, (WORD)port, 0) : NULL;
+    void *r = c ? q_(c, wm, wp, NULL, NULL, NULL, secure ? 0x00800000 : 0) : NULL;
+    if (r && s_(r, in_file ? L"Content-Type: application/octet-stream\r\n" : NULL, in_file ? (DWORD)-1 : 0, body, blen, blen, 0) && r_(r, NULL)) {
+        DWORD code = 0, sz = sizeof code;
+        if (h_(r, 19 /* WINHTTP_QUERY_STATUS_CODE */ | 0x20000000 /* WINHTTP_QUERY_FLAG_NUMBER */, NULL, &code, &sz, NULL)) status = (int)code;
+        if (status == 200 && out_file) {
+            FILE *f = fopen(out_file, "wb"); uint8_t buf[65536]; DWORD got = 0; uint64_t all = 0;
+            if (!f) status = -1;
+            while (f && d_(r, buf, sizeof buf, &got) && got) {
+                all += got; if (most && all > most) { status = -2; break; }
+                fwrite(buf, 1, got, f); if (count) InterlockedExchange(count, (LONG)all);
+            }
+            if (f) fclose(f);
+        }
+    }
+    if (r) x_(r);
+    if (c) x_(c);
+    if (s) x_(s);
+    free(body);
+    return status;
+}
+#else
+static int sk_http(const char *method, const char *path, const char *in_file, const char *out_file, volatile LONG *count, uint32_t most) {
+    (void)count;
+    char host[256], cmd[2048]; int port, secure; sk_web(host, sizeof host, &port, &secure);
+    for (const char *q = host; *q; q++) if (!isalnum((unsigned char)*q) && !strchr(".-", *q)) return -1;      /* (a shell line: only a plain host name) */
+    for (const char *q = path; *q; q++) if (!isalnum((unsigned char)*q) && !strchr("/._-", *q)) return -1;
+    snprintf(cmd, sizeof cmd, "curl -sf --max-time 300 --max-filesize %u -X %s %s%s%s%s -o '%s' '%s://%s:%d%s' >/dev/null 2>&1", most ? most : 100000000u, method,
+             in_file ? "--data-binary @'" : "", in_file ? in_file : "", in_file ? "'" : "", in_file ? " -H 'Content-Type: application/octet-stream'" : "",
+             out_file ? out_file : "/dev/null", secure ? "https" : "http", host, port, path);
+    return system(cmd) == 0 ? 200 : -1;
+}
+#endif
+static int sk_sha_file(const char *path, char hex[65]) {
+    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    Sha256 s; sha256_init(&s); uint8_t buf[65536], d[32]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sha256_add(&s, buf, n);
+    fclose(f); sha256_end(&s, d);
+    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
+    return 1;
+}
+static int sk_path_ok(const char *p) {                  /* a package's path: plain, relative, nothing above its folder */
+    if (!p[0] || p[0] == '/' || strstr(p, "..") || strchr(p, ':') || strchr(p, '\\')) return 0;
+    for (const char *q = p; *q; q++) if (!isalnum((unsigned char)*q) && !strchr("/._-", *q)) return 0;
+    return 1;
+}
+static int sk_unpack(const char *skn, const char *dir) {      /* LSKN package -> the folder's files; 0 = not a whole package */
+    FILE *f = fopen(skn, "rb"); if (!f) return 0;
+    uint8_t h[12]; int ok = fread(h, 1, 12, f) == 12 && !memcmp(h, "LSKN", 4);
+    uint32_t n = ok ? (uint32_t)h[8] | (uint32_t)h[9] << 8 | (uint32_t)h[10] << 16 | (uint32_t)h[11] << 24 : 0;
+    if (n > 4096) ok = 0;
+    sk_mkdir(dir);
+    for (uint32_t i = 0; ok && i < n; i++) {
+        uint8_t l2[2], l4[4]; char rel[512], out[MAX_PATH * 2];
+        if (fread(l2, 1, 2, f) != 2) { ok = 0; break; }
+        int pl = l2[0] | l2[1] << 8; if (pl <= 0 || pl >= (int)sizeof rel || fread(rel, 1, (size_t)pl, f) != (size_t)pl) { ok = 0; break; }
+        rel[pl] = 0;
+        if (fread(l4, 1, 4, f) != 4) { ok = 0; break; }
+        uint32_t sz = (uint32_t)l4[0] | (uint32_t)l4[1] << 8 | (uint32_t)l4[2] << 16 | (uint32_t)l4[3] << 24;
+        if (!sk_path_ok(rel) || sz > (64u << 20)) { ok = 0; break; }
+        snprintf(out, sizeof out, "%s/%s", dir, rel);
+        for (char *q = out + strlen(dir) + 1; *q; q++) if (*q == '/') { *q = 0; sk_mkdir(out); *q = '/'; }      /* (its folders) */
+        FILE *g = fopen(out, "wb"); if (!g) { ok = 0; break; }
+        uint8_t buf[65536];
+        while (sz && ok) { size_t k = sz > sizeof buf ? sizeof buf : sz; if (fread(buf, 1, k, f) != k || fwrite(buf, 1, k, g) != k) ok = 0; sz -= (uint32_t)k; }
+        fclose(g);
+    }
+    fclose(f);
+    return ok;
+}
+static void sk_rmtree(const char *dir) {                /* (a half-unpacked folder of ours) */
+    char pat[MAX_PATH * 2]; WIN32_FIND_DATAA fd; snprintf(pat, sizeof pat, "%s/*", dir);
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do { if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
+             char p[MAX_PATH * 2]; snprintf(p, sizeof p, "%s/%s", dir, fd.cFileName);
+             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) sk_rmtree(p); else remove(p);
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+#ifdef _WIN32
+    _rmdir(dir);
+#else
+    rmdir(dir);
+#endif
+}
+
+/* ---- the jobs: one worker thread; a skin's state for the screens */
+#define SK_JOBS 48
+enum { SK_GET = 1, SK_UP, SK_THUMB };
+typedef struct { int kind; uint32_t id, size; char sha[65]; } SkJob;
+typedef struct { uint32_t id; volatile LONG state, bytes; uint32_t size; } SkState;      /* state: 1 coming, 2 here, -1 failed */
+static SkJob g_sk_q[SK_JOBS]; static int g_sk_qn;     /* (g_sk_lock) */
+static SkState g_sk_st[SK_JOBS * 2]; static int g_sk_stn;
+static SRWLOCK g_sk_lock = SRWLOCK_INIT;
+static HANDLE g_sk_wake; static volatile LONG g_sk_started;
+static uint32_t g_sk_up_done[32]; static int g_sk_up_n;      /* (worker) items sent this session */
+static uint32_t g_sk_thumb_asked[256]; static int g_sk_thumb_n;
+static SkState *sk_state(uint32_t id, int make) {      /* (g_sk_lock held) */
+    for (int i = 0; i < g_sk_stn; i++) if (g_sk_st[i].id == id) return &g_sk_st[i];
+    if (!make) return NULL;
+    if (g_sk_stn >= (int)(sizeof g_sk_st / sizeof g_sk_st[0])) g_sk_stn = 0;      /* (a long session: the oldest entries reused) */
+    SkState *s = &g_sk_st[g_sk_stn++]; memset((void *)s, 0, sizeof *s); s->id = id; return s;
+}
+static void sk_get(const SkJob *j) {
+    char r[MAX_PATH], part[MAX_PATH + 64], dir[MAX_PATH + 64], tmp[MAX_PATH + 64], path[64], got[65];
+    sk_root(r, sizeof r); sk_mkdir(r);
+    AcquireSRWLockExclusive(&g_sk_lock); SkState *st = sk_state(j->id, 1); st->state = 1; st->bytes = 0; st->size = j->size; ReleaseSRWLockExclusive(&g_sk_lock);
+    snprintf(part, sizeof part, "%s/%u.skn.part", r, j->id); snprintf(dir, sizeof dir, "%s/%u", r, j->id); snprintf(tmp, sizeof tmp, "%s/%u.tmp", r, j->id);
+    snprintf(path, sizeof path, "/shop/item/%u.skn", j->id);
+    int code = -1, ok = 0;
+    for (int tries = 0; tries < 3 && !ok; tries++) {
+        code = sk_http("GET", path, NULL, part, &st->bytes, j->size + 1024);
+        ok = code == 200 && sk_sha_file(part, got) && !strcmp(got, j->sha);
+        if (code == 404) break;                         /* (the server does not have it yet: asked for below) */
+        if (!ok) Sleep(2000);
+    }
+    if (ok) {
+        sk_rmtree(tmp); sk_rmtree(dir);
+        ok = sk_unpack(part, tmp) && rename(tmp, dir) == 0;
+        if (ok) { char sp[MAX_PATH + 80]; snprintf(sp, sizeof sp, "%s/.sha", dir); FILE *f = fopen(sp, "wb"); if (f) { fwrite(j->sha, 1, 64, f); fclose(f); } else ok = 0; }
+        if (!ok) sk_rmtree(tmp);
+        else { char kp[MAX_PATH + 80]; snprintf(kp, sizeof kp, "%s/.skn", dir); if (rename(part, kp) != 0) remove(part); }      /* (kept: sent to the server for a rival when it lacks it) */
+    }
+    remove(part);
+    say("shop: skin %u: %s", j->id, ok ? "downloaded" : code == 404 ? "the server does not have it yet (asked for)" : "download failed (normal colours; tried again later)");
+    if (code == 404) { AcquireSRWLockExclusive(&g_sh_lock); g_sh_req_op = NET_SH_WANT; g_sh_req_arg = j->id; g_sh_req_txt[0] = 0; g_sh_seq = (uint16_t)(g_sh_seq + 1 ? g_sh_seq + 1 : 1); g_sh_pending = 1; ReleaseSRWLockExclusive(&g_sh_lock); }
+    AcquireSRWLockExclusive(&g_sk_lock); st->state = ok ? 2 : -1; ReleaseSRWLockExclusive(&g_sk_lock);
+}
+static void sk_up(const SkJob *j) {                     /* the server lacks a skin of mine: its package made again from the folder */
+    for (int i = 0; i < g_sk_up_n; i++) if (g_sk_up_done[i] == j->id) return;
+    if (g_sk_up_n < 32) g_sk_up_done[g_sk_up_n++] = j->id;
+    char r[MAX_PATH], path[64], keep[MAX_PATH + 64];
+    sk_root(r, sizeof r);
+    if (!sk_have(j->id, NULL)) return;
+    snprintf(keep, sizeof keep, "%s/%u/.skn", r, j->id);      /* (the package, kept at download: sk_get) */
+    snprintf(path, sizeof path, "/api/shop/up/%u", j->id);
+    int code = sk_http("POST", path, keep, NULL, NULL, 0);
+    say("shop: skin %u sent to the server for the rival: %s", j->id, code == 200 ? "kept" : "refused or not reached");
+}
+static void sk_thumb(const SkJob *j) {
+    char r[MAX_PATH], d[MAX_PATH + 16], p[MAX_PATH + 64], tp[MAX_PATH + 64], path[64];
+    sk_root(r, sizeof r); sk_mkdir(r); snprintf(d, sizeof d, "%s/thumbs", r); sk_mkdir(d);
+    snprintf(p, sizeof p, "%s/%u.jpg", d, j->id); snprintf(tp, sizeof tp, "%s/%u.jpg.part", d, j->id);
+    snprintf(path, sizeof path, "/shop/thumb/%u.jpg", j->id);
+    if (sk_http("GET", path, NULL, tp, NULL, 1u << 20) == 200) { remove(p); rename(tp, p); } else remove(tp);
+}
+static DWORD WINAPI sk_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        WaitForSingleObject(g_sk_wake, 5000);
+        for (;;) {
+            SkJob j; int have = 0;
+            AcquireSRWLockExclusive(&g_sk_lock);
+            if (g_sk_qn) { j = g_sk_q[0]; memmove(g_sk_q, g_sk_q + 1, sizeof g_sk_q[0] * (size_t)(--g_sk_qn)); have = 1; }
+            ReleaseSRWLockExclusive(&g_sk_lock);
+            if (!have) break;
+            if (j.kind == SK_GET) sk_get(&j); else if (j.kind == SK_UP) sk_up(&j); else sk_thumb(&j);
+        }
+    }
+    return 0;
+}
+static void sk_job(int kind, uint32_t id, uint32_t size, const char *sha, int front) {
+    if (!id) return;
+    if (!InterlockedExchange(&g_sk_started, 1)) { g_sk_wake = CreateEventA(NULL, FALSE, FALSE, NULL); CreateThread(NULL, 0, sk_thread, NULL, 0, NULL); }
+    AcquireSRWLockExclusive(&g_sk_lock);
+    int dup = 0; for (int i = 0; i < g_sk_qn; i++) if (g_sk_q[i].kind == kind && g_sk_q[i].id == id) dup = 1;
+    if (kind == SK_GET) { SkState *s = sk_state(id, 0); if (s && s->state == 1) dup = 1; }
+    if (!dup && g_sk_qn < SK_JOBS) {
+        SkJob j; memset(&j, 0, sizeof j); j.kind = kind; j.id = id; j.size = size; if (sha) snprintf(j.sha, sizeof j.sha, "%s", sha);
+        if (front) { memmove(g_sk_q + 1, g_sk_q, sizeof g_sk_q[0] * (size_t)g_sk_qn); g_sk_q[0] = j; } else g_sk_q[g_sk_qn] = j;
+        g_sk_qn++;
+        if (kind == SK_GET) { SkState *s = sk_state(id, 1); s->state = 1; s->bytes = 0; s->size = size; }
+    }
+    ReleaseSRWLockExclusive(&g_sk_lock);
+    SetEvent(g_sk_wake);
+}
+int net_skin_status(uint32_t id, float *done) {
+    if (done) *done = 0;
+    AcquireSRWLockShared(&g_sk_lock);
+    SkState *s = sk_state(id, 0); int st = s ? (int)s->state : 0;
+    if (s && done && s->size) *done = (float)s->bytes / (float)s->size;
+    ReleaseSRWLockShared(&g_sk_lock);
+    if (st == 1 || st == -1) return st;
+    return sk_have(id, NULL) ? 2 : 0;
+}
+void net_skin_fetch(uint32_t id, uint32_t size, const char *sha) { if (!sk_have(id, sha)) sk_job(SK_GET, id, size, sha, 1); }
+int net_skin_thumb(uint32_t id, char *path, int n) {
+    char r[MAX_PATH]; sk_root(r, sizeof r);
+    snprintf(path, (size_t)n, "%s/thumbs/%u.jpg", r, id);
+    FILE *f = fopen(path, "rb"); if (f) { fclose(f); return 1; }
+    for (int i = 0; i < g_sk_thumb_n; i++) if (g_sk_thumb_asked[i] == id) return 0;
+    if (g_sk_thumb_n < 256) g_sk_thumb_asked[g_sk_thumb_n++] = id;
+    sk_job(SK_THUMB, id, 0, NULL, 0);
+    return 0;
+}
+
+/* ---- which skin a fighter wears: the record's ui_chara (0xc1 << 56 | hash40("ui_chara_<name>")) against the shop's fighter
+ * names (the archive's fighter folders: mario, popo, eflame, ...) */
+static uint32_t sk_crc(const char *s) {
+    uint32_t c = 0xffffffffu;
+    for (; *s; s++) { c ^= (uint8_t)*s; for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xedb88320u & (0u - (c & 1))); }
+    return ~c;
+}
+static uint64_t sk_h40(const char *s) { return (uint64_t)strlen(s) << 32 | sk_crc(s); }
+static int sk_fighter_is(const char *fighter, uint64_t ui_chara) {
+    uint64_t want = ui_chara & 0xffffffffffull; char n[64];
+    snprintf(n, sizeof n, "ui_chara_%s", fighter); if (sk_h40(n) == want) return 1;
+    snprintf(n, sizeof n, "ui_chara_%s_first", fighter); if (sk_h40(n) == want) return 1;      /* (eflame / elight) */
+    if ((!strcmp(fighter, "popo") || !strcmp(fighter, "nana")) && sk_h40("ui_chara_ice_climber") == want) return 1;
+    if (!strcmp(fighter, "ptrainer") && sk_h40("ui_chara_ptrainer") == want) return 1;
+    return 0;
+}
+static NetSkinRef g_sk_mine[96]; static int g_sk_nmine = -1;      /* (g_sh_lock) my skins on, kept on disk (skins\equipado.txt) for playing offline */
+static void sk_mine_save(void) {
+    char r[MAX_PATH], p[MAX_PATH + 32]; sk_root(r, sizeof r); sk_mkdir(r); snprintf(p, sizeof p, "%s/equipado.txt", r);
+    FILE *f = fopen(p, "wb"); if (!f) return;
+    for (int i = 0; i < g_sk_nmine; i++) fprintf(f, "%s %u %u %s\n", g_sk_mine[i].fighter, g_sk_mine[i].id, g_sk_mine[i].size, g_sk_mine[i].sha);
+    fclose(f);
+}
+static void sk_mine_load(void) {
+    if (g_sk_nmine >= 0) return;
+    g_sk_nmine = 0;
+    char r[MAX_PATH], p[MAX_PATH + 32], line[256]; sk_root(r, sizeof r); snprintf(p, sizeof p, "%s/equipado.txt", r);
+    FILE *f = fopen(p, "rb"); if (!f) return;
+    while (g_sk_nmine < 96 && fgets(line, sizeof line, f)) {
+        NetSkinRef *m = &g_sk_mine[g_sk_nmine]; memset(m, 0, sizeof *m);
+        if (sscanf(line, "%23s %u %u %64s", m->fighter, &m->id, &m->size, m->sha) == 4) g_sk_nmine++;
+    }
+    fclose(f);
+}
+int net_skin_for(uint64_t ui_chara, int mine, char *out, int n) {
+    uint32_t id = 0; char sha[65] = "";
+    AcquireSRWLockExclusive(&g_sh_lock);
+    sk_mine_load();
+    if (mine) { for (int i = 0; i < g_sk_nmine; i++) if (sk_fighter_is(g_sk_mine[i].fighter, ui_chara)) { id = g_sk_mine[i].id; memcpy(sha, g_sk_mine[i].sha, 65); } }
+    else for (int i = 0; i < g_sh.nrv; i++) if (sk_fighter_is(g_sh.rv[i].fighter, ui_chara)) { id = g_sh.rv[i].id; memcpy(sha, g_sh.rv[i].sha, 65); }
+    ReleaseSRWLockExclusive(&g_sh_lock);
+    if (!id || !sk_have(id, sha)) return 0;
+    char r[MAX_PATH]; sk_root(r, sizeof r); snprintf(out, (size_t)n, "%s/%u", r, id);
+    return (int)id;
+}
+
+/* ---- the protocol */
+void net_shop_get(NetShop *o) { AcquireSRWLockShared(&g_sh_lock); *o = g_sh; o->pending = g_sh_pending; ReleaseSRWLockShared(&g_sh_lock); }
+void net_shop_watch(void) { InterlockedExchange64(&g_sh_watch, (LONG64)ms_now()); }
+void net_shop_op(int op, uint32_t arg, const char *text) {
+    if (!net_online()) return;
+    AcquireSRWLockExclusive(&g_sh_lock);
+    g_sh_req_op = op; g_sh_req_arg = arg; snprintf(g_sh_req_txt, sizeof g_sh_req_txt, "%s", text ? text : "");
+    g_sh_seq = (uint16_t)(g_sh_seq + 1 ? g_sh_seq + 1 : 1); g_sh_pending = 1; g_sh.msg[0] = 0;
+    ReleaseSRWLockExclusive(&g_sh_lock);
+    g_sh_tx = 0;
+    say("shop: op %d (%u %s)", op, arg, text ? text : "");
+}
+static void shop_send(uint64_t t) {                     /* (client thread) */
+    uint8_t p[4 + 8 + 2 + 1 + 4 + 40];
+    AcquireSRWLockShared(&g_sh_lock);
+    int req = g_sh_pending, n = 19;
+    hdr(p, T_SHOP); s64(p + 4, g_cookie); s16(p + 12, g_sh_seq);
+    p[14] = (uint8_t)(req ? g_sh_req_op : NET_SH_LOOK); s32(p + 15, req ? g_sh_req_arg : 0);
+    if (req) { size_t l = strlen(g_sh_req_txt); memcpy(p + 19, g_sh_req_txt, l); p[19 + l] = 0; n += (int)l + 1; }
+    ReleaseSRWLockShared(&g_sh_lock);
+    tx(p, n, &g_lobby);
+    g_sh_tx = t;
+}
+static void shop_tick(uint64_t t) {                     /* (client thread, joined) */
+    AcquireSRWLockShared(&g_sh_lock); int req = g_sh_pending, off = g_sh.known && g_sh.off[0]; ReleaseSRWLockShared(&g_sh_lock);
+    if (req) { if (t - g_sh_tx >= 400) shop_send(t); return; }
+    int watching = t - (uint64_t)g_sh_watch < 3000;
+    AcquireSRWLockShared(&g_hall_lock); int matched = g_hall.known && g_hall.status == NET_HALL_IN && (g_hall.state == NET_HP_MATCHED || g_hall.state == NET_HP_PLAYING); ReleaseSRWLockShared(&g_hall_lock);
+    AcquireSRWLockShared(&g_t_lock); int in_set = g_t.set >= 0; ReleaseSRWLockShared(&g_t_lock);
+    uint64_t every = watching ? 2000 : (matched || in_set) ? 4000 : off ? 300000 : 60000;
+    if (!g_sh_tx || t - g_sh_tx >= every) shop_send(t);
+}
+static void sh_item(NetShopItem *it, char *line, int in_week) {
+    char *bar = strchr(line, '|'); char head[400];
+    snprintf(head, sizeof head, "%.*s", bar ? (int)(bar - line) : (int)strlen(line), line);
+    if (in_week) sscanf(head, "%u %d %11s %d %u %64s %23s %d %d", &it->id, &it->price, it->rarity, &it->owned, &it->size, it->sha, it->fighter, &it->slot, &it->on_server);
+    else { sscanf(head, "%u %u %64s %23s %d %d", &it->id, &it->size, it->sha, it->fighter, &it->slot, &it->on_server); it->owned = 1; }
+    it->in_week = in_week;
+    if (bar) {
+        char *a = bar + 1, *b = strchr(a, '|'), *c = b ? strchr(b + 1, '|') : NULL;
+        if (b) *b = 0; if (c) *c = 0;
+        snprintf(it->name, sizeof it->name, "%s", a);
+        if (b) snprintf(it->author, sizeof it->author, "%s", b + 1);
+        if (c) snprintf(it->link, sizeof it->link, "%s", c + 1);
+    }
+}
+static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a whole SHOP_STATE */
+    static NetShop s;
+    memset(&s, 0, sizeof s); s.known = 1;
+    uint32_t ups[16]; int nup = 0;
+    char *ctx = NULL;
+    for (char *ln = strtok_s(text, "\n", &ctx); ln; ln = strtok_s(NULL, "\n", &ctx)) {
+        if (!strncmp(ln, "off ", 4)) snprintf(s.off, sizeof s.off, "%s", ln + 4);
+        else if (!strncmp(ln, "bal ", 4)) sscanf(ln + 4, "%d %d", &s.balance, &s.held);
+        else if (!strncmp(ln, "wk ", 3)) sscanf(ln + 3, "%15s %d", s.week, &s.week_left);
+        else if ((!strncmp(ln, "it ", 3) || !strncmp(ln, "inv ", 4)) && s.n < NET_SHOP_ITEMS) sh_item(&s.items[s.n++], ln + (ln[1] == 't' ? 3 : 4), ln[1] == 't');
+        else if (!strncmp(ln, "eq ", 3) && s.neq < 96) { NetSkinRef *e = &s.eq[s.neq]; if (sscanf(ln + 3, "%23s %u", e->fighter, &e->id) == 2) s.neq++; }
+        else if (!strncmp(ln, "rv ", 3) && s.nrv < 96) { NetSkinRef *e = &s.rv[s.nrv]; if (sscanf(ln + 3, "%23s %u %u %64s %d", e->fighter, &e->id, &e->size, e->sha, &e->on_server) == 5) s.nrv++; }
+        else if (!strncmp(ln, "up ", 3) && nup < 16) ups[nup++] = (uint32_t)strtoul(ln + 3, NULL, 10);
+        else if (!strncmp(ln, "msg ", 4)) snprintf(s.msg, sizeof s.msg, "%s", ln + 4);
+    }
+    for (int i = 0; i < s.neq; i++) for (int k = 0; k < s.n; k++) if (s.items[k].id == s.eq[i].id) { s.eq[i].size = s.items[k].size; memcpy(s.eq[i].sha, s.items[k].sha, 65); s.eq[i].on_server = s.items[k].on_server; }
+    AcquireSRWLockExclusive(&g_sh_lock);
+    int was_off = g_sh.known && g_sh.off[0];
+    if (g_sh_pending && seq == g_sh_seq) g_sh_pending = 0;
+    else if (!s.msg[0]) snprintf(s.msg, sizeof s.msg, "%s", g_sh.msg);      /* (a look: the last answer stays on the screen) */
+    s.ver = g_sh.ver + 1;
+    g_sh = s;
+    if (!s.off[0]) {                                    /* my skins on, for the matches (and offline next time) */
+        int changed = g_sk_nmine != s.neq;
+        for (int i = 0; i < s.neq && !changed; i++) changed = g_sk_mine[i].id != s.eq[i].id || strcmp(g_sk_mine[i].sha, s.eq[i].sha);
+        if (changed) { g_sk_nmine = s.neq; memcpy(g_sk_mine, s.eq, sizeof s.eq[0] * (size_t)s.neq); sk_mine_save(); }
+    }
+    ReleaseSRWLockExclusive(&g_sh_lock);
+    if (s.off[0] && !was_off) say("shop: off on this server: %s", s.off);
+    for (int k = 0; k < s.n; k++) if (s.items[k].owned && s.items[k].on_server && s.items[k].sha[0]) net_skin_fetch(s.items[k].id, s.items[k].size, s.items[k].sha);   /* (what I own comes once) */
+    for (int i = 0; i < s.nrv; i++) if (s.rv[i].on_server && i < 12) net_skin_fetch(s.rv[i].id, s.rv[i].size, s.rv[i].sha);       /* (the rival's) */
+    for (int i = 0; i < nup; i++) if (sk_have(ups[i], NULL)) sk_job(SK_UP, ups[i], 0, NULL, 0);
+}
+static void shop_state(const uint8_t *p, int n) {       /* (client thread) a SHOP_STATE body: its parts put together */
+    if (n < 8) return;
+    uint16_t seq = g16(p); int part = p[2], parts = p[3]; uint32_t ver = g32(p + 4);
+    if (parts < 1 || parts > SH_PART_MOST || part >= parts || n - 8 > (int)sizeof g_sh_asm[0]) return;
+    if (ver != g_sh_asm_ver || parts != g_sh_asm_n) { g_sh_asm_ver = ver; g_sh_asm_n = parts; g_sh_asm_have = 0; g_sh_asm_seq = seq; }
+    memcpy(g_sh_asm[part], p + 8, (size_t)(n - 8)); g_sh_asm_len[part] = n - 8; g_sh_asm_have |= 1u << part;
+    if (g_sh_asm_have != (parts == 32 ? 0xffffffffu : (1u << parts) - 1)) return;
+    static char all[SH_PART_MOST * 1200 + 1]; int len = 0;
+    for (int i = 0; i < parts; i++) { memcpy(all + len, g_sh_asm[i], (size_t)g_sh_asm_len[i]); len += g_sh_asm_len[i]; }
+    all[len] = 0;
+    g_sh_asm_have = 0; g_sh_asm_ver = 0;
+    shop_parse(g_sh_asm_seq, all);
+}
+/* (a skin that did not load: its folder is redone next time, and the server counts it: 3 players -> out of the shop) */
+void net_skin_failed(uint32_t id) {
+    char r[MAX_PATH], d[MAX_PATH + 32]; sk_root(r, sizeof r); snprintf(d, sizeof d, "%s/%u", r, id);
+    sk_rmtree(d);
+    net_shop_op(NET_SH_REPORT, id, "no cargo");
+}

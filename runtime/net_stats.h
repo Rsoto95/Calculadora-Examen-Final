@@ -299,8 +299,40 @@ typedef struct {
     int ready_me, ready_opp;                /* (lobby 2.1) this player / the other one of its station ready to start; -1: an older lobby (+ starts at once) */
     int sp_watch;                           /* (2.2) this player was in line before that match started: it watches it (a match already on: the next one) */
     int sp_known; uint32_t sp_gid; int sp_seat, sp_station, sp_playing, sp_both, sp_nq;      /* (lobby 2.2) this player's station or line: its match id, the seat (0 / 1 fighters, 2 + place in line, 255 none), playing, both ready, line length */
+    /* (2026-12-10, lobby 3.5) moneymatches: SotoCoins, offers to this player (who, BO3/5, coins, seconds left), its own offer
+     * (to whom), the lobby's last word to it (mm_msg_n changes with each), the moneymatch it plays (rival 0: none) */
+    int mm_known, mm_balance, mm_held, mm_n;
+    struct { uint32_t who; int bo, coins, secs; } mm_off[4], mm_mine;
+    int mm_msg_n; char mm_msg[128];
+    uint32_t mm_rival; int mm_bo, mm_coins;
 } NetHall;
 void net_hall_get(NetHall *out);            /* never blocks */
+enum { NET_HALL_MONEY = 15, NET_HALL_MONEY_ACCEPT, NET_HALL_MONEY_DECLINE, NET_HALL_MONEY_CANCEL };      /* (lobby 3.5) moneymatch ops */
+void net_hall_money(int op, uint32_t who, int bo, int coins);      /* challenge who (BO3/5, coins) / accept / decline its offer / withdraw mine */
+
+/* (2026-12-10, lobby 3.5) the SotoCoins shop (net_shop.inc, tools/net/shop.py) */
+enum { NET_SH_LOOK = 0, NET_SH_BUY, NET_SH_EQUIP, NET_SH_REPORT, NET_SH_WANT };
+#define NET_SHOP_ITEMS 64
+typedef struct { uint32_t id; int price; char rarity[12]; int owned; uint32_t size; char sha[65]; char fighter[24]; int slot, on_server, in_week;
+                 char name[48], author[40], link[128]; } NetShopItem;
+typedef struct { char fighter[24]; uint32_t id, size; char sha[65]; int on_server; } NetSkinRef;
+typedef struct {
+    int known; char off[96];                    /* off: why there is no shop (another server, no ranked account) */
+    int balance, held; char week[16]; int week_left;
+    int n; NetShopItem items[NET_SHOP_ITEMS];   /* this week's (in_week), then the rest of what this player owns */
+    int neq; NetSkinRef eq[96];                 /* this player's skins on, by fighter */
+    int nrv; NetSkinRef rv[96];                 /* (at a station / in a set) the rival's */
+    char msg[128];                              /* the lobby's answer to the last request */
+    uint32_t ver; int pending;
+} NetShop;
+void net_shop_get(NetShop *out);
+void net_shop_watch(void);                      /* the Shop / Locker screen is open: it looks every 2 s */
+void net_shop_op(int op, uint32_t arg, const char *text);      /* NET_SH_BUY <item>, NET_SH_EQUIP <item> "<fighter>" (0: normal colours) */
+int net_skin_status(uint32_t id, float *done);  /* 0 not on this PC, 1 downloading (done 0..1), 2 here, -1 failed */
+void net_skin_fetch(uint32_t id, uint32_t size, const char *sha);
+int net_skin_thumb(uint32_t id, char *path, int n);      /* 1: its picture (jpg) is at path; 0: asked for */
+int net_skin_for(uint64_t ui_chara, int mine, char *dir, int n);      /* the folder of the skin this fighter wears (mine, or the rival's); its id, 0 none */
+void net_skin_failed(uint32_t id);              /* it did not load: its folder redone, the server told */
 void net_hall_op(int op, uint32_t arg, const char *code);    /* NET_HALL_*: arg = a player's address or a station number; code for ENTER */
 const char *net_hall_name(const NetHall *h, uint32_t ip);    /* a member's name ("" unknown) */
 /* (2026-12-08, lobby 3.4, owner: "a chat in the Ranked Room") the room's chat: the last NET_CHAT_KEEP lines, oldest first.

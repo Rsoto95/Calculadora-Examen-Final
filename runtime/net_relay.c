@@ -2673,14 +2673,22 @@ void net_hall_op(int op, uint32_t arg, const char *code) {
     InterlockedExchange(&g_hall_op, op); InterlockedExchange(&g_hall_op_left, op == NET_HALL_MAKE ? 6 : 3);
     g_hall_tx = 0;
 }
+static volatile LONG g_hall_mm_bo, g_hall_mm_coins;    /* (lobby 3.5) the moneymatch offer's best-of and coins (sent with NET_HALL_MONEY) */
+void net_hall_money(int op, uint32_t who, int bo, int coins) {
+    if (op < NET_HALL_MONEY || op > NET_HALL_MONEY_CANCEL) return;
+    InterlockedExchange(&g_hall_mm_bo, bo == 5 ? 5 : 3); InterlockedExchange(&g_hall_mm_coins, coins < 0 ? 0 : coins > 65535 ? 65535 : coins);
+    say("hall: moneymatch op %d (%u, BO%d, %d coins)", op, who, bo, coins);
+    net_hall_op(op, who, "");
+}
 static void hall_send(int op, uint32_t arg) {           /* (client thread) */
-    uint8_t p[4 + 8 + 1 + 4 + 5 + 8];                   /* (lobby 3.4: + the last chat line held and the chat's epoch: the lobby sends the ones missing) */
+    uint8_t p[4 + 8 + 1 + 4 + 5 + 8 + 3];               /* (lobby 3.4: + the last chat line held and the chat's epoch: the lobby sends the ones missing; 3.5: + a moneymatch's best-of u8, coins u16) */
     hdr(p, T_HALL);
     s64(p + 4, g_cookie);
     p[12] = (uint8_t)op;
     s32(p + 13, arg);
     AcquireSRWLockShared(&g_hall_lock); memcpy(p + 17, g_hall_want, 5); ReleaseSRWLockShared(&g_hall_lock);
     AcquireSRWLockShared(&g_chat_lock); s32(p + 22, g_chat_max); s32(p + 26, g_chat_epoch); ReleaseSRWLockShared(&g_chat_lock);
+    p[30] = (uint8_t)g_hall_mm_bo; s16(p + 31, (uint16_t)g_hall_mm_coins);
     tx(p, sizeof p, &g_lobby);
 }
 /* ---------------------------------------------------------------- (2026-12-08, lobby 3.4) the Ranked Room's chat */
@@ -2869,6 +2877,13 @@ static void hall_state(const uint8_t *p, int n) {       /* (client thread) a HAL
             for (int j = 0; j < h.nstations; j++) if (h.stations[j].number == p[o]) h.stations[j].nwatch = p[o + 1];
         }
     }
+    if (o + 11 <= n && p[o] == 'M' && p[o + 1] == 'M') {      /* (lobby 3.5) moneymatches */
+        h.mm_known = 1; h.mm_balance = (int)g32(p + o + 2); h.mm_held = (int)g32(p + o + 6); int k2 = p[o + 10]; o += 11;
+        for (int i = 0; i < k2 && o + 8 <= n; i++, o += 8) if (h.mm_n < 4) { h.mm_off[h.mm_n].who = g32(p + o); h.mm_off[h.mm_n].bo = p[o + 4]; h.mm_off[h.mm_n].coins = g16(p + o + 5); h.mm_off[h.mm_n].secs = p[o + 7]; h.mm_n++; }
+        if (o + 8 <= n) { h.mm_mine.who = g32(p + o); h.mm_mine.bo = p[o + 4]; h.mm_mine.coins = g16(p + o + 5); h.mm_mine.secs = p[o + 7]; o += 8; }
+        if (o + 2 <= n) { h.mm_msg_n = p[o]; int ml = p[o + 1]; o += 2; if (o + ml <= n) { int c2 = ml < (int)sizeof h.mm_msg - 1 ? ml : (int)sizeof h.mm_msg - 1; memcpy(h.mm_msg, p + o, (size_t)c2); h.mm_msg[c2] = 0; o += ml; } }
+        if (o + 7 <= n) { h.mm_rival = g32(p + o); h.mm_bo = p[o + 4]; h.mm_coins = g16(p + o + 5); o += 7; }
+    }
     if (!g_hall_in && h.status == NET_HALL_IN) return;  /* (a state of the hall this game just left) */
     AcquireSRWLockExclusive(&g_hall_lock);
     old = g_hall;
@@ -2890,6 +2905,10 @@ static void hall_state(const uint8_t *p, int n) {       /* (client thread) a HAL
         say("hall %s: the lobby does not have this game in it any more: entering again", old.code);     /* (a lobby that started again: op 1 goes on) */
     }
     if (h.status != NET_HALL_IN) return;
+    if (h.mm_known && h.mm_msg[0] && (!old.mm_known || h.mm_msg_n != old.mm_msg_n) && was_in) {      /* (lobby 3.5) the lobby's word on a moneymatch */
+        say("hall: moneymatch: %s", h.mm_msg);
+        menu_popup("Moneymatch", h.mm_msg);
+    }
     if (h.from && h.from != old.from) {
         say("hall %s: %s challenges this player", h.code, h.from_name);
         snprintf(t, sizeof t, "%s challenges you!\nF1 > Arena: Accept or Decline.", h.from_name);
@@ -3323,6 +3342,7 @@ static void tourney_doc(const uint8_t *p, int n) {      /* (client thread) a TOU
     g_td_got = -1;                                      /* (done: the same version again is ignored) */
     tourney_doc_parse((int)tid, ver, text);
 }
+#include "net_shop.inc"                         /* (2026-12-10, lobby 3.5) SotoCoins: the shop, the locker, the skins */
 void net_tourney_get(NetTourney *o) {
     InterlockedExchange64(&g_t_watch, (LONG64)ms_now());
     AcquireSRWLockShared(&g_t_lock);
@@ -4047,6 +4067,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
         if (g_joined) ladder_tick(t);                                                                     /* ladder: a match result until acknowledged */
         if (g_joined) hall_tick(t);                                                                       /* hall (lobby 1.9) */
         if (g_joined) tourney_tick(t);                                                                    /* tournaments (lobby 2.6) */
+        if (g_joined) shop_tick(t);                                                                       /* SotoCoins (lobby 3.5) */
         if (g_joined) arena_tick(t);                                                                      /* arena (lobby 1.6) */
         if (g_joined) rbf_tick(t);                                                                        /* the second port of a rollback match */
         if (g_joined && g_mode == NET_MODE_LOBBY) relay_tick(t);                                           /* (2026-11-27) the relay */
@@ -4129,6 +4150,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_TOURNEY_DOC:
             if (g_joined) tourney_doc(buf + 4, n - 4);
+            break;
+        case T_SHOP_STATE:                              /* (lobby 3.5) */
+            if (g_joined) shop_state(buf + 4, n - 4);
             break;
         case T_ARENA_STATE:
             if (g_joined) arena_state(buf + 4, n - 4);

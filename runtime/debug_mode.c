@@ -801,9 +801,48 @@ static void hs_apply(uint64_t st, int idx, uint32_t type_was) {
     if (rd8(st + 5) == g_hs_m.rule_kind) { if (g_hs_m.rule_kind == 1) wr8(st + 0xa, g_hs_m.stock); }
     else { printf("[rbnet] handshake: player %d: rule kind %d here, %d agreed (not changed: set the same rules on both)\n", idx + 1, rd8(st + 5), g_hs_m.rule_kind); fflush(stdout); }
 }
+/* (2026-12-10, shop) the SotoCoins skin each player wears, in the colour slot its record got (loose_files.c): in an online
+ * match agreed by the handshake this game's player wears its own, the rival the one the lobby says it has on (once its file
+ * is here: net_shop.inc); in a local match the first human player wears this PC's. Skins only change what is drawn, so the
+ * two games need not agree. SSBU_SKINS=0: none. */
+static int g_skin_only;                                  /* the record hook is there for the skins alone (an offline game) */
+static int g_skin_local_done;
+static void skin_apply(uint64_t st, uint64_t rec, int idx) {
+    char dir[600]; int mine = -1, id = 0;
+    if (idx < 0 || idx > 7 || rd32(st + 0x78) == 3) return;
+    if (idx == 0) g_skin_local_done = 0;
+    if (g_dm_skin[idx < 4 ? idx : 0][0] && idx < 4) {    /* (TEST: SSBU_DEBUG_MATCH s1..s4) */
+        int loose_skin_add(const char *dir, int colour);
+        printf("[skin] player %d: fighter kind %d, colour %u: test skin %s\n", idx + 1, (int)rd32(rec + 8), rd8(rec + 0x19), g_dm_skin[idx]); fflush(stdout);
+        loose_skin_add(g_dm_skin[idx], rd8(rec + 0x19));
+        return;
+    }
+    {   const char *e = getenv("SSBU_SKINS"); if (e && e[0] == '0') return; }
+    if (g_hs_ok && !g_hs_local) {
+        int rbn_spectating(void), rbn_local_player(void);
+        int r = rank_of(idx);
+        if (r < 0 || rbn_spectating()) return;
+        mine = r == rbn_local_player();
+    } else if (!g_hs_wanted || g_hs_local) {
+        if (rd32(st + 0x78) != 0 || g_skin_local_done) return;
+        mine = 1; g_skin_local_done = 1;
+    } else return;
+    int net_skin_for(uint64_t ui_chara, int mine, char *dir, int n); void net_skin_failed(uint32_t id); int loose_skin_add(const char *dir, int colour);
+    id = net_skin_for(rd64(st + 0x88), mine, dir, sizeof dir);
+    if (!id) return;
+    int got = loose_skin_add(dir, rd8(rec + 0x19));
+    printf("[skin] player %d (%s): skin %d in colour slot %u: %s\n", idx + 1, mine ? "this player" : "the rival", id, rd8(rec + 0x19), got > 0 ? "on" : "not used (normal colours)"); fflush(stdout);
+    if (got <= 0) net_skin_failed((uint32_t)id);
+}
 static void match_player_hook(Ctx *c, void *user) {
     (void)user;
     uint64_t st = c->x[0], rec = c->x[3]; int idx = (int)c->x[1];
+    if (g_skin_only) {                                   /* (shop) an offline game: only the skins */
+        int loose_skin_clear(void); if (idx == 0) loose_skin_clear();
+        g_orig_player_record(c);
+        skin_apply(st, rec, idx);
+        return;
+    }
     uint64_t was = rd64(st + 0x88); uint32_t type_was = rd32(st + 0x78);
     {   int match_start_fix_panel(uint64_t panel, int idx, int stock);      /* match_start.c: a fight started with no select screen */
         if (match_start_fix_panel(st, idx, g_dm.stock)) type_was = 0; }
@@ -873,11 +912,7 @@ static void match_player_hook(Ctx *c, void *user) {
     if (idx == 1) g_dm_state1_ok = safe_read(st, g_dm_state1, sizeof g_dm_state1);
     {   int loose_skin_clear(void); if (idx == 0) loose_skin_clear(); }      /* (shop phase 0) every match starts without skins */
     g_orig_player_record(c);
-    if (idx >= 0 && idx < 4 && g_dm_skin[idx][0] && rd32(st + 0x78) != 3) {     /* (shop phase 0, TEST) this player's skin, in the colour slot the record got */
-        int loose_skin_add(const char *dir, int colour);
-        printf("[skin] player %d: fighter kind %d, colour %u: skin %s\n", idx + 1, (int)rd32(rec + 8), rd8(rec + 0x19), g_dm_skin[idx]); fflush(stdout);
-        loose_skin_add(g_dm_skin[idx], rd8(rec + 0x19));
-    }
+    skin_apply(st, rec, idx);                            /* (shop) this player's skin, in the colour slot the record got */
     if ((g_hs_lwr ? rank_of(idx) == 1 : g_hs_smctl && idx == 1) && g_lwr_ctl_ok) for (int i = 0; i < 2; i++) wr8(MI_PLAYER(g_seat_of_rank[i]) - 8 + 0x48, g_lwr_ctl[i][LWR_CTL]);      /* (R3 lwr) each player's own option byte (record + 0x48, see lwr_own_controls) */
     if (idx == 1 && rd32(st + 0x78) == 0) { void input_mark(const char *what); input_mark("setup-2p"); }      /* (R3 pub2, test aid) a match set up with a human player 2 (SSBU_SEQ @untilmark:setup-2p) */
     if (getenv("SSBU_DEBUG_P1PROFILE") && idx == 0) {     /* (R3 lwr, research) player 1's name-tag profile index forced (=<n>), or (=c<n>) profile n's
@@ -1061,6 +1096,9 @@ void debug_mode_init(void) {
         if (getenv("SSBU_DEBUG_MATCH")) parse_match(getenv("SSBU_DEBUG_MATCH"));
         printf("debug match: hook on the player record builder %llx: id %d\n", FN_PLAYER_RECORD, hook_install(FN_PLAYER_RECORD, match_player_hook, NULL, &g_orig_player_record));
         if (g_hs_wanted) printf("debug match: hook on the match controls set-up %llx: id %d (R3 lwr: Local Wireless room matches, each player's own controls)\n", (unsigned long long)GA(0x7101780440ULL), hook_install(GA(0x7101780440ULL), controls_fill_hook, NULL, &g_orig_controls_fill));
+    } else if (!(getenv("SSBU_SKINS") && getenv("SSBU_SKINS")[0] == '0')) {      /* (shop) offline: the hook for the skins alone */
+        g_skin_only = 1;
+        printf("debug match: hook on the player record builder %llx for the skins: id %d\n", FN_PLAYER_RECORD, hook_install(FN_PLAYER_RECORD, match_player_hook, NULL, &g_orig_player_record));
     }
     if (getenv("SSBU_DEBUG_RESEARCH")) printf("debug research: hook on the entry set-up: id %d\n", hook_install(FN_ENTRY_SETUP, research_entry_setup, NULL, &g_orig_entry_setup));
     if (getenv("SSBU_DEBUG_DUMP") || g_dm.text[0] || g_end_limit ||getenv("SSBU_DEBUG_RESEARCH") || getenv("SSBU_DEBUG_WATCHENTRY")) CreateThread(NULL, 0, dump_thread, NULL, 0, NULL);
