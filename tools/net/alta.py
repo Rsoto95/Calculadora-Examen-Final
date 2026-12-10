@@ -51,6 +51,7 @@ RATE_WINDOW, RATE_MAX = 600, 40          # per address: at most 40 requests in 1
 ID_LEN, KEY_LEN = 16, 32
 NAME_OK = re.compile(r'[^A-Za-z0-9_.-]+')
 INV_DOWNLOAD_S = 24 * 3600
+GUIA = 'guia.pdf'                        # the players' guide (dist/Guia_SSBU_en_linea.pdf), beside alta.py
 BASE_URL = 'https://elvergalarga.tailea9178.ts.net:10000'
 RESERVED = {'admin', 'api', 'assets', 'attachments', 'avatars', 'explore', 'help', 'install', 'issues', 'login', 'notifications',
             'org', 'pulls', 'repo', 'user', 'raw', 'releases', 'swagger', 'rsoto95', 'ghost', 'gitea-actions', 'prueba'}
@@ -308,45 +309,53 @@ class Alta:
 
 
 PAGE = """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>Latam Smash Club</title><style>
+<meta name="robots" content="noindex"><title>Fight Club</title><style>
 body{margin:0;background:#0d1016;color:#e8e6e0;font:17px/1.5 system-ui,sans-serif;display:flex;justify-content:center}
 main{max-width:620px;padding:40px 22px}h1{font-size:28px;margin:0 0 6px;color:#f2c14e}h2{font-size:19px;margin:28px 0 8px}
 .card{background:#171c25;border:1px solid #2a3140;border-radius:12px;padding:18px 20px;margin:18px 0}
 button,.btn{display:inline-block;background:#f2c14e;color:#1a1300;border:0;border-radius:10px;padding:12px 22px;font:600 17px system-ui;
 cursor:pointer;text-decoration:none}code{background:#0d1016;border:1px solid #2a3140;border-radius:6px;padding:2px 8px;font-size:18px}
-.warn{color:#ffb4a2}.muted{color:#9aa3b2;font-size:15px}ol li{margin:6px 0}
+.warn{color:#ffb4a2}.muted{color:#9aa3b2;font-size:15px}ol li{margin:6px 0}a{color:#f2c14e}
 </style></head><body><main>%s</main></body></html>"""
+
+# (2026-12-10, owner: "esta pantalla no tiene que hacer nada de referencia a smash: te han invitado al fight club"; the button
+# "no tiene que decir descargar el juego ... descargar guia") nothing on these pages names the game, the console or the club
 
 
 def page_invite(de, code, st):
     if st == 'used':
-        body = ('<h1>Este enlace ya se usó</h1><p>Cada invitación es para una sola persona. Si eras tú, usa el usuario y la '
-                'contraseña que te salieron (también están en el juego: <b>F1 → About</b>).</p><p class="muted">Si no, pídele a %s otro enlace.</p>' % esc(de))
+        body = ('<h1>Este enlace ya se usó</h1><p>Cada invitación es para una sola persona y funciona una sola vez. Si eras tú, usa el '
+                'usuario y la contraseña que te salieron.</p><p class="muted">Si no, pídele a %s un enlace nuevo.</p>' % esc(de))
     elif st == 'expired':
         body = '<h1>Este enlace venció</h1><p>Los enlaces duran 7 días. Pídele a <b>%s</b> uno nuevo.</p>' % esc(de)
     elif st != 'ok':
         body = '<h1>Enlace no válido</h1><p>Revisa que lo copiaste completo, o pide uno nuevo a quien te invitó.</p>'
     else:
-        body = ('<h1>%s te invitó a Latam Smash Club</h1><p>Un club privado de Smash Ultimate en PC: ranked, torneos, repeticiones y '
-                'tienda de skins.</p><div class="card"><form method="post"><p>Al pulsar el botón te damos <b>tu usuario y tu '
-                'contraseña</b> y la descarga del juego. El enlace funciona <b>una sola vez</b>.</p><button>Obtener mi acceso</button>'
-                '</form></div><p class="muted">Necesitas tu propia copia del juego de Switch (versión 13.0.5) para instalarlo.</p>' % esc(de))
+        body = ('<h1>Te han invitado al Fight Club</h1><p><b>%s</b> te mandó esta invitación. Es privada: solo entra quien la recibe.</p>'
+                '<div class="card"><form method="post"><p>Al pulsar el botón recibes <b>tu usuario</b>, <b>tu contraseña</b> y la '
+                '<b>guía con los archivos</b> para empezar.</p><p class="warn">Este enlace funciona una sola vez y es solo para ti: '
+                'no lo reenvíes.</p><button>Obtener mi acceso</button></form></div>'
+                '<p class="muted">La primera regla del Fight Club: no compartas tu acceso ni este enlace.</p>' % esc(de))
     return (PAGE % body).encode()
 
 
 def page_welcome(de, code, got):
-    body = ('<h1>¡Bienvenido al club!</h1><p>Te invitó <b>%s</b>. Esto es solo para ti, <b>no lo compartas</b>:</p>'
+    body = ('<h1>Bienvenido al Fight Club</h1><p>Te invitó <b>%s</b>. Esto es solo para ti, <b>no lo compartas</b>:</p>'
             '<div class="card"><p>Usuario: <code>%s</code></p><p>Contraseña: <code>%s</code></p>'
             '<p class="warn">Guárdalos ahora (una foto o una nota): esta página no se vuelve a mostrar.</p></div>'
-            '<p><a class="btn" href="../descargar/%s?k=%s">Descargar el juego (ZIP, 10 MB)</a></p>'
-            '<p class="muted">El botón funciona una vez. Si la descarga falla, entra a la página del club con tu usuario y '
-            'contraseña y baja el ZIP desde ahí (Code → Download ZIP).</p><h2>Para instalar</h2><ol>'
-            '<li>Descomprime el ZIP en una carpeta nueva (por ejemplo <code>D:\\SSBU</code>).</li>'
-            '<li>Abre <b>Install SSBU.bat</b>. La primera vez te pide tu <b>usuario y contraseña</b>: escríbelos una vez.</li>'
-            '<li>Sigue el instalador. Cuando termine, juega con <b>Play SSBU.bat</b>. Se actualiza solo.</li>'
-            '<li>Entra a la <b>Ranked Room</b> y juega tus primeras 10 ranked: tú y %s reciben <b>500 SotoCoins</b> cada uno.</li></ol>'
-            '<p class="muted">Tu usuario y contraseña también están en el juego: <b>F1 → About</b>. No los muestres en stream.</p>'
-            % (esc(de), esc(got['usuario']), esc(got['password']), code, got['k'], esc(de)))
+            '<p><a class="btn" href="../guia/%s?k=%s">Descargar la guía (PDF)</a> &nbsp; '
+            '<a class="btn" href="../descargar/%s?k=%s">Descargar los archivos (ZIP)</a></p>'
+            '<p class="muted">La guía explica todo paso a paso: léela primero. El botón de los archivos funciona una vez; si falla, '
+            'entra a <a href="/">la página del club</a> con tu usuario y contraseña y bájalos desde ahí (Code → Download ZIP).</p>'
+            '<h2>Primeros pasos</h2><ol>'
+            '<li>Crea una carpeta corta en el disco C: (la guía dice cuál) y copia ahí todo lo que trae la carpeta de adentro del ZIP.</li>'
+            '<li>Abre el instalador: el archivo <b>Install</b> de esa carpeta. La primera vez te pide tu <b>usuario y contraseña</b>: '
+            'escríbelos una vez.</li>'
+            '<li>El instalador te dice qué archivos tuyos necesita. Cuando termine, entra con el archivo <b>Play</b>. Se actualiza solo.</li>'
+            '<li>Juega tus primeras 10 partidas ranked: tú y %s reciben <b>500 SotoCoins</b> cada uno.</li></ol>'
+            '<p class="muted">Dudas: pregúntale a quien te invitó. Tu usuario y contraseña también los ves en <b>F1 → About</b>; '
+            'no los muestres en stream.</p>'
+            % (esc(de), esc(got['usuario']), esc(got['password']), code, got['k'], code, got['k'], esc(de)))
     return (PAGE % body).encode()
 
 
@@ -403,11 +412,28 @@ def handler_for(alta):
             if kind == 'unirse':
                 de = (q.get('de') or [''])[0][:40]
                 return self.html(200, page_invite(de, code, alta.invitation(code, de)[0]))
+            if kind == 'guia':                           # (the PDF guide, beside alta.py: any time in the 24 h, not used up)
+                e = alta.invitados.get((code or '').upper())
+                k = (q.get('k') or [''])[0]
+                if not (e and k and hmac.compare_digest(e.get('descarga', ''), k) and alta.now() - e.get('at', 0) < INV_DOWNLOAD_S):
+                    return self.html(403, (PAGE % '<h1>Enlace vencido</h1><p>Pídele la guía a quien te invitó.</p>').encode())
+                try:
+                    with open(GUIA, 'rb') as f:
+                        raw = f.read()
+                except OSError:
+                    return self.html(404, (PAGE % '<h1>La guía no está</h1><p>Pídesela a quien te invitó.</p>').encode())
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/pdf')
+                self.send_header('Content-Disposition', 'attachment; filename="guia-fight-club.pdf"')
+                self.send_header('Content-Length', str(len(raw)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                return self.wfile.write(raw)
             if kind == 'descargar':
                 if not alta.download_ok(code, (q.get('k') or [''])[0]):
                     return self.html(403, (PAGE % '<h1>Esta descarga ya se usó</h1><p>El botón funciona una sola vez. Entra a '
-                                           '<a href="/">la página del club</a> con tu usuario y contraseña, abre '
-                                           '<b>Rsoto95/latam-smash-club</b> y pulsa <b>Code → Download ZIP</b>.</p>').encode())
+                                           '<a href="/">la página del club</a> con tu usuario y contraseña, abre el proyecto y '
+                                           'pulsa <b>Code → Download ZIP</b>.</p>').encode())
                 if self.stream_zip():
                     alta.download_done(code)
                 return None
@@ -420,7 +446,7 @@ def handler_for(alta):
                 with urllib.request.urlopen(req, timeout=120) as r:
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/zip')
-                    self.send_header('Content-Disposition', 'attachment; filename="latam-smash-club.zip"')
+                    self.send_header('Content-Disposition', 'attachment; filename="fight-club.zip"')
                     n = r.headers.get('Content-Length')
                     if n:
                         self.send_header('Content-Length', n)

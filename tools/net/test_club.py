@@ -181,7 +181,7 @@ class AltaJoinTest(unittest.TestCase):
         self.assertEqual(self.a.join(self.code, "Ana")[0], 'expired')
         off = AL.Alta({'accounts': {}, 'ids': {}}, os.path.join(self.dir, 'c2.json'), os.path.join(self.dir, 'p.json'), self.g)
         self.assertEqual(off.invitation(self.code, "Ana")[0], 'bad')
-        self.assertIn(b'te invit', AL.page_invite("Ana", self.code, 'ok'))
+        self.assertIn(b'Fight Club', AL.page_invite("Ana", self.code, 'ok'))
         self.assertIn(b'&lt;b&gt;', AL.page_invite("<b>", self.code, 'ok'))  # (the name is escaped)
 
 
