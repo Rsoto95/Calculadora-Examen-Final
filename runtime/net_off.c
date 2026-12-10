@@ -118,4 +118,5 @@ int net_skin_status(uint32_t id, float *done) { (void)id; if (done) *done = 0; r
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha) { (void)id; (void)size; (void)sha; }
 int net_skin_thumb(uint32_t id, char *path, int n) { (void)id; (void)path; (void)n; return 0; }
 int net_skin_for(uint64_t ui_chara, int mine, char *dir, int n) { (void)ui_chara; (void)mine; (void)dir; (void)n; return 0; }
+int net_skin_for_seat(uint64_t ui_chara, int seat, char *dir, int n) { (void)ui_chara; (void)seat; (void)dir; (void)n; return 0; }
 void net_skin_failed(uint32_t id) { (void)id; }

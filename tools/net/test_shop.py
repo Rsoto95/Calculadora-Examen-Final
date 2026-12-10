@@ -248,6 +248,8 @@ class ShopTest(unittest.TestCase):
         self.assertEqual(self.shop.take_upload(self.a, 7, blob[:-1] + b"x"), "not the catalog's file")
         self.assertEqual(self.shop.take_upload(self.a, 7, blob), "")
         self.assertEqual(self.shop.rival_lines(self.a, None), [])
+        self.assertEqual(self.shop.watch_lines([None, self.a]), ["sw 1 mario 7 %d %s 1" % (len(blob), S.sha256_hex(blob))])     # (a spectator)
+        self.assertEqual(self.shop.watch_lines([self.b, None]), [])
         self.assertTrue(self.shop.rival_lines(self.b, self.a)[0].endswith(" 1"))
 
     def test_pack_roundtrip(self):

@@ -315,13 +315,13 @@ enum { NET_SH_LOOK = 0, NET_SH_BUY, NET_SH_EQUIP, NET_SH_REPORT, NET_SH_WANT };
 #define NET_SHOP_ITEMS 160                     /* (2026-12-10: a period shows one skin per fighter used: ~50, + what this player owns) */
 typedef struct { uint32_t id; int price; char rarity[12]; int owned; uint32_t size; char sha[65]; char fighter[24]; int slot, on_server, in_week;
                  char name[48], author[40], link[128]; } NetShopItem;
-typedef struct { char fighter[24]; uint32_t id, size; char sha[65]; int on_server; } NetSkinRef;
+typedef struct { char fighter[24]; uint32_t id, size; char sha[65]; int on_server; int seat; } NetSkinRef;      /* seat: (a spectator, "sw") the watched fight's player 0/1; -1: the rival's */
 typedef struct {
     int known; char off[96];                    /* off: why there is no shop (another server, no ranked account) */
     int balance, held; char week[16]; int week_left;
     int n; NetShopItem items[NET_SHOP_ITEMS];   /* this week's (in_week), then the rest of what this player owns */
     int neq; NetSkinRef eq[96];                 /* this player's skins on, by fighter */
-    int nrv; NetSkinRef rv[96];                 /* (at a station / in a set) the rival's */
+    int nrv; NetSkinRef rv[96];                 /* (at a station / in a set) the rival's; (2026-12-10, watching a fight) both its players' (seat 0/1) */
     char msg[128];                              /* the lobby's answer to the last request */
     uint32_t ver; int pending;
 } NetShop;
@@ -332,6 +332,7 @@ int net_skin_status(uint32_t id, float *done);  /* 0 not on this PC, 1 downloadi
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha);
 int net_skin_thumb(uint32_t id, char *path, int n);      /* 1: its picture (jpg) is at path; 0: asked for */
 int net_skin_for(uint64_t ui_chara, int mine, char *dir, int n);      /* the folder of the skin this fighter wears (mine, or the rival's); its id, 0 none */
+int net_skin_for_seat(uint64_t ui_chara, int seat, char *dir, int n);      /* (2026-12-10) a spectator: the skin player seat (0/1) of the watched fight wears */
 void net_skin_failed(uint32_t id);              /* it did not load: its folder redone, the server told */
 void net_hall_op(int op, uint32_t arg, const char *code);    /* NET_HALL_*: arg = a player's address or a station number; code for ENTER */
 const char *net_hall_name(const NetHall *h, uint32_t ip);    /* a member's name ("" unknown) */

@@ -734,6 +734,20 @@ class Shop:
                     out.append("up %d" % i)
         return out
 
+    def watch_lines(self, players):
+        """(2026-12-10, owner: "al espectador no le salen las skins?") a spectator's game: "sw <seat> <fighter> <id> <size> <sha256>
+        <on the server 0/1>" for each skin the two players of the fight it watches have on (seat 0/1: the station's players
+        in order, a set's players in the bracket's order; None: nobody there)"""
+        out = []
+        for seat, acc in enumerate(players[:2]):
+            if acc is None:
+                continue
+            for f, i in sorted(self.equipped(acc).items()):
+                it = self.item(i)
+                if it is not None and it["state"] == "ok":
+                    out.append("sw %d %s %d %d %s %d" % (seat, f, i, it["size"], it["sha256"], int(self.has_file(i)) if self.dir else 1))
+        return out
+
     def take_upload(self, acc, iid, blob):
         """a player's game sends the file of a skin it owns that the server lacks: kept when its size and sha256 are the
         catalog's. Returns "" (kept) or the reason"""

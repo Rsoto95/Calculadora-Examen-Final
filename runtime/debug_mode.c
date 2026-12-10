@@ -822,7 +822,15 @@ static void skin_apply(uint64_t st, uint64_t rec, int idx) {
     if (g_hs_ok && !g_hs_local) {
         int rbn_spectating(void), rbn_local_player(void);
         int r = rank_of(idx);
-        if (r < 0 || rbn_spectating()) return;
+        if (r < 0) return;
+        if (rbn_spectating()) {                           /* (2026-12-10) a spectator: the skin each of the watched fight's players has on */
+            int net_skin_for_seat(uint64_t ui_chara, int seat, char *out, int n), loose_skin_add(const char *dir, int colour);
+            id = net_skin_for_seat(rd64(st + 0x88), r, dir, sizeof dir);
+            if (!id) { printf("[skin] player %d (watched): no skin (normal colours)\n", idx + 1); fflush(stdout); return; }
+            int got = loose_skin_add(dir, rd8(rec + 0x19));
+            printf("[skin] player %d (watched): skin %d in colour slot %u: %s\n", idx + 1, id, rd8(rec + 0x19), got > 0 ? "on" : "not used (normal colours)"); fflush(stdout);
+            return;
+        }
         mine = r == rbn_local_player();
     } else if (!g_hs_wanted || g_hs_local) {
         if (rd32(st + 0x78) != 0 || g_skin_local_done) return;

@@ -317,6 +317,20 @@ static void sk_mine_load(void) {
     }
     fclose(f);
 }
+/* (2026-12-10, owner: "al espectador no le salen las skins?") a spectator: the skin player `seat` (0/1) of the watched fight has on
+ * for ui_chara; that seat's first, else the other's (a set's seats may come in the other order: a fighter only one of
+ * them plays is still right) */
+int net_skin_for_seat(uint64_t ui_chara, int seat, char *out, int n) {
+    uint32_t id = 0; char sha[65] = "";
+    AcquireSRWLockShared(&g_sh_lock);
+    for (int pass = 0; pass < 2 && !id; pass++)
+        for (int i = 0; i < g_sh.nrv && !id; i++)
+            if (g_sh.rv[i].seat >= 0 && (pass ? g_sh.rv[i].seat != seat : g_sh.rv[i].seat == seat) && sk_fighter_is(g_sh.rv[i].fighter, ui_chara)) { id = g_sh.rv[i].id; memcpy(sha, g_sh.rv[i].sha, 65); }
+    ReleaseSRWLockShared(&g_sh_lock);
+    if (!id || !sk_have(id, sha)) return 0;
+    char r[MAX_PATH]; sk_root(r, sizeof r); snprintf(out, (size_t)n, "%s/%u", r, id);
+    return (int)id;
+}
 int net_skin_for(uint64_t ui_chara, int mine, char *out, int n) {
     uint32_t id = 0; char sha[65] = "";
     AcquireSRWLockExclusive(&g_sh_lock);
@@ -356,8 +370,8 @@ static void shop_tick(uint64_t t) {                     /* (client thread, joine
     AcquireSRWLockShared(&g_sh_lock); int req = g_sh_pending, off = g_sh.known && g_sh.off[0]; ReleaseSRWLockShared(&g_sh_lock);
     if (req) { if (t - g_sh_tx >= 400) shop_send(t); return; }
     int watching = t - (uint64_t)g_sh_watch < 3000;
-    AcquireSRWLockShared(&g_hall_lock); int matched = g_hall.known && g_hall.status == NET_HALL_IN && (g_hall.state == NET_HP_MATCHED || g_hall.state == NET_HP_PLAYING); ReleaseSRWLockShared(&g_hall_lock);
-    AcquireSRWLockShared(&g_t_lock); int in_set = g_t.set >= 0; ReleaseSRWLockShared(&g_t_lock);
+    AcquireSRWLockShared(&g_hall_lock); int matched = g_hall.known && g_hall.status == NET_HALL_IN && (g_hall.state == NET_HP_MATCHED || g_hall.state == NET_HP_PLAYING || g_hall.state == NET_HP_QUEUED); ReleaseSRWLockShared(&g_hall_lock);
+    AcquireSRWLockShared(&g_t_lock); int in_set = g_t.set >= 0 || g_t.w_tid; ReleaseSRWLockShared(&g_t_lock);      /* (a line / a set watched: the players' skins) */
     uint64_t every = watching ? 2000 : (matched || in_set) ? 4000 : off ? 300000 : 60000;
     if (!g_sh_tx || t - g_sh_tx >= every) shop_send(t);
 }
@@ -386,7 +400,8 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
         else if (!strncmp(ln, "wk ", 3)) sscanf(ln + 3, "%15s %d", s.week, &s.week_left);
         else if ((!strncmp(ln, "it ", 3) || !strncmp(ln, "inv ", 4)) && s.n < NET_SHOP_ITEMS) sh_item(&s.items[s.n++], ln + (ln[1] == 't' ? 3 : 4), ln[1] == 't');
         else if (!strncmp(ln, "eq ", 3) && s.neq < 96) { NetSkinRef *e = &s.eq[s.neq]; if (sscanf(ln + 3, "%23s %u", e->fighter, &e->id) == 2) s.neq++; }
-        else if (!strncmp(ln, "rv ", 3) && s.nrv < 96) { NetSkinRef *e = &s.rv[s.nrv]; if (sscanf(ln + 3, "%23s %u %u %64s %d", e->fighter, &e->id, &e->size, e->sha, &e->on_server) == 5) s.nrv++; }
+        else if (!strncmp(ln, "rv ", 3) && s.nrv < 96) { NetSkinRef *e = &s.rv[s.nrv]; e->seat = -1; if (sscanf(ln + 3, "%23s %u %u %64s %d", e->fighter, &e->id, &e->size, e->sha, &e->on_server) == 5) s.nrv++; }
+        else if (!strncmp(ln, "sw ", 3) && s.nrv < 96) { NetSkinRef *e = &s.rv[s.nrv]; if (sscanf(ln + 3, "%d %23s %u %u %64s %d", &e->seat, e->fighter, &e->id, &e->size, e->sha, &e->on_server) == 6) s.nrv++; }      /* (2026-12-10) a spectator: the watched fight's players' */
         else if (!strncmp(ln, "up ", 3) && nup < 16) ups[nup++] = (uint32_t)strtoul(ln + 3, NULL, 10);
         else if (!strncmp(ln, "msg ", 4)) snprintf(s.msg, sizeof s.msg, "%s", ln + 4);
     }
@@ -406,7 +421,7 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
     if (s.off[0] && !was_off) say("shop: off on this server: %s", s.off);
     for (int k = 0; k < s.n; k++) if (s.items[k].owned && s.items[k].on_server && s.items[k].sha[0]) net_skin_fetch(s.items[k].id, s.items[k].size, s.items[k].sha);   /* (what I own comes once) */
     {   int menu_skins_on(void); if (menu_skins_on())       /* (F1 skins off: the rivals' never downloaded) */
-    for (int i = 0; i < s.nrv; i++) if (s.rv[i].on_server && i < 12) net_skin_fetch(s.rv[i].id, s.rv[i].size, s.rv[i].sha);       /* (the rival's) */ }
+    for (int i = 0; i < s.nrv; i++) if (s.rv[i].on_server && i < 24) net_skin_fetch(s.rv[i].id, s.rv[i].size, s.rv[i].sha);       /* (the rival's) */ }
     for (int i = 0; i < nup; i++) if (sk_have(ups[i], NULL)) sk_job(SK_UP, ups[i], 0, NULL, 0);
 }
 static void shop_state(const uint8_t *p, int n) {       /* (client thread) a SHOP_STATE body: its parts put together */

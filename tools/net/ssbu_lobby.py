@@ -2880,7 +2880,29 @@ class Lobby(TourneyMixin):
             c.shop_msg = msg
         rv = self.rival_client(c)
         self.shop_send(c, seq if op != SH_LOOK else (c.shop_seq or 0), sh.lines(acc, c.shop_msg)
-                       + sh.rival_lines(acc, rv.ladder_id if rv is not None else None))
+                       + sh.rival_lines(acc, rv.ladder_id if rv is not None else None)
+                       + (sh.watch_lines(self.watched_accounts(c)) if rv is None else []))
+
+    def watched_accounts(self, c):
+        """(2026-12-10) the two accounts of the fight c only watches: the station whose line it is in (Ranked Room), or the
+        tournament set it watches from the bracket; [] when it watches nothing"""
+        try:
+            if c.hall is not None:
+                st = c.hall.line_of(c)
+                if st is not None and c not in st.players:
+                    return [x.ladder_id if x is not None else None for x in st.players[:2]]
+            w = getattr(c, "t_watch", None)
+            if w is not None and self.tourneys is not None:
+                t = self.tourneys.get(w[0])
+                if t is not None:
+                    out = []
+                    for e in t.view[w[1]]["p"][:2]:
+                        pid = t.entrants[e]["pid"] if e not in (None, tournament_mod.BYE) else None
+                        out.append(bytes.fromhex(pid) if pid else None)
+                    return out
+        except (AttributeError, KeyError, ValueError, IndexError, TypeError):
+            pass
+        return []
 
     def rival_client(self, c):
         """the game c plays against now or next: its hall station's other player, or its set's opponent (None: nobody)"""
