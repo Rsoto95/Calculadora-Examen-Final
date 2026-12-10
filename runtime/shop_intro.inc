@@ -12,7 +12,7 @@ static volatile LONG g_gd_req = -1;
 struct GdPage { const char *title; const char *lines[8]; const char *en; int hot; };     /* hot: the line in orange (-1 none) */
 static const GdPage k_gd_shop[] = {
     {"SOTOCOINS: LAS MONEDAS DEL CLUB",
-     {"No se compran con dinero y no valen dinero: son para skins y para apostar.",
+     {"No se compran con dinero y no valen dinero: son para skins y para moneymatches (sin dinero).",
       "Cada 2 semanas (lunes) recibes 1000 SotoCoins si jugaste",
       "al menos 3 partidas ranked en esas dos semanas.",
       "¿Quieres más? Gánaselas a alguien en un moneymatch.", NULL},
@@ -40,17 +40,17 @@ static const GdPage k_gd_shop[] = {
       "y en TU juego todos salen con los colores normales.", NULL},
      "Wearing one: L / R in the fighter picker. Rivals see it. F1 > Online > Show skins turns them off.", 0},
     {"¡LISTO!",
-     {"Para apostar SotoCoins contra alguien: entra a la Ranked Room,",
+     {"Para jugar un moneymatch (sin dinero): entra a la Ranked Room,",
       "la primera vez te explicamos el MONEYMATCH paso a paso.",
       "Estas guías se vuelven a ver en F1 > Online.", "",
       "A: ¡vamos a la tienda!", NULL},
      "Done! A: open the shop. The moneymatch guide shows in the Ranked Room. F1 > Online shows both again.", 4}};
 static const GdPage k_gd_mm[] = {
-    {"MONEYMATCH: APUESTA SOTOCOINS",
+    {"MONEYMATCH: SOTOCOINS EN JUEGO (SIN DINERO)",
      {"Un moneymatch es un set (Best of 3 o Best of 5) con SotoCoins en juego.",
       "Cada uno pone las mismas monedas y el GANADOR SE LLEVA TODO.",
       "Ejemplo: 200 cada uno, el que gana el set recibe 400.",
-      "Necesitas 10 partidas ranked y las monedas que apuestas.", NULL},
+      "Necesitas 10 partidas ranked y las SotoCoins que pones.", NULL},
      "A moneymatch: a Bo3 / Bo5 set, both put the same coins, the winner takes all. 10 ranked games needed.", 1},
     {"1. RETAR A ALGUIEN",
      {"Los dos tienen que estar LIBRES: sin sentarse en una estación ni en fila",
