@@ -93,13 +93,37 @@ static int art_load(Art *a) {
     }
     static const char *const dirs[2] = {"replace", "replace_patch"};
     uint8_t *d = NULL; size_t n = 0;
+    /* (2026-12-10, owner: "choosing the colour shows only a number") a fighter's id may name its colour or a skin:
+     * "mario#03" = colour slot 3's picture (chara_N_mario_03), "mario#s7" = the picture skin 7 brings (skins/7/ui/...) */
+    char base[24]; int col = 0; long skin = 0;
+    snprintf(base, sizeof base, "%s", a->id);
+    if (a->kind != ART_STAGE) { char *hs = strchr(base, '#'); if (hs) { *hs = 0; if (hs[1] == 's') skin = atol(hs + 2); else col = atoi(hs + 1); if (col < 0 || col > 99) col = 0; } }
+    if (skin > 0) {
+#ifdef _WIN32
+        int c = a->kind == ART_WIDE ? 6 : 4;
+        char exe[MAX_PATH + 160]; DWORD m = GetModuleFileNameA(NULL, exe, MAX_PATH);
+        while (m && exe[m - 1] != '\\' && exe[m - 1] != '/') m--;
+        for (int k = 0; k < 2 && !d && m; k++) {
+            char pat[MAX_PATH + 160]; snprintf(pat, sizeof pat, "%.*sskins\\%ld\\ui\\%s\\chara\\chara_%d\\chara_%d_*.bntx", (int)m, exe, skin, dirs[k], c, c);
+            WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(pat, &fd);
+            if (fh == INVALID_HANDLE_VALUE) continue;
+            char *sl = strrchr(pat, '\\'); if (sl) snprintf(sl + 1, sizeof pat - (size_t)(sl + 1 - pat), "%s", fd.cFileName);
+            FindClose(fh);
+            FILE *f = fopen(pat, "rb");
+            if (f) { fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+                if (sz > 0 && sz < (32l << 20) && (d = (uint8_t *)malloc((size_t)sz)) && fread(d, 1, (size_t)sz, f) != (size_t)sz) { free(d); d = NULL; }
+                n = d ? (size_t)sz : 0; fclose(f); }
+        }
+#endif
+        if (!d) return 0;                               /* (the skin brings no such picture: the caller shows the shop's) */
+    }
     char alt[32] = "";                                  /* (2026-12-09) Pyra / Mythra: the pictures may carry the "e" the ui_chara names do not */
-    if (a->kind != ART_STAGE && (!strcmp(fighter_file(a->id), "flame_first") || !strcmp(fighter_file(a->id), "light_first"))) snprintf(alt, sizeof alt, "e%s", fighter_file(a->id));
+    if (a->kind != ART_STAGE && (!strcmp(fighter_file(base), "flame_first") || !strcmp(fighter_file(base), "light_first"))) snprintf(alt, sizeof alt, "e%s", fighter_file(base));
     for (int k = 0; k < 4 && !d; k++) {
-        const char *fid = k < 2 ? fighter_file(a->id) : alt;
+        const char *fid = k < 2 ? fighter_file(base) : alt;
         if (k >= 2 && !alt[0]) break;
         if (a->kind == ART_STAGE) snprintf(p, sizeof p, "ui/%s/stage/stage_2/stage_2_%s.bntx", dirs[k & 1], stage_file(a->id));
-        else { int c = a->kind == ART_WIDE ? 6 : 4; snprintf(p, sizeof p, "ui/%s/chara/chara_%d/chara_%d_%s_00.bntx", dirs[k & 1], c, c, fid); }
+        else { int c = a->kind == ART_WIDE ? 6 : 4; snprintf(p, sizeof p, "ui/%s/chara/chara_%d/chara_%d_%s_%02d.bntx", dirs[k & 1], c, c, fid, col); }
         if (!arc_read(p, &d, &n)) d = NULL;
     }
     if (!d) return 0;

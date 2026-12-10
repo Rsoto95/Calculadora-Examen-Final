@@ -1097,8 +1097,12 @@ static void draw_tourney_screen(void) {
         hs_slant(dl, ImVec2(p0.x - H * 0.03f, p0.y), ImVec2(W * 0.42f, p0.y + H * 0.075f), H * 0.03f, IM_COL32(236, 54, 62, 255), IM_COL32(150, 16, 30, 255));
         hs_text_outline(dl, F, H * 0.05f, ImVec2(p0.x + W * 0.01f, p0.y + H * 0.012f), white, IM_COL32(110, 0, 10, 255), "CHOOSE YOUR FIGHTER");
         dl->AddText(f, H * 0.026f, ImVec2(W * 0.45f, p0.y + H * 0.025f), gold, tt_fighter_name(g_tt_pick_at));
-        {   char cl[48]; snprintf(cl, sizeof cl, "Colour %d / 8  (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1);      /* (2026-12-05) */
-            dl->AddText(f, H * 0.026f, ImVec2(W * 0.72f, p0.y + H * 0.025f), IM_COL32(140, 220, 255, 255), cl); }
+        {   char cl[160]; look_label(cl, sizeof cl, k_hall_fighters[g_tt_pick_at].id, 0);      /* (2026-12-05; 2026-12-10: or the skin, and its picture) */
+            float ps = H * 0.085f, px = W * 0.635f, py = p0.y - H * 0.005f;
+            look_image(dl, ART_SQUARE, k_hall_fighters[g_tt_pick_at].id, ImVec2(px, py), ImVec2(px + ps, py + ps), ps * 0.15f);
+            hs_slant_edge(dl, ImVec2(px, py), ImVec2(px + ps, py + ps), ps * 0.15f, IM_COL32(140, 220, 255, 255), H * 0.0025f);
+            char fit[160]; hs_fit(fit, sizeof fit, f, H * 0.024f, W * 0.97f - (px + ps + W * 0.01f), cl);
+            dl->AddText(f, H * 0.024f, ImVec2(px + ps + W * 0.01f, p0.y + H * 0.027f), IM_COL32(140, 220, 255, 255), fit); }
         int rows_ = (HALL_FIGHTERS + HALL_PICK_COLS - 1) / HALL_PICK_COLS;
         float gx = p0.x, gy = p0.y + H * 0.1f, gw = (p1.x - p0.x) / HALL_PICK_COLS, gh = (p1.y - gy - H * 0.05f) / rows_; const float kt = gh * 0.16f;
         for (int i = 0; i < HALL_FIGHTERS; i++) {
@@ -1106,7 +1110,8 @@ static void draw_tourney_screen(void) {
             int on = i == g_tt_pick_at, chosen = !strcmp(g_tt_fighter, k_hall_fighters[i].id);
             ImVec2 c0(cx + gw * 0.03f, cy + gh * 0.04f), c1(cx + gw * 0.97f, cy + gh * 0.96f);
             hs_slant(dl, c0, c1, kt, on ? IM_COL32(255, 210, 90, 255) : IM_COL32(58, 64, 120, 255), on ? IM_COL32(220, 120, 30, 255) : IM_COL32(22, 24, 56, 255));
-            if (!hs_slant_image(dl, ART_SQUARE, k_hall_fighters[i].id, c0, ImVec2(c1.x, c1.y - (c1.y - c0.y) * 0.2f), kt * 0.8f, IM_COL32(255, 255, 255, 255), 1.0f))
+            if (!(on ? look_image(dl, ART_SQUARE, k_hall_fighters[i].id, c0, ImVec2(c1.x, c1.y - (c1.y - c0.y) * 0.2f), kt * 0.8f)      /* (2026-12-10: the cursor's in the colour / skin) */
+                     : hs_slant_image(dl, ART_SQUARE, k_hall_fighters[i].id, c0, ImVec2(c1.x, c1.y - (c1.y - c0.y) * 0.2f), kt * 0.8f, IM_COL32(255, 255, 255, 255), 1.0f)))
                 hs_spinner(dl, ImVec2((c0.x + c1.x) * 0.5f, (c0.y + c1.y) * 0.4f), gh * 0.12f, IM_COL32(255, 255, 255, 120));
             hs_slant_edge(dl, c0, c1, kt, on ? white : chosen ? gold : IM_COL32(255, 255, 255, 60), on ? H * 0.004f : chosen ? H * 0.003f : H * 0.0015f);
             float fs = (c1.y - c0.y) * 0.16f; char nm[48]; snprintf(nm, sizeof nm, "%s", k_hall_fighters[i].name); { size_t L = strlen(nm); if (L > 2 && nm[L - 1] == '*') nm[L - 2] = 0; }

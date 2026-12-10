@@ -3510,6 +3510,48 @@ static float hs_logo(ImDrawList *dl, ImVec2 p, float h, float alpha) {
 static float hs_logo_w(float h) {                       /* the logo's width at that height (its picture's proportions) */
     int iw = 0, ih = 0; return hall_art(ART_OURS, "sotosmash_logo", &iw, &ih) && ih > 0 ? h * iw / ih : 0;
 }
+/* (2026-12-10, owner: "choosing the colour shows only a number, not the colour or the skin") how this player will look
+ * with fighter hid: the picture id of the skin it wears (its file on this PC: "mario#s7", hall_art.c) or of the colour
+ * chosen ("mario#03"); *skin = the skin's id (0: none), name = its name. Render thread. */
+static int look_fighter_is(const char *shop_fighter, const char *hid) {      /* the shop's fighter folder = the hall's id */
+    if (!strcmp(shop_fighter, hid)) return 1;
+    if (!strcmp(hid, "ice_climber")) return !strcmp(shop_fighter, "popo") || !strcmp(shop_fighter, "nana");
+    if (!strcmp(hid, "element")) return !strcmp(shop_fighter, "eflame") || !strcmp(shop_fighter, "elight");
+    if (!strcmp(hid, "ptrainer")) return !strcmp(shop_fighter, "pzenigame") || !strcmp(shop_fighter, "pfushigisou") || !strcmp(shop_fighter, "plizardon");
+    return 0;
+}
+static const char *pick_look(const char *hid, uint32_t *skin, char *name, size_t nn) {
+    static NetShop s; static ULONGLONG t; static char out[24];
+    ULONGLONG now = GetTickCount64();
+    if (!t || now - t > 500) { net_shop_get(&s); t = now; }
+    *skin = 0; if (name && nn) name[0] = 0;
+    for (int i = 0; i < s.neq && !*skin; i++)
+        if (s.eq[i].id && look_fighter_is(s.eq[i].fighter, hid) && net_skin_status(s.eq[i].id, NULL) == 2) {
+            *skin = s.eq[i].id;
+            for (int k = 0; k < s.n && name; k++) if (s.items[k].id == *skin) snprintf(name, nn, "%s", s.items[k].name);
+        }
+    int c = net_pick_colour(); if (c < 0 || c > 7) c = 0;
+    if (*skin) snprintf(out, sizeof out, "%s#s%u", hid, (unsigned)*skin); else snprintf(out, sizeof out, "%s#%02d", hid, c);
+    return out;
+}
+/* the look's picture in a slanted box: the skin's own portrait, else the shop's picture of it, else the colour's */
+static int look_image(ImDrawList *dl, int kind, const char *hid, ImVec2 a, ImVec2 b, float k, float zoom = 1.0f) {
+    uint32_t sk = 0; const char *id = pick_look(hid, &sk, NULL, 0);
+    if (hs_slant_image(dl, kind, id, a, b, k, IM_COL32(255, 255, 255, 255), zoom)) return 1;
+    if (sk) {
+        char tp[MAX_PATH], tid[24]; snprintf(tid, sizeof tid, "%u", (unsigned)sk);
+        if (net_skin_thumb(sk, tp, sizeof tp) && hs_slant_image(dl, ART_SKIN, tid, a, b, k, IM_COL32(255, 255, 255, 255))) return 1;
+        int c = net_pick_colour(); if (c < 0 || c > 7) c = 0; char cid[24]; snprintf(cid, sizeof cid, "%s#%02d", hid, c);
+        if (hs_slant_image(dl, kind, cid, a, b, k, IM_COL32(255, 255, 255, 255), zoom)) return 1;
+    }
+    return hs_slant_image(dl, kind, hid, a, b, k, IM_COL32(255, 255, 255, 255), zoom);      /* (not loaded yet: colour 1's) */
+}
+/* the line under the fighter's name: "COLOUR 3 / 8 (L / R)" or "SKIN: <name>" */
+static void look_label(char *out, size_t n, const char *hid, int upper) {
+    uint32_t sk = 0; char nm[80]; pick_look(hid, &sk, nm, sizeof nm);
+    if (sk) snprintf(out, n, upper ? "SKIN: %s   (LOCKER: A to take it off)" : "Skin: %s  (Locker: A takes it off)", nm[0] ? nm : "yours");
+    else snprintf(out, n, upper ? "COLOUR %d / 8   (L / R)" : "Colour %d / 8  (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1);
+}
 static void hs_text(ImDrawList *dl, ImFont *f, float size, ImVec2 p, ImU32 col, const char *t, float shadow = 0.06f) {     /* with a soft drop shadow */
     if (shadow > 0) dl->AddText(f, size, ImVec2(p.x + size * shadow, p.y + size * shadow), IM_COL32(0, 0, 0, (int)(((col >> 24) & 255) * 0.7f)), t);
     dl->AddText(f, size, p, col, t);
@@ -4040,7 +4082,7 @@ static void draw_hall_screen(void) {
             const char *hid = k_hall_fighters[g_hs_pick_at].id, *hn = k_hall_fighters[g_hs_pick_at].name;
             ImVec2 a_(W * 0.50f, hy0), b_(p1.x, hy1);
             hs_slant(dl, a_, b_, k, IM_COL32(30, 34, 80, 250), IM_COL32(10, 12, 30, 250));
-            hs_slant_image(dl, ART_WIDE, hid, ImVec2(a_.x + (b_.x - a_.x) * 0.42f, a_.y), b_, k * 0.58f, IM_COL32(255, 255, 255, 255));
+            look_image(dl, ART_WIDE, hid, ImVec2(a_.x + (b_.x - a_.x) * 0.42f, a_.y), b_, k * 0.58f);      /* (2026-12-10) in the colour / skin chosen */
             ImVec2 qd[4]; hs_slant_q(qd, a_, b_, k);
             ImVec2 qq[4] = {qd[0], ImVec2(qd[0].x + (b_.x - a_.x) * 0.62f, a_.y), ImVec2(qd[3].x + (b_.x - a_.x) * 0.62f, b_.y), qd[3]};
             dl->PushClipRect(a_, b_, true);
@@ -4056,7 +4098,7 @@ static void draw_hall_screen(void) {
             for (char *c = nm; *c; c++) *c = (char)toupper((unsigned char)*c);
             float ns = H * 0.048f; hs_fit(cut, sizeof cut, F, ns, (b_.x - a_.x) * 0.5f, nm);
             hs_text_outline(dl, F, ns, ImVec2(a_.x + k * 1.1f, (hy0 + hy1) * 0.5f - ns * 0.62f), white, IM_COL32(30, 30, 60, 255), cut);
-            {   char cl[48]; snprintf(cl, sizeof cl, "COLOUR %d / 8   (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1);      /* (2026-12-05) */
+            {   char cl[160]; look_label(cl, sizeof cl, hid, 1);      /* (2026-12-05; 2026-12-10: or the skin) */
                 hs_text(dl, f, H * 0.022f, ImVec2(a_.x + k * 0.9f, (hy0 + hy1) * 0.5f + ns * 1.25f), IM_COL32(140, 220, 255, 255), cl); }
             if (!strcmp(cur, hid)) hs_text(dl, f, H * 0.022f, ImVec2(a_.x + k * 0.9f, (hy0 + hy1) * 0.5f + ns * 0.45f), gold, "YOUR FIGHTER");
             else if (hn[strlen(hn) - 1] == '*') hs_text(dl, f, H * 0.02f, ImVec2(a_.x + k * 0.9f, (hy0 + hy1) * 0.5f + ns * 0.45f), dim, "add-on fighter: only with that content");
@@ -4070,7 +4112,8 @@ static void draw_hall_screen(void) {
             float g_ = on ? gw * 0.035f * (0.6f + 0.4f * hs_pulse(6)) : 0.0f;
             ImVec2 c0(cx + gw * 0.03f - g_, cy + gh * 0.04f - g_), c1(cx + gw * 0.97f + g_, cy + gh * 0.96f + g_);
             hs_slant(dl, c0, c1, kt, on ? IM_COL32(255, 210, 90, 255) : IM_COL32(58, 64, 120, 255), on ? IM_COL32(220, 120, 30, 255) : IM_COL32(22, 24, 56, 255));
-            if (!hs_slant_image(dl, ART_SQUARE, k_hall_fighters[i].id, ImVec2(c0.x, c0.y), ImVec2(c1.x, c1.y - (c1.y - c0.y) * 0.2f), kt * 0.8f, IM_COL32(255, 255, 255, 255), 1.0f))
+            if (!(on ? look_image(dl, ART_SQUARE, k_hall_fighters[i].id, ImVec2(c0.x, c0.y), ImVec2(c1.x, c1.y - (c1.y - c0.y) * 0.2f), kt * 0.8f)      /* (2026-12-10: the cursor's in the colour / skin) */
+                     : hs_slant_image(dl, ART_SQUARE, k_hall_fighters[i].id, ImVec2(c0.x, c0.y), ImVec2(c1.x, c1.y - (c1.y - c0.y) * 0.2f), kt * 0.8f, IM_COL32(255, 255, 255, 255), 1.0f)))
                 hs_spinner(dl, ImVec2((c0.x + c1.x) * 0.5f, (c0.y + c1.y) * 0.4f), gh * 0.12f, IM_COL32(255, 255, 255, 120));
             ImVec2 n0(c0.x, c1.y - (c1.y - c0.y) * 0.24f);
             hs_slant(dl, n0, c1, kt * 0.24f, IM_COL32(8, 8, 16, 235), IM_COL32(0, 0, 0, 245));
