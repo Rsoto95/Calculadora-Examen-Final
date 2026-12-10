@@ -85,6 +85,9 @@ const char *ssbu_version(void);                                      /* boot.c *
 int osk_active(void);                                               /* osk.c */
 int osk_run(const wchar_t *header, const wchar_t *guide, const wchar_t *initial, int max_len, int min_len, int password, wchar_t *out);      /* osk.c */
 extern "C" void display_refresh_info(double *hz, int *lock_k);      /* display.c */
+extern "C" int display_capture_state(void);                         /* display.c: the capture guard (0, 1 a capture program, 2 a hook) */
+extern "C" const char *display_capture_what(void);
+extern "C" const char *net_my_name(void);                            /* net_relay.c */
 extern "C" void display_refresh_switched(int *from, int *to);       /* display.c: refresh_switch (0, 0 = not switched) */
 int net_online(void); int net_mode(void); const char *net_room_code(void); const char *net_lan_code(void); const char *net_upnp_result(void);      /* net_relay.c */
 int r1_ra_phase(void);                                               /* r1_state.c (read only): 0 = run-ahead not running now */
@@ -4740,6 +4743,41 @@ static void sec_about(void) {
     help("No game content is part of this program: it runs the game files you dumped from your own console.");
 }
 
+/* (2026-12-10, owner: no streaming outside the club; "y tambien anade la marca de agua") the player's name, faint, over the
+ * picture all the time: a capture card or a phone cannot be stopped, but whoever posts it is known. It moves to another place
+ * every 90 s so it cannot be cropped or covered once. And the capture guard (display.c): a note when a capture program is
+ * found (the capture is black, the game is not), and a black picture while OBS's game capture is hooked inside the game. */
+static void draw_watermark(void) {
+    ImGuiIO &io = ImGui::GetIO();
+    const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    if (W < 64 || H < 64) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *f = g_font_game ? g_font_game : ImGui::GetFont();
+    int cap = display_capture_state();
+    static int cap_was;
+    if (cap && cap != cap_was) {
+        char t[200];
+        snprintf(t, sizeof t, "%s abierto: la captura de este juego sale en negro.\nSolo se puede compartir por Discord (con %s cerrado).",
+                 display_capture_what()[0] ? display_capture_what() : "Un programa de grabacion", display_capture_what()[0] ? display_capture_what() : "el");
+        menu_toast(t, 8000);
+    }
+    cap_was = cap;
+    if (cap == 2) {
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 255));
+        const char *m = "Cierra OBS para seguir viendo el juego.\nNo se permite transmitir ni grabar fuera del club (Discord si).";
+        ImVec2 ts = f->CalcTextSizeA(H * 0.035f, FLT_MAX, 0, m);
+        dl->AddText(f, H * 0.035f, ImVec2((W - ts.x) * 0.5f, (H - ts.y) * 0.5f), IM_COL32(242, 193, 78, 255), m);
+    }
+    const char *name = net_my_name();
+    if (!name || !name[0]) return;
+    static const float spots[][2] = {{0.12f, 0.30f}, {0.62f, 0.72f}, {0.38f, 0.16f}, {0.70f, 0.40f}, {0.20f, 0.80f}, {0.50f, 0.55f}};
+    int k = (int)((GetTickCount64() / 90000) % (sizeof spots / sizeof spots[0]));
+    float size = H * 0.026f;
+    ImVec2 p(W * spots[k][0], H * spots[k][1]);
+    dl->AddText(f, size, ImVec2(p.x + 1, p.y + 1), IM_COL32(0, 0, 0, 34), name);
+    dl->AddText(f, size, p, IM_COL32(255, 255, 255, 40), name);
+}
+
 static void draw_overlay(void) {
     float sum = 0;
     int n = 0;
@@ -5692,6 +5730,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     ImGui::NewFrame(); MFS("new_frame");
     if (S.overlay) draw_overlay();
     MFS("overlay");
+    draw_watermark(); MFS("watermark");
     draw_score(); MFS("score");
     draw_hall(); MFS("hall_hud");
     draw_room_score(); MFS("room_score");

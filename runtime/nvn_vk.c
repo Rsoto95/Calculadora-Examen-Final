@@ -356,6 +356,11 @@ int nvn_vk_init(void *hwnd) {
 #ifndef _WIN32
     ici.flags = iflags;
 #endif
+#ifdef _WIN32
+    {   const char *ok = getenv("SSBU_CAPTURE_OK");     /* (2026-12-10) OBS's game capture (its Vulkan layer) is off: display.c capture guard */
+        if (!(ok && ok[0] == '1')) { SetEnvironmentVariableA("DISABLE_VULKAN_OBS_CAPTURE", "1"); _putenv("DISABLE_VULKAN_OBS_CAPTURE=1"); }
+    }
+#endif
     r = vkCreateInstance(&ici, NULL, &V.instance);
     if (r != VK_SUCCESS) { printf("nvn_vk: vkCreateInstance failed: %s\n", vk_result_name(r)); fflush(stdout); vk_unavailable(); }
     if (V.validate) {

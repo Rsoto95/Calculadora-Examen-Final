@@ -410,6 +410,60 @@ static HWND g_hwnd_menu;                               /* g_hwnd, for the functi
 void display_set_window_mode(int mode) { if (g_hwnd_menu) PostMessageA(g_hwnd_menu, WM_APP + 0x51, (WPARAM)mode, 0); }
 void display_set_client_size(int w, int h) { if (g_hwnd_menu) PostMessageA(g_hwnd_menu, WM_APP + 0x52, (WPARAM)w, (LPARAM)h); }
 int display_window_mode(void) { return g_full ? (g_topmost ? 2 : 1) : 0; }
+/* (2026-12-10, owner: "deberia de ser prohibido streamear afuera ... a discord si se deberia de poder, a las demas no") the
+ * capture guard. While a streaming / recording program runs (OBS, Streamlabs, XSplit, ...), the window is left out of every
+ * screen capture (SetWindowDisplayAffinity WDA_EXCLUDEFROMCAPTURE: OBS's window and display capture see black); Discord is not
+ * in the list, so screen sharing on Discord works while none of those runs. OBS's game capture: its Vulkan layer is turned off
+ * (nvn_vk.c, DISABLE_VULKAN_OBS_CAPTURE), and an injected hook (graphics-hook64.dll) makes menu.cpp cover the picture. A
+ * capture card or a phone cannot be stopped: the watermark (menu.cpp draw_watermark) names the player. SSBU_CAPTURE_OK=1 (the
+ * owner's own launchers): off. display_capture_state(): 0 nothing, 1 a capture program runs, 2 a hook is inside the game. */
+static volatile LONG g_capture_state;
+static char g_capture_what[64];
+int display_capture_state(void) { return (int)g_capture_state; }
+const char *display_capture_what(void) { return g_capture_what; }
+#ifdef _WIN32
+#include <tlhelp32.h>
+static const wchar_t *const k_capture_apps[] = {
+    L"obs64.exe", L"obs32.exe", L"obs.exe", L"obs-browser-page.exe", L"Streamlabs OBS.exe", L"Streamlabs Desktop.exe",
+    L"XSplit.Core.exe", L"XSplit.Broadcaster.exe", L"XSplit.Gamecaster.exe", L"TwitchStudio.exe", L"Twitch Studio.exe",
+    L"bdcam.exe", L"Action.exe", L"vMix64.exe", L"vMix.exe", L"Wirecast.exe", L"PRISMLiveStudio.exe", L"Meld Studio.exe",
+    L"Lightstream.exe", L"StreamElements SE.Live.exe", NULL };
+static DWORD WINAPI capture_guard_thread(LPVOID arg) {
+    HWND h = (HWND)arg;
+    int on = -1;
+    for (;;) {
+        int found = 0; char what[64] = "";
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32W e; e.dwSize = sizeof e;
+            if (Process32FirstW(snap, &e)) do {
+                for (int k = 0; k_capture_apps[k] && !found; k++) if (!_wcsicmp(e.szExeFile, k_capture_apps[k])) {
+                    found = 1; WideCharToMultiByte(CP_UTF8, 0, e.szExeFile, -1, what, sizeof what, NULL, NULL);
+                }
+            } while (!found && Process32NextW(snap, &e));
+            CloseHandle(snap);
+        }
+        if (GetModuleHandleA("graphics-hook64.dll") || GetModuleHandleA("graphics-hook32.dll")) { found = 2; snprintf(what, sizeof what, "OBS game capture"); }
+        if (found != on) {
+            BOOL ok = SetWindowDisplayAffinity(h, found ? 0x11 /* WDA_EXCLUDEFROMCAPTURE */ : 0);
+            if (!ok && found) ok = SetWindowDisplayAffinity(h, 1 /* WDA_MONITOR: black (Windows before 10 2004) */);
+            snprintf(g_capture_what, sizeof g_capture_what, "%s", what);
+            InterlockedExchange(&g_capture_state, found);
+            printf("display: capture guard: %s%s%s\n", found ? "capture blocked (" : "capture allowed", what, found ? (ok ? ")" : ", affinity refused)") : "");
+            fflush(stdout);
+            on = found;
+        }
+        Sleep(2000);
+    }
+    return 0;
+}
+static void capture_guard_start(HWND h) {
+    const char *e = getenv("SSBU_CAPTURE_OK");
+    if (e && e[0] == '1') { printf("display: capture guard off (SSBU_CAPTURE_OK=1)\n"); return; }
+    CreateThread(NULL, 0, capture_guard_thread, (LPVOID)h, 0, NULL);
+}
+#endif
+
 #include "loading_anim.c"                            /* U3: the loading animation until the game's first present */
 /* closing the window: a game that does not end within 4 s (an exit handler or a thread that never returns: testers saw the
  * window freeze after the X while closing the console window worked) is ended here, its log flushed first */
@@ -530,6 +584,7 @@ static DWORD WINAPI window_thread(LPVOID arg) {
         ShowWindow(g_hwnd, SW_SHOWNOACTIVATE);
     }
     g_hwnd_menu = g_hwnd; g_topmost = go->window_mode == 2;      /* U1 (settings menu) */
+    if (visible) capture_guard_start(g_hwnd);                    /* (2026-12-10) no streaming outside the club */
     la_start(g_hwnd, visible);                                   /* U3: the loading animation (loading_anim.c) */
     InterlockedExchange(&g_ready, 1);
     MSG msg;
@@ -543,6 +598,8 @@ static DWORD WINAPI window_thread(LPVOID arg) {
  * is SDL's, which this thread's event pumping keeps current; nnpad_sdl.c flushes the queue on its own thread, so the
  * close request is caught by an event watch rather than read from the queue. */
 #include <SDL3/SDL.h>
+int display_capture_state(void) { return 0; }             /* (the capture guard is Windows only: display.c above) */
+const char *display_capture_what(void) { return ""; }
 /* U3: no loading animation in the SDL window yet (the Windows one is loading_anim.c) */
 static volatile LONG g_la_first = 1;
 static void la_stop(void) {}
