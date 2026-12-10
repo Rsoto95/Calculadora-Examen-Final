@@ -41,6 +41,7 @@ STATUS_BIND="${STATUS_BIND:-127.0.0.1}"   # (0.0.0.0: the pages straight on http
 DOMAIN="${DOMAIN:-}"
 ACME_EMAIL="${ACME_EMAIL:-}"
 LADDER="${LADDER:-auto}"
+SHOP_RW=""
 LADDER_OPEN="${LADDER_OPEN:-}"
 TOURNAMENT_ADMINS="${TOURNAMENT_ADMINS:-}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -67,6 +68,7 @@ if [ "$LADDER" != off ] && [ "$LADDER" != 0 ]; then
     install -m 644 "$HERE/ladder.py" /opt/ssbu-lobby/ladder.py
     if [ -f "$HERE/tournament.py" ]; then install -m 644 "$HERE/tournament.py" /opt/ssbu-lobby/tournament.py   # (tournaments: with the ladder)
     else echo "note: tournament.py is not next to this script: no tournaments"; fi
+    if [ -f "$HERE/shop.py" ]; then install -m 644 "$HERE/shop.py" /opt/ssbu-lobby/shop.py; fi   # (2026-12-10) SotoCoins: shop + moneymatch
     if [ -f "$HERE/live.py" ]; then install -m 644 "$HERE/live.py" /opt/ssbu-lobby/live.py   # (2026-12-04) /live: the players' streams
     else echo "note: live.py is not next to this script: no /live page"; fi
     # (2026-12-01) the rank emblems of /ladder: a ranks/ folder next to this script, else the repository's media/ranks
@@ -81,6 +83,8 @@ if [ "$LADDER" != off ] && [ "$LADDER" != 0 ]; then
         echo "the ranks' admin key is in /etc/ssbu-ladder-admin.key (sudo cat /etc/ssbu-ladder-admin.key)"
     fi
     LADDER_ARGS="$LADDER_ARGS --ladder-admin-key /etc/ssbu-ladder-admin.key"
+    # (2026-12-10) SotoCoins: the week's skins come from the mini PC (tools/shop/instalar.sh makes /var/lib/ssbu-shop)
+    if [ -f /opt/ssbu-lobby/shop.py ] && [ -d /var/lib/ssbu-shop ]; then LADDER_ARGS="$LADDER_ARGS --shop-dir /var/lib/ssbu-shop"; SHOP_RW="ReadWritePaths=/var/lib/ssbu-shop"; fi
     [ -n "$LADDER_OPEN" ] && [ "$LADDER_OPEN" != 0 ] && LADDER_ARGS="$LADDER_ARGS --ladder-open"
     if [ -n "$TOURNAMENT_ADMINS" ]; then
         [[ "$TOURNAMENT_ADMINS" =~ ^[^\"]+$ ]] || { echo "TOURNAMENT_ADMINS: account names, comma-separated, without quotes"; exit 1; }
@@ -129,6 +133,7 @@ User=ssbu-lobby
 Group=ssbu-lobby
 StateDirectory=ssbu-lobby
 StateDirectoryMode=0750
+${SHOP_RW}
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

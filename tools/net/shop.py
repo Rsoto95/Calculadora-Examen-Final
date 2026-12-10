@@ -245,16 +245,23 @@ class Shop:
         """n items for week: by rarity weight, none shown in the last ROTATION_REPEAT_WEEKS weeks when the catalog has enough"""
         recent = {r[0] for r in self.db.execute("SELECT item FROM shop_rotation WHERE week < ? AND week >= ?",
                                                 (week, (datetime.datetime.strptime(week, "%Y-%m-%d") - datetime.timedelta(weeks=ROTATION_REPEAT_WEEKS)).strftime("%Y-%m-%d")))}
-        pool = [(r[0], r[1]) for r in self.db.execute("SELECT id, rarity FROM items WHERE state = 'ok'")]
+        rows = self.db.execute("SELECT id, rarity, link FROM items WHERE state = 'ok' ORDER BY id").fetchall()
+        mod = {r[0]: (r[2] or str(r[0])) for r in rows}
+        pool = [(r[0], r[1]) for r in rows]
         fresh = [p for p in pool if p[0] not in recent]
         rng = random.Random(week)            # (the same week picks the same items: a restart changes nothing)
-        out = []
-        for cand in (fresh, [p for p in pool if p not in fresh]):
-            cand = list(cand)
+        out, mods = [], set()
+        # (2026-12-10) one item per mod (its colours are separate items) while there are other mods: a varied week
+        for cand, one_per_mod in ((fresh, True), ([p for p in pool if p not in fresh], True), (fresh, False), (pool, False)):
+            cand = [p for p in cand if p[0] not in out]
             while cand and len(out) < n:
                 w = [RARITY_WEIGHT.get(r, 1) for _, r in cand]
                 k = rng.choices(range(len(cand)), weights=w)[0]
-                out.append(cand.pop(k)[0])
+                iid = cand.pop(k)[0]
+                if one_per_mod and mod[iid] in mods:
+                    continue
+                out.append(iid)
+                mods.add(mod[iid])
         return out
 
     def stage(self, week):
