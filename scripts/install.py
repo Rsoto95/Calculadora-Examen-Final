@@ -107,7 +107,7 @@ TOOLS = {   # checked 2026-10-19: SDL3 and glslang equal GitHub's own asset dige
 # The prebuilt runtime package of the GitHub Release of this version (scripts/make_release.py): (URL, SHA-256 of the zip).
 # (None, None) until the maintainer has uploaded the package made from this commit and written its hash here; the
 # download is refused when the hash does not match, and setup.py uses the package only with the tree it was built from.
-RUNTIME_RELEASE = ('https://elvergalarga.tailea9178.ts.net:10000/Rsoto95/latam-smash-club/releases/download/runtime-54a380a/ssbu-runtime-54a380a5d4.zip', 'e29cbf51cdb53932d0866d8f5adf90479ebf5f6ed8d13b25a865ffaa6ec2162d')
+RUNTIME_RELEASE = ('https://elvergalarga.tailea9178.ts.net:10000/Rsoto95/latam-smash-club/releases/download/runtime-b6d9dcb/ssbu-runtime-b6d9dcb459.zip', 'c20cfebc779d7c56745c10f2be7083af46eae3d50bf19bcbec9dd7a0680870e1')
 
 SETUP_STEPS = ['deps', 'stage', 'convert', 'modules', 'tables', 'lift', 'sdk', 'compile', 'nro', 'link', 'check']
 # expected seconds, measured 2026-10-19 on a PC with 12 jobs and 32 threads (compile and nro scale with 12 / jobs)
@@ -717,6 +717,11 @@ def find_runtime(a, why=None):
             try:
                 download(url, dst + '.part')
             except OSError as e:
+                if url.startswith(acceso.BASE + '/') and not acceso.token():
+                    # (2026-12-10) no access to the private server: building everything here would need the MSVC tools and
+                    # hours; the installer stops instead and says how to get the access (the game installed stays as it is)
+                    raise Stop('this copy has no access to the project server, so the game program cannot be downloaded',
+                               'Ask the admin for a user and a password, then press Install / Resume again (it asks for them).')
                 say('   the prebuilt runtime could not be downloaded (%s): everything is built here instead' % e)
                 why.append('the prebuilt runtime could not be downloaded from the project server (%s): check the internet connection '
                            '(or a firewall / antivirus blocking %s) and that this copy has its access (scripts\\acceso.py), then press Resume'
