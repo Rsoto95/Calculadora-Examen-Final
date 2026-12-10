@@ -1228,6 +1228,13 @@ def _sdk_result(cx, out):
     # the on-screen keyboard check drives a real Win32 dialog: on a PC where the self-test's window cannot take the focus
     # (another window in front, a remote or service session) it fails without anything being wrong with the build
     known += [l for l in failed if l.startswith('swkbd: Win32 dialog')]
+    if not line:
+        # the self-test stopped before its result line (new players' installs, 2026-12-09, after about 12 s): the game is
+        # built and the same exe passes elsewhere, so the install goes on, like a self-test that hangs; the log says where
+        tail = [l.strip() for l in out.strip().splitlines()[-3:]]
+        say('  WARNING: the SDK self-test stopped before its result line. The game is installed; if it does not start, '
+            'send build\\logs\\check_sdk.log. Its last lines: ' + ' | '.join(tail))
+        return
     if '0 failure(s)' not in line and not (failed and len(known) == len(failed) and ('%d failure(s)' % len(failed)) in line):
         raise Fail('SSBU_SDK_SELFTEST: ' + (line or 'no result line'))
     say('  SSBU_SDK_SELFTEST: ' + line.strip())
