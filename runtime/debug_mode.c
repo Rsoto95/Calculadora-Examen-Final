@@ -186,10 +186,12 @@ static void scan_copies(uint64_t rec) {
 /* SSBU_DEBUG_WATCH=1: hardware write watchpoints (debug registers of every thread) on a few fields of the first two
  * records; each write prints the guest functions on the stack of the writer (finds the code that fills the record). */
 #include <tlhelp32.h>
-/* SSBU_DEBUG_MATCH="p1=<fighter>,p2=<fighter>,stage=<name>,form=omega,cpu=<level>,items=off|on,time=<min>|stock=<n>" */
+/* SSBU_DEBUG_MATCH="p1=<fighter>,p2=<fighter>,stage=<name>,form=omega,cpu=<level>,items=off|on,time=<min>|stock=<n>,c1=<colour 0-7>,c2=..." */
 static struct { int p[4]; char stage[48]; int omega, cpu, items, time, stock; char text[256]; } g_dm = {{-1, -1, -1, -1}, "", 0, -1, -1, -1, -1, ""};
 static char g_dm_name[4][32];                          /* track V session 14: p3 / p4 (CPU players added to the panel states the screens left empty) */
 static uint8_t g_dm_state1[0x230]; static int g_dm_state1_ok;      /* player 2's panel state as the game's function saw it: the template for p3 / p4 */
+static int g_dm_colour[4] = {-1, -1, -1, -1};      /* (shop phase 0) c1= / c2=: the colour slot 0..7 per player */
+static char g_dm_skin[4][200];                     /* (shop phase 0, TEST) s1= / s2=: a skin folder for that player, this match only (each list line sets its own) */
 static int g_dm_p2type = -1, g_dm_applied, g_dm_fight, g_dm_form = -1, g_dm_hazards = -1;
 static FILE *g_dm_list;
 static uint64_t fighter_info_record(int id);
@@ -272,6 +274,7 @@ static int fighter_kind_by_name(const char *name) {
 static void parse_match(const char *s) {
     snprintf(g_dm.text, sizeof g_dm.text, "%s", s);
     char buf[256]; snprintf(buf, sizeof buf, "%s", s);
+    memset(g_dm_skin, 0, sizeof g_dm_skin);
     for (char *t = strtok(buf, ","); t; t = strtok(NULL, ",")) {
         char *eq = strchr(t, '='); if (!eq) continue;
         *eq = 0; const char *k = t, *v = eq + 1;
@@ -286,6 +289,8 @@ static void parse_match(const char *s) {
         else if (!strcmp(k, "items")) g_dm.items = !strcmp(v, "on");
         else if (!strcmp(k, "time")) g_dm.time = atoi(v);
         else if (!strcmp(k, "stock")) g_dm.stock = atoi(v);
+        else if (k[0] == 'c' && k[1] >= '1' && k[1] <= '4' && !k[2]) g_dm_colour[k[1] - '1'] = atoi(v);
+        else if (k[0] == 's' && k[1] >= '1' && k[1] <= '4' && !k[2]) snprintf(g_dm_skin[k[1] - '1'], sizeof g_dm_skin[0], "%s", v);
     }
     printf("debug match: requested %s -> p1 kind %d, p2 kind %d, stage %s%s\n", s, g_dm.p[0], g_dm.p[1], g_dm.stage, g_dm.omega ? " (omega)" : "");
 }
@@ -841,6 +846,7 @@ static void match_player_hook(Ctx *c, void *user) {
         char nm[64]; snprintf(nm, sizeof nm, "ui_chara_%s", g_dm_name[idx]);
         wr64(st + 0x88, 0xc100000000000000ull | hash40(nm));
         if (idx == 1 && g_dm_p2type >= 0) wr32(st + 0x78, (uint32_t)g_dm_p2type);
+        if (g_dm_colour[idx] >= 0 && g_dm_colour[idx] < 8) wr8(st + 0x90, (uint8_t)g_dm_colour[idx]);      /* state + 0x90 colour -> record + 0x19 */
         if (g_dm.cpu > 0 && rd32(st + 0x78) == 1) { wr8(st + 0x91, (uint8_t)g_dm.cpu); wr32(st + 0x224, 0xffffffffu); }   /* level 1..9; the game maps it to the power in record + 0x79 (0, 15, 21, 31, 42, 48, 60, 75, 100) */
         g_dm_applied |= 1 << idx;
     }
@@ -865,7 +871,13 @@ static void match_player_hook(Ctx *c, void *user) {
     if (idx == 0) { void rbn_set_setup_waiting(int waiting); rbn_set_setup_waiting(c->x[30] == GA(0x71017911dcULL)); }      /* (R3 lwr) a Local Wireless room's waiting-stage fight: built from its own set-up (runs lwres2 / lwres3: return address 0x71017911dc; the room's match and the select screens: 0x710178f498) */
     if (g_hs_wanted) hs_apply(st, idx, type_was);       /* R3: the match both online games agreed (rb_net.c handshake) */
     if (idx == 1) g_dm_state1_ok = safe_read(st, g_dm_state1, sizeof g_dm_state1);
+    {   int loose_skin_clear(void); if (idx == 0) loose_skin_clear(); }      /* (shop phase 0) every match starts without skins */
     g_orig_player_record(c);
+    if (idx >= 0 && idx < 4 && g_dm_skin[idx][0] && rd32(st + 0x78) != 3) {     /* (shop phase 0, TEST) this player's skin, in the colour slot the record got */
+        int loose_skin_add(const char *dir, int colour);
+        printf("[skin] player %d: fighter kind %d, colour %u: skin %s\n", idx + 1, (int)rd32(rec + 8), rd8(rec + 0x19), g_dm_skin[idx]); fflush(stdout);
+        loose_skin_add(g_dm_skin[idx], rd8(rec + 0x19));
+    }
     if ((g_hs_lwr ? rank_of(idx) == 1 : g_hs_smctl && idx == 1) && g_lwr_ctl_ok) for (int i = 0; i < 2; i++) wr8(MI_PLAYER(g_seat_of_rank[i]) - 8 + 0x48, g_lwr_ctl[i][LWR_CTL]);      /* (R3 lwr) each player's own option byte (record + 0x48, see lwr_own_controls) */
     if (idx == 1 && rd32(st + 0x78) == 0) { void input_mark(const char *what); input_mark("setup-2p"); }      /* (R3 pub2, test aid) a match set up with a human player 2 (SSBU_SEQ @untilmark:setup-2p) */
     if (getenv("SSBU_DEBUG_P1PROFILE") && idx == 0) {     /* (R3 lwr, research) player 1's name-tag profile index forced (=<n>), or (=c<n>) profile n's

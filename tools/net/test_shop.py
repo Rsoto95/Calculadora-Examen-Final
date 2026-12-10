@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Unit tests of shop.py: the ledger (balance, idempotent movements, the monthly gift once a month), the catalog,
+the weekly rotation (staged ahead, published with the files that arrived, last week's again when none did), buying and
+equipping, quarantine and retiring (refunds), moneymatches (offer, expiry, accept = both stakes held, pay, refund,
+the anti-farm rules) and the skin package format.
+    python -m unittest tools/net/test_shop.py        (standard library only)"""
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import ladder as LD  # noqa: E402
+import shop as S  # noqa: E402
+
+MONDAY = 1797224400.0     # 2026-12-14 05:00 UTC, a Monday at the week's start
+
+
+class Clock:
+    def __init__(self, t=MONDAY + 3600):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def item(i, fighter="mario", rarity="comun", size=100):
+    return {"id": i, "fighter": fighter, "slot": 4, "name": "Skin %d" % i, "author": "Autor|%d" % i, "link": "https://gamebanana.com/mods/%d" % i,
+            "rarity": rarity, "size": size, "sha256": "%064x" % i}
+
+
+class ShopTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.clock = Clock()
+        self.ld = LD.Ladder(os.path.join(self.tmp, "ladder.db"), open_signup=True, now=self.clock)
+        self.dir = os.path.join(self.tmp, "shop")
+        os.makedirs(os.path.join(self.dir, "items"))
+        self.shop = S.Shop(self.ld.db, self.dir, now=self.clock)
+        self.a = self.account(b"A" * 16, "Ana", 1)
+        self.b = self.account(b"B" * 16, "Beto", 2)
+
+    def account(self, pid, name, n):
+        acc, _ = self.ld.identify(pid, name, key=bytes([n]) * 32, machine=bytes([n]) * 16, ip="10.0.%d.5" % n)
+        return acc
+
+    def catalog(self, items, files=True):
+        with open(os.path.join(self.dir, "catalog.json"), "w") as f:
+            json.dump({"items": items}, f)
+        self.shop.load_catalog(force=True)
+        if files:
+            for it in items:
+                with open(os.path.join(self.dir, "items", "%d.skn" % it["id"]), "wb") as f:
+                    f.write(b"x" * it["size"])
+
+    def counted_games(self, acc, n):
+        for k in range(n):
+            self.ld.db.execute("INSERT INTO games (seed, at, state, p1, p2, winner) VALUES (?, ?, 'ok', ?, ?, 0)", (k + hash(acc) % 1000 * 100, self.clock(), acc, b"Z" * 16))
+        self.ld.db.commit()
+
+    # ---- the ledger
+    def test_gift_once_a_month(self):
+        self.assertEqual(self.shop.monthly_gift(), 2)
+        self.assertEqual(self.shop.monthly_gift(), 0)
+        self.assertEqual(self.shop.balance(self.a), S.GIFT_MONTHLY)
+        S2 = S.Shop(self.ld.db, self.dir, now=self.clock)        # (a restarted lobby pays nothing twice)
+        self.assertEqual(S2.monthly_gift(), 0)
+        self.clock.t += 40 * S.DAY                               # (next month; nobody seen for 40 days)
+        self.assertEqual(self.shop.monthly_gift(), 0)
+        self.ld.db.execute("UPDATE players SET seen = ?", (self.clock.t,))
+        self.assertEqual(self.shop.monthly_gift(), 2)
+        self.assertEqual(self.shop.balance(self.a), 2 * S.GIFT_MONTHLY)
+
+    def test_admin_never_below_zero(self):
+        self.shop.give(self.a, 100)
+        self.assertEqual(self.shop.give(self.a, -500), 0)
+
+    # ---- the catalog and the rotation
+    def test_catalog_text_is_clean(self):
+        self.catalog([item(1), {"id": 2, "fighter": "../x", "size": 1, "sha256": "0" * 64}])
+        self.assertIsNone(self.shop.item(2))
+        self.assertEqual(self.shop.item(1)["author"], "Autor/1")           # (| separates the fields of a line)
+        self.assertEqual(self.shop.item(1)["price"], S.PRICES["comun"])
+
+    def test_rotation_published_with_files(self):
+        self.catalog([item(i) for i in range(1, 31)])
+        wk, items, left = self.shop.current()
+        self.assertEqual(wk, "2026-12-14")
+        self.assertEqual(len(items), S.ROTATION_SIZE)
+        self.assertEqual(left, int(7 * S.DAY - 3600))
+        self.clock.t += 4 * S.DAY                                   # Friday: the next week is staged
+        self.shop.hourly()
+        nxt = self.shop.week_items("2026-12-21")
+        self.assertEqual(len(nxt), S.ROTATION_SIZE)
+        self.assertFalse(set(nxt) & set(items))                    # (30 items: no repeats)
+
+    def test_rotation_missing_files(self):
+        self.catalog([item(i) for i in range(1, 31)], files=False)
+        self.shop.stage("2026-12-14")
+        staged = self.shop.week_items("2026-12-14")
+        self.assertEqual(self.shop.current()[1], [])                # (no file yet: nothing shown, all wanted)
+        self.assertEqual(sorted(self.shop.wanted())[:len(staged)], sorted(staged)[:len(staged)])
+        with open(os.path.join(self.dir, "items", "%d.skn" % staged[0]), "wb") as f:
+            f.write(b"x" * 100)
+        self.assertEqual(self.shop.current()[1], [staged[0]])       # (it shows as soon as its file arrived)
+        self.clock.t += 7 * S.DAY                                    # a week whose files never arrive: the last one's again
+        nxt = self.shop.week_items("2026-12-21")
+        if staged[0] not in nxt:
+            self.assertEqual(self.shop.current()[1], [staged[0]])
+
+    def test_wanted_file(self):
+        self.catalog([item(i) for i in range(1, 31)], files=False)
+        self.shop.hourly()
+        with open(os.path.join(self.dir, "wanted.txt")) as f:
+            self.assertEqual(len(f.read().split()), S.ROTATION_SIZE)
+
+    # ---- buying and equipping
+    def test_buy_equip(self):
+        self.catalog([item(i, rarity="rara") for i in range(1, 13)] + [item(99, fighter="link")])
+        wk, items, _ = self.shop.current()
+        iid = items[0]
+        self.assertIn("No te alcanzan", self.shop.buy(self.a, iid))
+        self.shop.give(self.a, 700)
+        self.assertIsNone(self.shop.buy(self.a, iid))
+        self.assertEqual(self.shop.balance(self.a), 100)
+        self.assertEqual(self.shop.buy(self.a, iid), "Ya tienes ese item.")
+        self.assertIsNone(self.shop.equip(self.a, "mario", iid))
+        self.assertEqual(self.shop.equipped(self.a), {"mario": iid})
+        self.assertEqual(self.shop.equip(self.a, "link", iid), "Ese item es para otro personaje.")
+        self.assertEqual(self.shop.equip(self.b, "mario", iid), "No tienes ese item.")
+        lines = self.shop.lines(self.a)
+        self.assertEqual(lines[0], "bal 100 0")
+        self.assertIn("eq mario %d" % iid, lines)
+        self.assertTrue(any(l.startswith("it %d 600 rara 1 " % iid) for l in lines))
+        self.clock.t += 7 * S.DAY                                   # next week: still owned, listed as inventory
+        lines = self.shop.lines(self.a)
+        if iid not in self.shop.current()[1]:
+            self.assertTrue(any(l.startswith("inv %d " % iid) for l in lines))
+
+    def test_quarantine_refunds(self):
+        self.catalog([item(i) for i in range(1, 13)])
+        iid = self.shop.current()[1][0]
+        self.shop.give(self.a, 300)
+        self.shop.buy(self.a, iid)
+        self.shop.equip(self.a, "mario", iid)
+        c = self.account(b"C" * 16, "Ceci", 3)
+        self.assertFalse(self.shop.report(self.a, iid))
+        self.assertFalse(self.shop.report(self.a, iid))            # (the same player twice counts once)
+        self.assertFalse(self.shop.report(self.b, iid))
+        self.assertTrue(self.shop.report(c, iid))
+        self.assertEqual(self.shop.balance(self.a), 300)
+        self.assertEqual(self.shop.equipped(self.a), {})
+        self.assertNotIn(iid, self.shop.current()[1])
+        self.assertEqual(self.shop.retire(iid), 0)                  # (already refunded: not twice)
+        self.assertEqual(self.shop.balance(self.a), 300)
+
+    # ---- moneymatches
+    def test_moneymatch_rules(self):
+        self.assertIn("partidas ranked", self.shop.offer(self.a, self.b, 3, 100))
+        self.counted_games(self.a, 10)
+        self.counted_games(self.b, 10)
+        self.assertIn("No tienes", self.shop.offer(self.a, self.b, 3, 100))
+        self.shop.give(self.a, 500)
+        self.shop.give(self.b, 500)
+        self.assertIn("mejor de 3 o de 5", self.shop.offer(self.a, self.b, 4, 100))
+        self.assertIn("de 50 a 1000", self.shop.offer(self.a, self.b, 3, 10))
+        self.assertIsNone(self.shop.offer(self.a, self.b, 5, 200))
+        self.assertEqual([(x[0], x[1], x[2]) for x in self.shop.offers_to(self.b)], [(self.a, 5, 200)])
+        self.clock.t += S.MM_OFFER_S
+        self.assertEqual(self.shop.accept(self.b, self.a), "El reto ya vencio.")
+        self.assertEqual(self.shop.balance(self.a), 500)
+
+    def test_moneymatch_pay_and_refund(self):
+        for x in (self.a, self.b):
+            self.counted_games(x, 10)
+            self.shop.give(x, 500)
+        self.assertIsNone(self.shop.offer(self.a, self.b, 3, 200))
+        cid, bo, coins = self.shop.accept(self.b, self.a)
+        self.assertEqual((bo, coins), (3, 200))
+        self.assertEqual((self.shop.balance(self.a), self.shop.held(self.a)), (300, 200))
+        self.assertIn("ya esta en un moneymatch", self.shop.offer(self.a, self.b, 3, 50))
+        self.assertEqual(self.shop.pay(cid, self.b), 400)
+        self.assertEqual(self.shop.pay(cid, self.b), 0)            # (paid once)
+        self.assertEqual((self.shop.balance(self.a), self.shop.balance(self.b)), (300, 700))
+        self.assertFalse(self.shop.refund_challenge(cid, "x"))
+        # a second one cancelled: both stakes back
+        self.shop.offer(self.b, self.a, 3, 100)
+        cid2, _, _ = self.shop.accept(self.a, self.b)
+        self.assertTrue(self.shop.refund_challenge(cid2, "cancelled before game 1"))
+        self.assertEqual((self.shop.balance(self.a), self.shop.balance(self.b)), (300, 700))
+        # the daily limit against the same person (b won 200 already)
+        was, S.MM_PAIR_DAY = S.MM_PAIR_DAY, 250
+        try:
+            self.assertIn("muchas SotoCoins", self.shop.offer(self.a, self.b, 3, 100))
+            self.assertIsNone(self.shop.offer(self.a, self.b, 3, 50))
+        finally:
+            S.MM_PAIR_DAY = was
+
+    def test_moneymatch_held_refunded_after_restart_and_timeout(self):
+        for x in (self.a, self.b):
+            self.counted_games(x, 10)
+            self.shop.give(x, 500)
+        self.shop.offer(self.a, self.b, 3, 100)
+        self.shop.accept(self.b, self.a)
+        S.Shop(self.ld.db, self.dir, now=self.clock)               # restart
+        self.assertEqual((self.shop.balance(self.a), self.shop.held(self.a)), (500, 0))
+        self.shop.offer(self.a, self.b, 3, 100)
+        self.shop.accept(self.b, self.a)
+        self.clock.t += S.CHALLENGE_MAX_S + 1
+        self.shop.hourly()
+        self.assertEqual((self.shop.balance(self.b), self.shop.held(self.b)), (500 + S.GIFT_MONTHLY, 0))     # (the hour's gift too)
+
+    def test_same_home_blocked(self):
+        c = self.account(b"C" * 16, "Ceci", 3)
+        self.ld.db.execute("INSERT INTO homes (account, net, seen) SELECT ?, net, seen FROM homes WHERE account = ?", (c, self.a))
+        for x in (self.a, c):
+            self.counted_games(x, 10)
+            self.shop.give(x, 500)
+        self.assertIn("misma casa", self.shop.offer(self.a, c, 3, 100))
+
+    # ---- the package
+    def test_pack_roundtrip(self):
+        files = [("fighter/mario/model/body/c04/def_mario_001_col.nutexb", b"\x01" * 50), ("manifest.json", b"{}")]
+        blob = S.pack_files(files)
+        self.assertEqual(S.unpack_files(blob), files)
+        with self.assertRaises(ValueError):
+            S.unpack_files(blob + b"x")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1297,12 +1297,13 @@ static int loose_files_has(uint64_t hash) {
     return 0;
 }
 static void lf_serve(uint64_t fsinfo, uint32_t info_index, int raw);
+static void ls_serve(uint64_t fsinfo, uint32_t info_index);
 // 0x71039a4040: one step of the decompression of the file the inflate thread is working on
 static void lf_inflate(Ctx *c, void *user) {
     (void)user;
     uint64_t lr = c->x[30], service = c->x[19], index = c->x[27];
     int from_thread = lr >= GA(0x71035444c0ull) && lr < GA(0x71035456d8ull);
-    if (from_thread && !g_lf_resolved) lf_ready(service);
+    if (from_thread && !g_lf_resolved && g_lf_scanned) lf_ready(service);      /* (shop) no folder files: only the skins' table below */
     g_lf_orig_inflate(c);
     if (!from_thread || c->x[0] != 0) return;
     uint64_t fsinfo, arc;
@@ -1325,7 +1326,8 @@ static void lf_inflate(Ctx *c, void *user) {
                         g_lf_done_kind[1], g_lf_done_kind[2], g_lf_done_kind[3], g_lf_done_kind[0]);
         }
     }
-    lf_serve(fsinfo, info_index, 0);
+    if (g_lf_count) lf_serve(fsinfo, info_index, 0);
+    ls_serve(fsinfo, info_index);
 }
 // the folder's file for the file info `info_index`, written over the content of the game's buffer of that file.
 // raw = 0: called when the decompress of the file has finished; raw = 1 (N8): called after each raw copy of a file
@@ -1409,9 +1411,123 @@ static void lf_rawcopy(Ctx *c, void *user) {
     lf_serve(fsinfo, lf_r32(service + 0x230) + (uint32_t)index, 1);
 }
 
+/* ---- SKINS (shop phase 0, plan ~/.claude/plans/estaba-pensando-en-que-vast-flute.md, 2026-12-10) ----
+ * A skin is a folder that mirrors the archive (fighter/<f>/model/.../c0N/..., ui/replace/chara/chara_K/chara_K_<f>_0N.bntx)
+ * and only REPLACES files the archive already has. Unlike the folders above it is armed for ONE match: the match set-up
+ * calls loose_skin_clear() and then loose_skin_add(dir, colour) per player; every file is moved to the player's colour
+ * slot (c0N -> c0<colour>, _0N. -> _0<colour>.) so two skins of the same fighter never meet, and a file that belongs to
+ * no colour slot (shared by every colour, the rival's too) is skipped. Files the archive does not know are skipped.
+ * Served by the same decompress hook as stage 1. Nothing here touches the fight's state: textures, models, sounds. */
+#define LS_MAX 256
+typedef struct { uint64_t hash; char arc_path[160], disk[MAX_PATH]; uint32_t size, indice_index, info_index, data_index, arc_size; int raised; long served; } LooseSkin;
+static LooseSkin g_ls[LS_MAX];
+static volatile LONG g_ls_count;
+static SRWLOCK g_ls_lock = SRWLOCK_INIT;
+static long g_ls_served_total;
+// the archive path of a skin file in colour slot `colour`; 0 = not a per-colour file (skipped)
+static int ls_remap(const char *rel, int colour, char *out, size_t n) {
+    snprintf(out, n, "%s", rel);
+    for (char *p = out; *p; p++) { if (*p >= 'A' && *p <= 'Z') *p += 32; if (*p == '\\') *p = '/'; }
+    if (!strncmp(out, "fighter/", 8)) {
+        for (char *p = out + 8; (p = strstr(p, "/c")); p++)
+            if (p[2] >= '0' && p[2] <= '9' && p[3] >= '0' && p[3] <= '9' && p[4] == '/') {
+                if ((p[2] - '0') * 10 + (p[3] - '0') > 7) return 0;        /* added slots (c08..) are not ours to use */
+                p[2] = '0'; p[3] = (char)('0' + colour); return 1;
+            }
+        return 0;
+    }
+    if (!strncmp(out, "ui/replace/chara/", 17) || !strncmp(out, "ui/replace_patch/chara/", 23)) {
+        char *dot = strrchr(out, '.');
+        if (!dot || dot - out < 3 || dot[-3] != '_' || dot[-2] < '0' || dot[-2] > '9' || dot[-1] < '0' || dot[-1] > '9') return 0;
+        if ((dot[-2] - '0') * 10 + (dot[-1] - '0') > 7) return 0;
+        dot[-2] = '0'; dot[-1] = (char)('0' + colour); return 1;
+    }
+    return 0;
+}
+static int ls_scan(const char *dir, const char *rel, int colour, uint64_t arc, int *skipped) {
+    char pat[MAX_PATH * 2]; WIN32_FIND_DATAA fd; int armed = 0;
+    snprintf(pat, sizeof pat, "%s\\*", dir);
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    uint64_t paths = lf_r64(arc + 0x60), indices = lf_r64(arc + 0x68), infos = lf_r64(arc + 0x90), to_data = lf_r64(arc + 0x98), datas = lf_r64(arc + 0xa0);
+    do {
+        if (fd.cFileName[0] == '.') continue;
+        char sub[MAX_PATH * 2], r[MAX_PATH * 2], ap[MAX_PATH * 2];
+        snprintf(sub, sizeof sub, "%s\\%s", dir, fd.cFileName);
+        snprintf(r, sizeof r, "%s%s%s", rel, rel[0] ? "/" : "", fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { armed += ls_scan(sub, r, colour, arc, skipped); continue; }
+        if (!strchr(r, '/')) continue;                        /* the top of the folder: manifest, cover picture */
+        if (!ls_remap(r, colour, ap, sizeof ap) || strlen(ap) >= sizeof g_ls[0].arc_path) { (*skipped)++; lf_logf("[skin] %s: not a file of one colour slot: skipped", r); continue; }
+        uint64_t hash = ((uint64_t)(strlen(ap) & 0xff) << 32) | lf_crc32(ap);
+        int64_t i = lf_find(arc, hash);
+        if (i < 0) { (*skipped)++; lf_logf("[skin] %s: the game has no file %s: skipped", r, ap); continue; }
+        if (g_ls_count >= LS_MAX) { (*skipped)++; continue; }
+        LooseSkin *s = &g_ls[g_ls_count];
+        memset(s, 0, sizeof *s);
+        s->hash = hash; snprintf(s->arc_path, sizeof s->arc_path, "%s", ap); snprintf(s->disk, sizeof s->disk, "%s", sub);
+        s->size = fd.nFileSizeLow;
+        s->indice_index = (uint32_t)(lf_r64(paths + 0x20ull * (uint64_t)i) >> 40);
+        s->info_index = lf_r32(indices + 8ull * s->indice_index + 4) & 0xffffffu;
+        s->data_index = lf_r32(to_data + 12ull * lf_r32(infos + 16ull * s->info_index + 8) + 4);
+        s->arc_size = lf_r32(datas + 16ull * s->data_index + 8);
+        if (s->size > s->arc_size) { lf_w32(datas + 16ull * s->data_index + 8, s->size); s->raised = 1; }   /* the game's buffer must hold it; put back by loose_skin_clear */
+        g_ls_count++; armed++;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return armed;
+}
+// the next match starts without skins: sizes raised for the last one are put back
+int loose_skin_clear(void) {
+    uint64_t fsinfo, arc; int n;
+    AcquireSRWLockExclusive(&g_ls_lock);
+    n = (int)g_ls_count;
+    if (n && lf_tables(0, &fsinfo, &arc)) {
+        uint64_t datas = lf_r64(arc + 0xa0);
+        for (int k = n - 1; k >= 0; k--) if (g_ls[k].raised) lf_w32(datas + 16ull * g_ls[k].data_index + 8, g_ls[k].arc_size);
+    }
+    g_ls_count = 0;
+    ReleaseSRWLockExclusive(&g_ls_lock);
+    return n;
+}
+// arm the skin folder `dir` for this match in colour slot `colour` (0..7); the number of files armed
+int loose_skin_add(const char *dir, int colour) {
+    uint64_t fsinfo, arc; int skipped = 0, armed;
+    if (colour < 0 || colour > 7) { lf_logf("[skin] %s: colour %d is not a slot 0..7: not used", dir, colour); return 0; }
+    if (!lf_tables(0, &fsinfo, &arc)) { lf_logf("[skin] %s: the game's file tables are not there yet: not used", dir); return 0; }
+    AcquireSRWLockExclusive(&g_ls_lock);
+    armed = ls_scan(dir, "", colour, arc, &skipped);
+    ReleaseSRWLockExclusive(&g_ls_lock);
+    lf_logf("[skin] %s armed in colour slot %d: %d files (%d skipped)", dir, colour, armed, skipped);
+    return armed;
+}
+static void ls_serve(uint64_t fsinfo, uint32_t info_index) {
+    if (!g_ls_count) return;
+    AcquireSRWLockShared(&g_ls_lock);
+    for (int k = 0; k < g_ls_count; k++) {
+        LooseSkin *s = &g_ls[k];
+        if (s->info_index != info_index) continue;
+        uint64_t buf = lf_r64(lf_r64(fsinfo + 0x10) + 0x18ull * s->indice_index);
+        uint64_t tb, ta; uint32_t cap = lf_tables(0, &tb, &ta) ? lf_r32(lf_r64(ta + 0xa0) + 16ull * s->data_index + 8) : s->size;
+        if (!lf_readable(buf, s->size)) { lf_logf("[skin] %s: the game's buffer %llx is not there or too small: not served", s->arc_path, (unsigned long long)buf); break; }
+        FILE *fp = fopen(s->disk, "rb");
+        if (!fp) { lf_logf("[skin] %s: cannot open %s: the game's own file stays", s->arc_path, s->disk); break; }
+        size_t got = fread((void *)(uintptr_t)buf, 1, s->size, fp);
+        fclose(fp);
+        const char *ext = strrchr(s->arc_path, '.');
+        if (ext && !strcmp(ext, ".nutexb") && got >= 0xb0 && cap > got && cap < 0x10000000u && lf_readable(buf, cap))
+            memcpy((void *)(uintptr_t)(buf + cap - 0xb0), (void *)(uintptr_t)(buf + got - 0xb0), 0xb0);      /* the texture footer at the buffer's end (as lf_serve) */
+        s->served++; g_ls_served_total++;
+        lf_logf("[skin] served %s: %u bytes from %s (the game's copy: %u bytes; time number %ld)", s->arc_path, (unsigned)got, s->disk, s->arc_size, s->served);
+        break;
+    }
+    ReleaseSRWLockShared(&g_ls_lock);
+}
+
 // two steps for a caller that may have to wait for the hook table (the exe): scan once, then install until it works
+static int g_lf_no_folders;          /* (shop) the hook is there for the skins only: no folder is scanned */
 static int loose_files_scan(void (*log)(const char *)) {
     g_lf_log = log;
+    if (g_lf_no_folders) return 0;
     char root[MAX_PATH * 2];
     const char *e = getenv("SSBU_CHARACTERS");
     if (e && e[0]) snprintf(root, sizeof root, "%s", e);

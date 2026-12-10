@@ -22,11 +22,13 @@ static void loose_host_log(const char *s) { printf("%s\n", s); fflush(stdout); t
 static DWORD WINAPI loose_host_wait(LPVOID arg) {
     (void)arg;
     /* the hook table answers "not the entry of a lifted function" until the game's function table is set up */
-    if (!loose_files_scan(loose_host_log)) return 0;    /* no folder / no files: nothing to wait for */
+    /* (shop phase 0) no folder / no files: the hook is still installed, for the skins armed match by match
+     * (loose_skin_add); without the folder layer only the skins' table is looked at */
+    int folders = loose_files_scan(loose_host_log);
     /* N7: the same thread polls every millisecond for the game's tables and grows them as soon as they are published
      * (loose_files_early), before the first file request when it wins; SSBU_LOOSE_EARLY=0: only the first decompress */
     const char *ee = getenv("SSBU_LOOSE_EARLY");
-    int hooked = 0, early = !(ee && ee[0] == '0');
+    int hooked = 0, early = folders && !(ee && ee[0] == '0');
     /* the hook addresses go through GA(), which needs to know the build: wait until main.elf has been read (hostrt.c
      * load_layout). Before this wait the thread asked GA() first and the runtime stopped ("asked for before main.elf
      * was read") whenever a characters folder was given. */
@@ -48,7 +50,13 @@ __attribute__((constructor)) static void loose_host_start(void) {
     const char *e = getenv("SSBU_LOOSE_FILES"), *ch = getenv("SSBU_CHARACTERS");
     /* N6: the fighter registry (SSBU_CHARACTERS) switches the layer on too, unless SSBU_LOOSE_FILES=0 */
     if (e && e[0] == '0') return;
-    if (!(e && e[0]) && !(ch && ch[0])) return;
+    /* (shop phase 0) the skins need the hook in every game: on unless SSBU_SKINS=0; the folder layer itself stays
+     * opt-in (without SSBU_LOOSE_FILES / SSBU_CHARACTERS no folder is scanned, not even characters\) */
+    if (!(e && e[0]) && !(ch && ch[0])) {
+        const char *sk = getenv("SSBU_SKINS");
+        if (sk && sk[0] == '0') return;
+        g_lf_no_folders = 1;
+    }
     g_nm_stage2_has = loose_files_has;
     HANDLE h = CreateThread(NULL, 0, loose_host_wait, NULL, 0, NULL);
     if (h) CloseHandle(h);
