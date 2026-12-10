@@ -534,6 +534,10 @@ def runtime_only_update(work):
         url, sha = m.group(1), m.group(2)
         dst = os.path.join(REPO, 'deps', url.rsplit('/', 1)[-1])
         if not (os.path.isfile(dst) and hashlib.sha256(open(dst, 'rb').read()).hexdigest() == sha):
+            import acceso                             # (2026-12-10) the package is on the private server: this copy's access
+            if not acceso.ensure():                   # (a git checkout never asked for it before: its update loops)
+                print('The game program cannot be downloaded: this copy has no access to the project server yet.')
+                return False
             print('Downloading the game program only: %s' % url, flush=True)
             data = update.http(url, timeout=300)
             if hashlib.sha256(data).hexdigest() != sha:

@@ -88,7 +88,18 @@ def urlopen(url, headers=None, timeout=60, data=None, method=None):
         h.update(auth_headers())
     h.update(headers or {})
     req = urllib.request.Request(url, data=data, headers=h, method=method)
+    if url.startswith(BASE + '/'):
+        # (2026-12-10) a request the server refuses is sent to its login page (a redirect to an HTML page that would be
+        # read as the file): no redirects are followed for the project server, a refusal is an error
+        import ssl
+        op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl_context()), _NoRedirect)
+        return op.open(req, timeout=timeout)
     return urllib.request.urlopen(req, timeout=timeout, context=ssl_context() if url.startswith('https://') else None)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, 'the project server refused (no access: %s)' % newurl.split('?')[0], headers, fp)
 
 
 def token():
