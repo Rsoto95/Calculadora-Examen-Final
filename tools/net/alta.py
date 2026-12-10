@@ -137,9 +137,9 @@ class Gitea:
         st, _ = self.call('POST', '/api/v1/admin/users', {
             'username': name, 'email': '%s@noreply.local' % name.lower(), 'password': password,
             'must_change_password': False, 'send_notify': False, 'visibility': 'private'})
-        if st not in (201, 422):            # 422: it exists (a run cut short): the password is set again below
+        if st not in (201, 409, 422):       # 409 / 422: it exists (a run cut short): the password is set again below
             raise RuntimeError('create user: HTTP %d' % st)
-        if st == 422:
+        if st in (409, 422):
             st, _ = self.call('PATCH', '/api/v1/admin/users/%s' % name, {'login_name': name, 'source_id': 0, 'password': password,
                                                                          'must_change_password': False})
             if st != 200:
