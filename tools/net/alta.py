@@ -384,10 +384,10 @@ def page_welcome(de, code, got):
             '<li>Abre el instalador: el archivo <b>Install</b> de esa carpeta. La primera vez te pide tu <b>usuario y contraseña</b>: '
             'escríbelos una vez.</li>'
             '<li>El instalador te dice qué archivos tuyos necesita. Cuando termine, entra con el archivo <b>Play</b>. Se actualiza solo.</li>'
-            '<li>Juega tus primeras 10 partidas ranked: tú y %s reciben <b>500 SotoCoins</b> cada uno.</li></ol>'
+            '<li>Entra a la <b>Ranked Room</b> y juega tus primeras partidas ranked.</li></ol>'
             '<p class="muted">Dudas: pregúntale a quien te invitó. Tu usuario y contraseña también los ves en <b>F1 → About</b>; '
             'no los muestres en stream.</p>'
-            % (esc(de), esc(got['usuario']), esc(got['password']), code, got['k'], code, got['k'], esc(de)))
+            % (esc(de), esc(got['usuario']), esc(got['password']), code, got['k'], code, got['k']))
     return (PAGE % body).encode()
 
 
