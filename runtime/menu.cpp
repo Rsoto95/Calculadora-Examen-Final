@@ -3341,6 +3341,14 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             else if (m->ip != h.me && h.mm_known && h.mm_mine.who == m->ip) net_hall_money(NET_HALL_MONEY_CANCEL, m->ip, 0, 0);      /* (lobby 3.5: the moneymatch offer taken back) */
             else if (m->ip != h.me && can && free_ && h.mm_known && !h.mm_mine.who) { g_hs_mm_to = m->ip; g_hs_mm_row = 0; }      /* (lobby 3.5) normal, or a moneymatch */
             else if (m->ip != h.me && can && free_) { net_hall_op(NET_HALL_CHALLENGE, m->ip, ""); printf("menu: hall screen: %s challenged\n", m->name); fflush(stdout); }
+            else if (m->ip != h.me) {                    /* (2026-12-10, owner: "A on DKM does nothing") why not, said */
+                char why[160];
+                if (!can) snprintf(why, sizeof why, "You are in a station's line: leave it first (Y), then challenge %s", m->name);
+                else if (m->state == NET_HP_PLAYING) snprintf(why, sizeof why, "%s is playing: challenge them when the match ends", m->name);
+                else snprintf(why, sizeof why, "%s is in a station's line: they must leave it before a challenge", m->name);
+                hs_toast(why, IM_COL32(255, 200, 90, 255));
+                printf("menu: hall screen: no challenge to %s (%s)\n", m->name, why); fflush(stdout);
+            }
         }
     }
     if ((down & BIT(B_Y)) && h.state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "Y in the Ranked Room"); return; }      /* (2026-12-05, owner: a Replays button in the Ranked Room) */
@@ -3971,7 +3979,7 @@ static void draw_hall_screen(void) {
             l1 = a; l2 = "You watch its matches. The winner stays, the loser goes to"; l3 = "the back of the line, and the first in line plays.  Y: leave the line.";
             if (wt_) { l2 = "You watch its matches; you are not in line to play."; l3 = "A on it: get in line to play (if there is room).  Y: stop watching."; }
             if (h.sp_playing && !h.sp_watch) { l2 = wt_ ? "A match is on: it started before you came," : "A match is on: it started before you got in line,"; l3 = wt_ ? "so you watch the next one.  Y: stop watching." : "so you watch the next one.  Y: leave the line."; } }
-        else { l1 = "You are at no station."; l2 = "A on a station: sit (if a seat is free) or get in its line,"; l3 = "or choose a free player and press A to challenge."; }
+        else { l1 = "You are at no station."; l2 = "A on a station: sit (if a seat is free) or get in its line,"; l3 = "or A on a free player: a challenge or a MONEYMATCH."; }
         if (h.to) { snprintf(a, sizeof a, "You challenged %s: waiting for the answer...", net_hall_name(&h, h.to)); l1 = a; l2 = "A on that player again takes it back."; l3 = ""; }
         if (h.mm_known && h.mm_mine.who) { snprintf(a, sizeof a, "Moneymatch offered to %s (BO%d, %d): %d s left...", net_hall_name(&h, h.mm_mine.who), h.mm_mine.bo, h.mm_mine.coins, h.mm_mine.secs); l1 = a; l2 = "A on that player again takes it back."; l3 = ""; }
         int pilot = nnhid_pilot_on(), ready = rbn_hs_waiting();
