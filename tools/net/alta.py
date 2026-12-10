@@ -51,7 +51,12 @@ RATE_WINDOW, RATE_MAX = 600, 40          # per address: at most 40 requests in 1
 ID_LEN, KEY_LEN = 16, 32
 NAME_OK = re.compile(r'[^A-Za-z0-9_.-]+')
 INV_DOWNLOAD_S = 24 * 3600
-GUIA = 'guia.pdf'                        # the players' guide (dist/Guia_SSBU_en_linea.pdf), beside alta.py
+GUIA = 'guia.pdf'
+# (2026-12-10, owner: "las personas van a perder sus usuarios y el que los invito les va a tener que generar otro link") until the
+# guest's installer logs in once, the same link opens again and gives the SAME user a new password (the old one stops working):
+# still one account per link, and nobody else can install with it once the guest did. After that the user is in F1 > About.
+INV_REOPEN_S = 7 * 24 * 3600
+INV_REOPEN_MAX = 5                        # the players' guide (dist/Guia_SSBU_en_linea.pdf), beside alta.py
 BASE_URL = 'https://elvergalarga.tailea9178.ts.net:10000'
 RESERVED = {'admin', 'api', 'assets', 'attachments', 'avatars', 'explore', 'help', 'install', 'issues', 'login', 'notifications',
             'org', 'pulls', 'repo', 'user', 'raw', 'releases', 'swagger', 'rsoto95', 'ghost', 'gitea-actions', 'prueba'}
@@ -251,7 +256,10 @@ class Alta:
         exp = club_check(self.club_secret, code, de)
         if exp is None:
             return 'bad', None
-        if code.upper() in self.invitados:
+        e = self.invitados.get(code.upper())
+        if e:
+            if not e.get('instalado') and self.now() - e.get('at', 0) < INV_REOPEN_S and e.get('reabierto', 0) < INV_REOPEN_MAX:
+                return 'again', exp
             return 'used', exp
         return ('ok' if exp > self.now() else 'expired'), exp
 
@@ -260,6 +268,21 @@ class Alta:
         code = code.upper()
         with self.lock:
             st, _ = self.invitation(code, de)
+            if st == 'again':                                  # the guest lost the user: same user, a new password
+                e = self.invitados[code]
+                pw = secrets.token_urlsafe(12)
+                try:
+                    self.gitea.make_user(e['usuario'], pw)
+                except (RuntimeError, OSError) as ex:
+                    say('alta: Gitea refused the new password of %s: %s' % (e['usuario'], ex))
+                    return 'error', {}
+                e['descarga'] = k = secrets.token_urlsafe(16)
+                e['reabierto'] = e.get('reabierto', 0) + 1
+                e['at'] = self.now()
+                e.pop('descargado', None)
+                save_json(self.invitados_path, self.invitados)
+                say('alta: the guest %s of %s asked again (new password, %d)' % (e['usuario'], de, e['reabierto']))
+                return 'ok', {'usuario': e['usuario'], 'password': pw, 'k': k}
             if st != 'ok':
                 return st, {}
             taken = {c['usuario'].lower() for c in self.cuentas.values()} | {v['usuario'].lower() for v in self.invitados.values()}
@@ -304,6 +327,10 @@ class Alta:
         who = (js.get('login') or '').lower()
         for code, e in self.invitados.items():
             if e['usuario'].lower() == who:
+                if not e.get('instalado'):                     # (the installer logged in: the link stops opening again)
+                    with self.lock:
+                        e['instalado'] = time.strftime('%Y-%m-%d %H:%M:%S')
+                        save_json(self.invitados_path, self.invitados)
                 return code
         return None
 
@@ -324,8 +351,13 @@ cursor:pointer;text-decoration:none}code{background:#0d1016;border:1px solid #2a
 
 def page_invite(de, code, st):
     if st == 'used':
-        body = ('<h1>Este enlace ya se usó</h1><p>Cada invitación es para una sola persona y funciona una sola vez. Si eras tú, usa el '
-                'usuario y la contraseña que te salieron.</p><p class="muted">Si no, pídele a %s un enlace nuevo.</p>' % esc(de))
+        body = ('<h1>Este enlace ya se usó</h1><p>Con este enlace ya se instaló. Si fuiste tú, tu usuario y tu contraseña están en '
+                '<b>F1 → About</b>.</p><p class="muted">¿Cambiaste de PC y los perdiste? Pídele a %s un enlace nuevo.</p>' % esc(de))
+    elif st == 'again':
+        body = ('<h1>Ya abriste esta invitación</h1><p>¿Perdiste tu usuario o tu contraseña? Pulsa el botón: tu usuario es el mismo y '
+                'te damos una <b>contraseña nueva</b> (la anterior deja de servir).</p><div class="card"><form method="post">'
+                '<button>Recuperar mi acceso</button></form></div><p class="muted">Esto funciona hasta que instales. Después tu usuario '
+                'y tu contraseña están en <b>F1 → About</b>.</p>')
     elif st == 'expired':
         body = '<h1>Este enlace venció</h1><p>Los enlaces duran 7 días. Pídele a <b>%s</b> uno nuevo.</p>' % esc(de)
     elif st != 'ok':
