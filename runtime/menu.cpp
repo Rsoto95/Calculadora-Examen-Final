@@ -3591,10 +3591,34 @@ static int look_image(ImDrawList *dl, int kind, const char *hid, ImVec2 a, ImVec
     return hs_slant_image(dl, kind, hid, a, b, k, tint, zoom);      /* (not loaded yet: colour 1's) */
 }
 /* the line under the fighter's name: "COLOUR 3 / 8 (L / R)" or "SKIN: <name>" */
+/* (2026-12-10, owner: "in a pack it must be very clear that you buy colour 6 of that pack") a pack's colours are separate
+ * items named "<mod> (N)" (importer.py: N = its colour slot + 1). Returns N (and the mod's name in base), 0 = not a pack */
+static int skin_pack_colour(const char *name, int slot, char *base, size_t nb) {
+    size_t L = strlen(name); int k = 0;
+    if (base) snprintf(base, nb, "%s", name);
+    if (L < 4 || name[L - 1] != ')') return 0;
+    const char *o = strrchr(name, '('); if (!o || o == name || o[-1] != ' ') return 0;
+    if (sscanf(o + 1, "%d", &k) != 1 || k < 1 || k > 8 || (slot >= 0 && slot <= 7 && k != slot + 1)) return 0;
+    if (base) { size_t m = (size_t)(o - 1 - name); if (m >= nb) m = nb - 1; memcpy(base, name, m); base[m] = 0;
+        /* words saying "every colour" are false for one colour: out ("Corrin - Default Hair ALL COSTUMES" -> "Corrin - Default Hair") */
+        static const char *const all[] = {"all costumes", "all alts", "all colors", "all colours", "all slots", "all skins", "recolor pack", "recolour pack",
+                                          "color pack", "colour pack", "alts pack", "costume pack", "skin pack", "pack"};
+        for (int w = 0; w < (int)(sizeof all / sizeof all[0]); w++) {
+            size_t wl = strlen(all[w]);
+            for (char *q = base; *q; q++) if (!_strnicmp(q, all[w], wl) && (q == base || q[-1] == ' ' || q[-1] == '(' || q[-1] == '-') && (!q[wl] || q[wl] == ' ' || q[wl] == ')')) {
+                memmove(q, q + wl, strlen(q + wl) + 1); q--; }
+        }
+        for (size_t m2 = strlen(base); m2 && strchr(" -|(:,", base[m2 - 1]); m2--) base[m2 - 1] = 0;   /* (what is left at the end: " -", "(") */
+        char *d = base; for (char *q = base; *q; q++) if (!(q[0] == ' ' && q[1] == ' ')) *d++ = *q; *d = 0;
+        if (!base[0]) snprintf(base, nb, "%s", name); }
+    return k;
+}
 static void look_label(char *out, size_t n, const char *hid, int upper) {
     uint32_t sk = 0; char nm[96]; pick_look(hid, &sk, nm, sizeof nm);
     int idx[32], no = look_owned(hid, idx, 32);
-    if (sk) snprintf(out, n, upper ? "SKIN: %s   (L / R)" : "Skin: %s  (L / R)", nm[0] ? nm : "yours");
+    char base[96]; int pc = nm[0] ? skin_pack_colour(nm, -1, base, sizeof base) : 0;
+    if (sk && pc) snprintf(out, n, upper ? "SKIN: %s - COLOUR %d OF THE PACK   (L / R)" : "Skin: %s - colour %d of the pack  (L / R)", base, pc);
+    else if (sk) snprintf(out, n, upper ? "SKIN: %s   (L / R)" : "Skin: %s  (L / R)", nm[0] ? nm : "yours");
     else if (no) snprintf(out, n, upper ? "COLOUR %d / 8   +%d SKIN%s   (L / R)" : "Colour %d / 8  +%d skin%s  (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1, no, no > 1 ? (upper ? "S" : "s") : "");
     else snprintf(out, n, upper ? "COLOUR %d / 8   (L / R)" : "Colour %d / 8  (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1);
 }

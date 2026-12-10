@@ -159,8 +159,19 @@ static void draw_shop_screen(void) {
         if (!pic && !hs_slant_image(dl, ART_SQUARE, ss_fighter_art(it->fighter), ImVec2(px + (pw - ph) * 0.5f, py), ImVec2(px + (pw + ph) * 0.5f, py + ph), 0, IM_COL32(255, 255, 255, 255)))
             dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + ph), IM_COL32(60, 60, 90, 255));
         float tx = px + pw + lw * 0.015f, fs = H * 0.03f;
-        char nm[80]; hs_fit(nm, sizeof nm, f, fs, lw * 0.45f, it->name);
+        char base[96]; int pc = skin_pack_colour(it->name, it->slot, base, sizeof base);     /* (a pack: only one of its colours) */
+        char nm[80]; hs_fit(nm, sizeof nm, f, fs, lw * (pc ? 0.30f : 0.45f), pc ? base : it->name);
         hs_text(dl, f, fs, ImVec2(tx, y + rh * 0.1f), white, nm);
+        if (pc) {                                        /* a badge: COLOUR N ONLY (the picture may show the whole pack) */
+            char b[64]; snprintf(b, sizeof b, " PACK: ONLY COLOUR %d ", pc);
+            float bz = H * 0.022f, bx0 = tx + hs_w(f, fs, nm) + lw * 0.012f, by0 = y + rh * 0.12f;
+            dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + hs_w(f, bz, b), by0 + bz * 1.3f), IM_COL32(230, 150, 20, 255), bz * 0.25f);
+            hs_text(dl, f, bz, ImVec2(bx0, by0 + bz * 0.12f), IM_COL32(20, 10, 0, 255), b);
+            char c[16]; snprintf(c, sizeof c, "COLOUR %d", pc);          /* and on the picture */
+            float cz = ph * 0.2f, cw = hs_w(f, cz, c);
+            dl->AddRectFilled(ImVec2(px, py + ph - cz * 1.25f), ImVec2(px + cw + cz * 0.5f, py + ph), IM_COL32(230, 150, 20, 235));
+            hs_text(dl, f, cz, ImVec2(px + cz * 0.25f, py + ph - cz * 1.15f), IM_COL32(20, 10, 0, 255), c);
+        }
         char sub[160]; snprintf(sub, sizeof sub, "%s   |   by %s", ss_fighter_name(it->fighter), it->author);
         char sf[160]; hs_fit(sf, sizeof sf, f, H * 0.021f, lw * 0.5f, sub);
         hs_text(dl, f, H * 0.021f, ImVec2(tx, y + rh * 0.52f), dim, sf);
@@ -187,7 +198,10 @@ static void draw_shop_screen(void) {
     else if (!st[0] && !n) st = g_ss_tab == SS_SHOP ? "The new skins are on their way: come back in a while." : "No skins yet: buy one in the SHOP tab (R / L).";
     else if (!st[0] && n && g_ss_row[g_ss_tab] < n) {    /* the credit of the one chosen */
         static char cr[220]; const NetShopItem *it = &s->items[idx[g_ss_row[g_ss_tab]]];
-        snprintf(cr, sizeof cr, "\"%s\" by %s   %s", it->name, it->author, it->link); st = cr;
+        char base[96]; int pc = skin_pack_colour(it->name, it->slot, base, sizeof base);
+        if (pc) snprintf(cr, sizeof cr, "Colour %d of the pack \"%s\" by %s   %s", pc, base, it->author, it->link);
+        else snprintf(cr, sizeof cr, "\"%s\" by %s   %s", it->name, it->author, it->link);
+        st = cr;
     }
     if (st[0]) { float z = H * 0.024f; char fit[260]; hs_fit(fit, sizeof fit, f, z, W * 0.93f, st); hs_text(dl, f, z, ImVec2((W - hs_w(f, z, fit)) * 0.5f, H * 0.87f), s->msg[0] ? amber : dim, fit); }
     dl->AddRectFilledMultiColor(ImVec2(0, H * 0.918f), ImVec2(W, H), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
@@ -204,11 +218,19 @@ static void draw_shop_screen(void) {
         dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 140));
         hs_slant(dl, ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), H * 0.014f, IM_COL32(40, 30, 90, 250), IM_COL32(20, 14, 50, 250));
         hs_slant_edge(dl, ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), H * 0.014f, gold, H * 0.003f);
-        char t[200]; snprintf(t, sizeof t, "Buy \"%s\" for %d SotoCoins?", it ? it->name : "?", it ? it->price : 0);
+        char base[96]; int pc = it ? skin_pack_colour(it->name, it->slot, base, sizeof base) : 0;
+        char t[200];
+        if (pc) snprintf(t, sizeof t, "Buy COLOUR %d of \"%s\" for %d SotoCoins?", pc, base, it->price);
+        else snprintf(t, sizeof t, "Buy \"%s\" for %d SotoCoins?", it ? it->name : "?", it ? it->price : 0);
         char fit[200]; hs_fit(fit, sizeof fit, f, H * 0.032f, bw * 0.92f, t);
         hs_text(dl, f, H * 0.032f, ImVec2(x0 + (bw - hs_w(f, H * 0.032f, fit)) * 0.5f, y0 + bh * 0.2f), white, fit);
+        if (pc) {                                        /* (said plainly: one outfit, not the pack) */
+            snprintf(t, sizeof t, "It is a pack: you get ONLY colour %d (one outfit), not the whole pack.", pc);
+            char ft[200]; hs_fit(ft, sizeof ft, f, H * 0.024f, bw * 0.94f, t);
+            hs_text(dl, f, H * 0.024f, ImVec2(x0 + (bw - hs_w(f, H * 0.024f, ft)) * 0.5f, y0 + bh * 0.4f), IM_COL32(255, 175, 40, 255), ft);
+        }
         snprintf(t, sizeof t, "You have %d. It is yours forever; put it on in the LOCKER.", s->balance);
-        hs_text(dl, f, H * 0.023f, ImVec2(x0 + (bw - hs_w(f, H * 0.023f, t)) * 0.5f, y0 + bh * 0.48f), dim, t);
+        hs_text(dl, f, H * 0.023f, ImVec2(x0 + (bw - hs_w(f, H * 0.023f, t)) * 0.5f, y0 + bh * (pc ? 0.57f : 0.48f)), dim, t);
         float qx = x0 + bw * 0.3f; hs_button(dl, f, H * 0.026f, &qx, y0 + bh * 0.75f, "A", "Buy"); hs_button(dl, f, H * 0.026f, &qx, y0 + bh * 0.75f, "B", "No");
     }
 }
