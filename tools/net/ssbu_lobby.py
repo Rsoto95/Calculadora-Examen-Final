@@ -2878,7 +2878,26 @@ class Lobby(TourneyMixin):
                 msg = "Error de la tienda."
                 self.say("shop: op %d from %s failed: %r" % (op, c.ladder_why, e))
             c.shop_msg = msg
-        self.shop_send(c, seq if op != SH_LOOK else (c.shop_seq or 0), sh.lines(acc, c.shop_msg))
+        rv = self.rival_client(c)
+        self.shop_send(c, seq if op != SH_LOOK else (c.shop_seq or 0), sh.lines(acc, c.shop_msg)
+                       + sh.rival_lines(acc, rv.ladder_id if rv is not None else None))
+
+    def rival_client(self, c):
+        """the game c plays against now or next: its hall station's other player, or its set's opponent (None: nobody)"""
+        if c.hall is not None:
+            st = c.hall.station_of(c)
+            o = next((x for x in st.players if x is not c), None) if st is not None else None
+            if o is not None:
+                return o
+        try:
+            a = self.t_active(c)
+            if a is not None:
+                t, e, sid = a
+                ps = t.view[sid]["p"]
+                return self.t_client(t, ps[1 - ps.index(e)])
+        except (AttributeError, KeyError, ValueError, IndexError, TypeError):
+            pass
+        return None
 
     def shop_send(self, c, seq, lines):
         """SHOP_STATE: the lines, in parts of at most SHOP_PART bytes (a line never split)"""
@@ -5338,6 +5357,37 @@ def start_status_server(lobby, bind, port, started):
             self.head(code, body, "application/json")
             self.wfile.write(body)
 
+        def shop_upload(self, bucket, iid):
+            """3.5: POST /api/shop/up/<item id> (the .skn): from the address of a game in the lobby whose account owns the
+            item; kept only when it is the catalog's file (size, sha256). 200 {"ok"}, 400 {"error"}, 403"""
+            sh = getattr(lobby, "shop", None)
+            if sh is None or self.limited(bucket):
+                if sh is None:
+                    self.head(404, b"{}", "application/json")
+                    self.wfile.write(b"{}")
+                return
+            ip, code, out = self.caller(), 400, {"error": "a malformed request"}
+            try:
+                n = int(self.headers.get("Content-Length") or -1)
+                if not iid.isdigit() or n <= 0 or n > (80 << 20):
+                    raise ValueError("size")
+                blob = self.rfile.read(n)
+                owners = [x.ladder_id for at, x in list(lobby.by_at.items()) if at[0] == ip and x.ladder_id is not None]
+                if ip is not None and not owners:
+                    code, out = 403, {"error": "not a game in the lobby"}
+                else:
+                    why = "not yours"
+                    for acc in owners or [None]:
+                        why = lobby.web_call(lambda now, acc=acc: sh.take_upload(acc, int(iid), blob)) if acc is not None else why
+                        if not why:
+                            break
+                    code, out = (200, {"ok": True}) if not why else (400, {"error": why})
+            except Exception:                          # noqa: BLE001 (a busy lobby, a cut upload: refused, never a crash)
+                pass
+            body = json.dumps(out).encode()
+            self.head(code, body, "application/json")
+            self.wfile.write(body)
+
         def replay_suspect(self, bucket, rid):
             """(2026-12-06) POST /api/replay/<id>/suspect: a game (in the lobby) played this replay and its checksums differed
             from the fight's: marked POSSIBLY CORRUPTED in the list. 200 {"ok"}, 404 no such replay, 403 not a lobby member"""
@@ -5592,6 +5642,9 @@ def start_status_server(lobby, bind, port, started):
                 return
             if path == "/api/replay":                          # (2026-12-05) a game's replay (run.py): gzip of the .ssbr file
                 self.replay_upload(replay_limit)
+                return
+            if path.startswith("/api/shop/up/"):               # 3.5: a skin's file from the game of a player who owns it
+                self.shop_upload(replay_limit, path[len("/api/shop/up/"):])
                 return
             if path.startswith("/api/replay/") and path.endswith("/suspect"):      # (2026-12-06) it did not play as the fight did
                 self.replay_suspect(replay_limit, path[len("/api/replay/"):-len("/suspect")])

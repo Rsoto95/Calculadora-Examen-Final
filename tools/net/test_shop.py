@@ -222,6 +222,20 @@ class ShopTest(unittest.TestCase):
         self.assertIn("misma casa", self.shop.offer(self.a, c, 3, 100))
 
     # ---- the package
+    def test_rival_lines_and_upload(self):
+        blob = S.pack_files([("fighter/mario/model/body/c04/x.nutexb", b"\x02" * 40)])
+        self.catalog([{"id": 7, "fighter": "mario", "slot": 4, "name": "Verde", "author": "P", "link": "l", "rarity": "comun",
+                       "size": len(blob), "sha256": S.sha256_hex(blob)}], files=False)
+        self.ld.db.execute("INSERT INTO inventory (account, item, at, price) VALUES (?, 7, 0, 300)", (self.a,))
+        self.assertIsNone(self.shop.equip(self.a, "mario", 7))
+        self.assertEqual(self.shop.rival_lines(self.a, self.b), ["up 7"])        # (the server lacks it: my game sends it)
+        self.assertEqual(self.shop.rival_lines(self.b, self.a), ["rv mario 7 %d %s 0" % (len(blob), S.sha256_hex(blob))])
+        self.assertEqual(self.shop.take_upload(self.b, 7, blob), "not yours")
+        self.assertEqual(self.shop.take_upload(self.a, 7, blob[:-1] + b"x"), "not the catalog's file")
+        self.assertEqual(self.shop.take_upload(self.a, 7, blob), "")
+        self.assertEqual(self.shop.rival_lines(self.a, None), [])
+        self.assertTrue(self.shop.rival_lines(self.b, self.a)[0].endswith(" 1"))
+
     def test_pack_roundtrip(self):
         files = [("fighter/mario/model/body/c04/def_mario_001_col.nutexb", b"\x01" * 50), ("manifest.json", b"{}")]
         blob = S.pack_files(files)

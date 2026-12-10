@@ -626,6 +626,43 @@ class Shop:
             out.append("msg %s" % clean_text(msg, 120))
         return out
 
+    def rival_lines(self, me, rival):
+        """(at a station / in a set) "rv <fighter> <id> <size> <sha256> <on the server 0/1>" for each skin the rival has on
+        (its game downloads the one of the rival's fighter: skins only change what is drawn, so each game shows what it has);
+        "up <id>" for each of mine the server lacks (my game uploads it: POST /api/shop/up/<id>, its sha256 checked)"""
+        out = []
+        if rival is not None:
+            for f, i in sorted(self.equipped(rival).items()):
+                it = self.item(i)
+                if it is not None and it["state"] == "ok":
+                    out.append("rv %s %d %d %s %d" % (f, i, it["size"], it["sha256"], int(self.has_file(i)) if self.dir else 1))
+        if self.dir:
+            for f, i in sorted(self.equipped(me).items()):
+                it = self.item(i)
+                if it is not None and it["state"] == "ok" and not self.has_file(i):
+                    out.append("up %d" % i)
+        return out
+
+    def take_upload(self, acc, iid, blob):
+        """a player's game sends the file of a skin it owns that the server lacks: kept when its size and sha256 are the
+        catalog's. Returns "" (kept) or the reason"""
+        it = self.item(iid)
+        if it is None or it["state"] != "ok":
+            return "no such item"
+        if not self.owns(acc, iid):
+            return "not yours"
+        if self.has_file(iid):
+            return ""
+        if len(blob) != it["size"] or sha256_hex(blob) != it["sha256"]:
+            return "not the catalog's file"
+        p = self.file_of(iid)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p + ".tmp", "wb") as f:
+            f.write(blob)
+        os.replace(p + ".tmp", p)
+        self.log("shop: item %d's file came from a player's game" % iid)
+        return ""
+
 
 def pack_files(files):
     """our skin package (.skn): b"LSKN" + version u32 (1) + count u32 + count x (path length u16, path (UTF-8, forward
