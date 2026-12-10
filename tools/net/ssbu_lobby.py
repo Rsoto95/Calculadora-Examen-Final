@@ -2869,8 +2869,11 @@ class Lobby(TourneyMixin):
                     if sh.report(acc, arg, txt):
                         self.say("shop: item %d quarantined (it did not load in %d games); its buyers were refunded" % (arg, shop_mod.QUARANTINE_REPORTS))
                 elif op == SH_WANT:
-                    if sh.item(arg) is not None and not sh.has_file(arg):
-                        sh.requested[arg] = time.time()
+                    if sh.item(arg) is not None and not sh.has_file(arg) and sh.owns(acc, arg):
+                        if arg not in sh.requested:
+                            sh.requested[arg] = time.time()
+                            sh.write_wanted()       # (the mini PC brings it within 15 min)
+                        msg = "Tu skin llega al servidor en unos minutos."
             except Exception as e:      # (never stops the lobby)
                 msg = "Error de la tienda."
                 self.say("shop: op %d from %s failed: %r" % (op, c.ladder_why, e))
@@ -5453,7 +5456,7 @@ def start_status_server(lobby, bind, port, started):
                     except OSError:
                         pass
             if path.startswith("/shop/") and getattr(lobby, "shop", None) is not None:     # 3.5: skin files and their pictures
-                m = re.match(r"^/shop/(item|thumb)/(\d{1,9})\.(skn|png)$", path)
+                m = re.match(r"^/shop/(item|thumb)/(\d{1,9})\.(skn|png|jpg)$", path)
                 if m and (m.group(1) == "item") == (m.group(3) == "skn"):
                     fp = os.path.join(lobby.shop_dir, "items" if m.group(1) == "item" else "thumbs", "%d.%s" % (int(m.group(2)), m.group(3)))
                     try:
@@ -5461,7 +5464,7 @@ def start_status_server(lobby, bind, port, started):
                             data = f.read(256 << 20)
                         if m.group(1) == "item":
                             lobby.shop_used.append(int(m.group(2)))
-                        return 200, data, "application/octet-stream" if m.group(1) == "item" else "image/png"
+                        return 200, data, "application/octet-stream" if m.group(1) == "item" else "image/" + ("png" if m.group(3) == "png" else "jpeg")
                     except OSError:
                         return 404, b"not here (yet)", "text/plain"
             if path == "/shop.json" and getattr(lobby, "shop", None) is not None:
@@ -5756,7 +5759,7 @@ def main():
                                                                          g["players"][0], g["players"][1], "-".join(map(str, g["stocks"])), g["seconds"], g["why"]))
             return 0
         if (o.coins_give or o.coins_ledger or o.item_retire or o.shop_status) and shop_mod is not None:
-            sh = shop_mod.Shop(ladder.db, o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop"))
+            sh = shop_mod.Shop(ladder.db, o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop"), lobby=False)
             name = o.coins_give[0] if o.coins_give else o.coins_ledger
             row = ladder.db.execute("SELECT id FROM players WHERE name = ?", (name,)).fetchone() if name else None
             if name and row is None:
@@ -5775,6 +5778,7 @@ def main():
                 wk, items, left = sh.current()
                 print("week %s (%d h left): %s" % (wk, left // 3600, ", ".join("%d %s" % (i, sh.item(i)["name"]) for i in items) or "empty"))
                 print("catalog: %d items; wanted from the mini PC: %s" % (ladder.db.execute("SELECT COUNT(*) FROM items WHERE state = 'ok'").fetchone()[0], sh.wanted() or "none"))
+                print("health: " + ("; ".join(sh.health()) or "ok"))
                 for r in ladder.db.execute("SELECT id, state, coins, bo, made FROM challenges ORDER BY id DESC LIMIT 10"):
                     print("  moneymatch %d: %s, %d coins, BO%d, %s" % (r[0], r[1], r[2], r[3], time.strftime("%Y-%m-%d %H:%M", time.localtime(r[4]))))
             return 0

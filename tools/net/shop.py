@@ -100,7 +100,7 @@ class Shop:
     """The wallet, the shop and the moneymatches over an open sqlite connection (the ladder's). Single writer: the lobby's
     loop. shop_dir: catalog.json, items/<id>.skn, thumbs/<id>.png, wanted.txt (tools/shop/README.md)."""
 
-    def __init__(self, db, shop_dir=None, now=time.time, log=None):
+    def __init__(self, db, shop_dir=None, now=time.time, log=None, lobby=True):
         self.db, self.dir, self.now = db, shop_dir, now
         self.log = log or (lambda s: None)
         self.db.executescript(SCHEMA)
@@ -108,8 +108,8 @@ class Shop:
         self.offers = {}          # (a, b) -> {"bo", "coins", "at"}: moneymatch offers not answered yet (memory only)
         self.requested = {}       # item -> when a player asked for a file Oracle does not have
         # a lobby that stopped with moneymatches held: their sets are gone (ladder.py voids open sets): stakes back
-        for (cid,) in self.db.execute("SELECT id FROM challenges WHERE state = 'held'").fetchall():
-            self.refund_challenge(cid, "the lobby restarted")
+        for (cid,) in (self.db.execute("SELECT id FROM challenges WHERE state = 'held'").fetchall() if lobby else []):
+            self.refund_challenge(cid, "the lobby restarted")     # (lobby=False: an admin command beside the running lobby)
         self.db.commit()
 
     # ---- the wallet
@@ -178,7 +178,7 @@ class Shop:
                 rarity = it.get("rarity") if it.get("rarity") in PRICES else "comun"
                 if iid <= 0 or not fighter or set(fighter) - FIGHTER_OK or len(str(it["sha256"])) != 64:
                     continue
-                row = (fighter, int(it.get("slot", 0)) & 7, clean_text(it.get("name"), 40) or "Skin", clean_text(it.get("author"), 32) or "?",
+                row = (fighter, max(0, min(99, int(it.get("slot", 0)))), clean_text(it.get("name"), 40) or "Skin", clean_text(it.get("author"), 32) or "?",
                        clean_text(it.get("link"), 120), rarity, int(it.get("price") or PRICES[rarity]), int(it["size"]), str(it["sha256"]).lower(),
                        clean_text(it.get("source"), 40))
             except (KeyError, TypeError, ValueError):
@@ -307,18 +307,60 @@ class Shop:
         if t >= week_start(t) + (7 - STAGE_DAYS) * DAY:
             self.stage(week_key(t + 7 * DAY))
         if self.dir:
-            try:
-                with open(os.path.join(self.dir, "wanted.txt.tmp"), "w") as f:
-                    f.write("".join("%d\n" % i for i in self.wanted()))
-                os.replace(os.path.join(self.dir, "wanted.txt.tmp"), os.path.join(self.dir, "wanted.txt"))
-            except OSError as e:
-                out.append("shop: wanted.txt not written: %r" % (e,))
+            out += self.write_wanted()
             out += self.clean_files()
+            out += self.alerts()
         for (cid,) in self.db.execute("SELECT id FROM challenges WHERE state = 'held' AND made < ?", (t - CHALLENGE_MAX_S,)).fetchall():
             self.refund_challenge(cid, "not finished in 2 hours")
             out.append("moneymatch %d: not finished in 2 hours: both stakes back" % cid)
         self.db.commit()
         return out
+
+    def write_wanted(self):
+        """wanted.txt for the mini PC's sync (every 15 min): written hourly and when a player asks for a file"""
+        try:
+            with open(os.path.join(self.dir, "wanted.txt.tmp"), "w") as f:
+                f.write("".join("%d\n" % i for i in self.wanted()))
+            os.replace(os.path.join(self.dir, "wanted.txt.tmp"), os.path.join(self.dir, "wanted.txt"))
+            return []
+        except OSError as e:
+            return ["shop: wanted.txt not written: %r" % (e,)]
+
+    def health(self):
+        """what would block the shop, for the owner (empty: all well): the mini PC's link silent 3 days, the disk 80 % full, no
+        new skin in 30 days. latido.txt (tools/shop/sync.sh): "<time> <ok> <items> <newest item's time>" + the importer's line"""
+        t, bad = self.now(), []
+        try:
+            with open(os.path.join(self.dir, "latido.txt")) as f:
+                w = f.readline().split()
+            beat, newest = float(w[0]), float(w[3])
+        except (OSError, ValueError, IndexError):
+            beat = newest = None
+        if beat is None:
+            if self.db.execute("SELECT COUNT(*) FROM items").fetchone()[0]:
+                bad.append("la mini PC nunca mando su latido (tools/shop/sync.sh)")
+        else:
+            if t - beat > 3 * DAY:
+                bad.append("la mini PC no se conecta hace %d dias (luz, internet o el cron de sync.sh)" % ((t - beat) // DAY))
+            if newest and t - newest > 30 * DAY:
+                bad.append("no entran skins nuevas hace %d dias (importer.log en la mini PC)" % ((t - newest) // DAY))
+        try:
+            st = os.statvfs(self.dir)
+            used = 1 - st.f_bavail / float(st.f_blocks or 1)
+            if used > 0.8:
+                bad.append("el disco del servidor esta al %d %%" % (used * 100))
+        except (OSError, AttributeError):
+            pass
+        return bad
+
+    def alerts(self):
+        """health() once a day in the log as ALERT lines (the owner's alert channel reads the journal)"""
+        bad = self.health()
+        day = int(self.now() // DAY)
+        if not bad or getattr(self, "alert_day", None) == day:
+            return []
+        self.alert_day = day
+        return ["shop: ALERT %s" % b for b in bad]
 
     def clean_files(self, cap_bytes=5 << 30, keep_days=30):
         """item files past cap_bytes: the oldest not in this or next week's list and not downloaded in keep_days go (the mini

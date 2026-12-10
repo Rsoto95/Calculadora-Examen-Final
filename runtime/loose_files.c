@@ -1431,20 +1431,22 @@ static int ls_remap(const char *rel, int colour, char *out, size_t n) {
     if (!strncmp(out, "fighter/", 8)) {
         for (char *p = out + 8; (p = strstr(p, "/c")); p++)
             if (p[2] >= '0' && p[2] <= '9' && p[3] >= '0' && p[3] <= '9' && p[4] == '/') {
-                if ((p[2] - '0') * 10 + (p[3] - '0') > 7) return 0;        /* added slots (c08..) are not ours to use */
-                p[2] = '0'; p[3] = (char)('0' + colour); return 1;
+                p[2] = '0';                                                /* (an added slot c08.. too: its files copy c00's names) */ p[3] = (char)('0' + colour); return 1;
             }
         return 0;
     }
     if (!strncmp(out, "ui/replace/chara/", 17) || !strncmp(out, "ui/replace_patch/chara/", 23)) {
         char *dot = strrchr(out, '.');
         if (!dot || dot - out < 3 || dot[-3] != '_' || dot[-2] < '0' || dot[-2] > '9' || dot[-1] < '0' || dot[-1] > '9') return 0;
-        if ((dot[-2] - '0') * 10 + (dot[-1] - '0') > 7) return 0;
         dot[-2] = '0'; dot[-1] = (char)('0' + colour); return 1;
     }
     return 0;
 }
-static int ls_scan(const char *dir, const char *rel, int colour, uint64_t arc, int *skipped) {
+static int ls_model_file(const char *p) {           /* a mesh / material: with one of them unknown the skin is not whole */
+    const char *e = strrchr(p, '.');
+    return e && (!strcmp(e, ".numdlb") || !strcmp(e, ".numshb") || !strcmp(e, ".numatb") || !strcmp(e, ".numshexb") || !strcmp(e, ".nuhlpb"));
+}
+static int ls_scan(const char *dir, const char *rel, int colour, uint64_t arc, int *skipped, int *models) {
     char pat[MAX_PATH * 2]; WIN32_FIND_DATAA fd; int armed = 0;
     snprintf(pat, sizeof pat, "%s\\*", dir);
     HANDLE h = FindFirstFileA(pat, &fd);
@@ -1455,8 +1457,9 @@ static int ls_scan(const char *dir, const char *rel, int colour, uint64_t arc, i
         char sub[MAX_PATH * 2], r[MAX_PATH * 2], ap[MAX_PATH * 2];
         snprintf(sub, sizeof sub, "%s\\%s", dir, fd.cFileName);
         snprintf(r, sizeof r, "%s%s%s", rel, rel[0] ? "/" : "", fd.cFileName);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { armed += ls_scan(sub, r, colour, arc, skipped); continue; }
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { armed += ls_scan(sub, r, colour, arc, skipped, models); continue; }
         if (!strchr(r, '/')) continue;                        /* the top of the folder: manifest, cover picture */
+        if (ls_model_file(r)) (*models)++;
         if (!ls_remap(r, colour, ap, sizeof ap) || strlen(ap) >= sizeof g_ls[0].arc_path) { (*skipped)++; lf_logf("[skin] %s: not a file of one colour slot: skipped", r); continue; }
         uint64_t hash = ((uint64_t)(strlen(ap) & 0xff) << 32) | lf_crc32(ap);
         int64_t i = lf_find(arc, hash);
@@ -1489,13 +1492,22 @@ int loose_skin_clear(void) {
     ReleaseSRWLockExclusive(&g_ls_lock);
     return n;
 }
-// arm the skin folder `dir` for this match in colour slot `colour` (0..7); the number of files armed
+// arm the skin folder `dir` for this match in colour slot `colour` (0..7); the number of files armed, -1 = refused (not whole)
 int loose_skin_add(const char *dir, int colour) {
-    uint64_t fsinfo, arc; int skipped = 0, armed;
+    uint64_t fsinfo, arc; int skipped = 0, models = 0, armed, start;
     if (colour < 0 || colour > 7) { lf_logf("[skin] %s: colour %d is not a slot 0..7: not used", dir, colour); return 0; }
     if (!lf_tables(0, &fsinfo, &arc)) { lf_logf("[skin] %s: the game's file tables are not there yet: not used", dir); return 0; }
     AcquireSRWLockExclusive(&g_ls_lock);
-    armed = ls_scan(dir, "", colour, arc, &skipped);
+    start = (int)g_ls_count;
+    armed = ls_scan(dir, "", colour, arc, &skipped, &models);
+    if (skipped && models) {                         /* a new mesh may name a texture the game lacks: the whole skin out, normal colours */
+        uint64_t datas = lf_r64(arc + 0xa0);
+        for (int k = (int)g_ls_count - 1; k >= start; k--) if (g_ls[k].raised) lf_w32(datas + 16ull * g_ls[k].data_index + 8, g_ls[k].arc_size);
+        g_ls_count = start;
+        ReleaseSRWLockExclusive(&g_ls_lock);
+        lf_logf("[skin] %s: %d of its files are unknown to the game and it has models: not used (normal colours)", dir, skipped);
+        return -1;
+    }
     ReleaseSRWLockExclusive(&g_ls_lock);
     lf_logf("[skin] %s armed in colour slot %d: %d files (%d skipped)", dir, colour, armed, skipped);
     return armed;
