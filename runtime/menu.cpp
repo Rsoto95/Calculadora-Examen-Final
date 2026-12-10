@@ -2721,6 +2721,7 @@ static const struct { const char *id, *name; } k_hall_fighters[] = {
     {"pickel", "Steve *"}, {"edge", "Sephiroth *"}, {"flame_first", "Pyra *"}, {"light_first", "Mythra *"}, {"demon", "Kazuya *"}, {"trail", "Sora *"}};
 enum { HALL_FIGHTERS = (int)(sizeof k_hall_fighters / sizeof k_hall_fighters[0]), HALL_PICK_COLS = 12 };
 static void look_step(const char *hid, int dir, const char *where);      /* (2026-12-10) L / R: the colours, then the skins owned (below) */
+static void look_fix_colour(const char *hid, const char *where);     /* (2026-12-10) a skin on: the colour it was made for */
 static const char *hs_fighter_of_crc(uint32_t crc) {   /* (lobby 2.8) a station player's fighter (CRC-32 of "ui_chara_<id>") -> its id, "" unknown */
     static uint32_t crcs[HALL_FIGHTERS]; static int done;
     if (!crc) return "";
@@ -3267,6 +3268,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         if (down & (BIT(B_L) | BIT(B_R)))               /* (2026-12-05, owner) L / R: the fighter's colour (2026-12-10: then its skins) */
             look_step(k_hall_fighters[g_hs_pick_at].id, (down & BIT(B_R)) ? 1 : -1, "hall screen");
         if (down & BIT(B_A)) { net_hall_pick_set(k_hall_fighters[g_hs_pick_at].id); printf("menu: hall screen: fighter %s\n", k_hall_fighters[g_hs_pick_at].id); fflush(stdout); g_hs_pick_open = 0;
+            look_fix_colour(k_hall_fighters[g_hs_pick_at].id, "hall screen");
                                hall_ctl_for_fighter(k_hall_fighters[g_hs_pick_at].id);      /* (its remembered controls, else the list) */
                                if (g_hs_ctl_open) g_hs_ctl_then_stage = 1; else if (!net_hall_stage()[0]) hall_stage_list(); }      /* (the first time: the stage next) */
         else if (down & (BIT(B_B) | BIT(B_X))) g_hs_pick_open = 0;
@@ -3573,6 +3575,17 @@ static void look_label(char *out, size_t n, const char *hid, int upper) {
     else if (no) snprintf(out, n, upper ? "COLOUR %d / 8   +%d SKIN%s   (L / R)" : "Colour %d / 8  +%d skin%s  (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1, no, no > 1 ? (upper ? "S" : "s") : "");
     else snprintf(out, n, upper ? "COLOUR %d / 8   (L / R)" : "Colour %d / 8  (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1);
 }
+/* (2026-12-10, owner: "I didn't see my skin") a skin is made for one colour slot (Sailor Mario: c03); another slot can be
+ * another outfit whose files the skin does not match (Mario c07: the game then used the normal colours). With a skin on
+ * for the fighter chosen, the colour is the skin's own. */
+static void look_fix_colour(const char *hid, const char *where) {
+    uint32_t on = look_equipped(hid); if (!on) return;
+    const NetShop *s = look_shop();
+    for (int k = 0; k < s->n; k++) if (s->items[k].id == on && s->items[k].slot >= 0 && s->items[k].slot <= 7 && net_pick_colour() != s->items[k].slot) {
+        net_pick_colour_set(s->items[k].slot);
+        printf("menu: %s: colour %d (the one skin %u was made for)\n", where, s->items[k].slot + 1, (unsigned)on); fflush(stdout);
+    }
+}
 /* (2026-12-10, owner: "I don't see the skin among the colours") L / R go through the 8 colours and then the skins this
  * player owns for the fighter under the cursor: on a skin it is put on (the LOCKER's A), back on a colour it comes off */
 static void look_step(const char *hid, int dir, const char *where) {
@@ -3590,6 +3603,7 @@ static void look_step(const char *hid, int dir, const char *where) {
     } else {
         const NetShopItem *it = &s->items[idx[nx - 8]];
         net_shop_op(NET_SH_EQUIP, it->id, it->fighter);
+        if (it->slot >= 0 && it->slot <= 7) net_pick_colour_set(it->slot);      /* (its own colour: another slot may be another outfit, its files unlike the skin's) */
         if (net_skin_status(it->id, NULL) == 0) net_skin_fetch(it->id, it->size, it->sha);
         snprintf(g_look_set.hid, sizeof g_look_set.hid, "%s", hid); g_look_set.id = it->id; g_look_set.until = GetTickCount64() + 6000;
         printf("menu: %s: skin %u (%s) put on %s\n", where, (unsigned)it->id, it->name, it->fighter); fflush(stdout);

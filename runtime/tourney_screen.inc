@@ -340,6 +340,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             look_step(k_hall_fighters[g_tt_pick_at].id, (down & BIT(B_R)) ? 1 : -1, "tournament screen");
         if (down & BIT(B_A)) {
             snprintf(g_tt_fighter, sizeof g_tt_fighter, "%s", k_hall_fighters[g_tt_pick_at].id);
+            look_fix_colour(g_tt_fighter, "tournament screen");
             net_hall_pick_set(g_tt_fighter);            /* (the Ranked Room remembers it too) */
             printf("menu: tournament screen: fighter %s\n", g_tt_fighter); fflush(stdout);
             g_tt_pick_open = 0;
