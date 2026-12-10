@@ -4949,7 +4949,11 @@ void ver_result(int old) {
     if (!g_ver_logins) InterlockedExchange(&g_ver_block, old);     /* (before the first login: the start's answer is the gate) */
     if (InterlockedExchange(&g_ver_old, old) != old || old) { printf("menu: version check: this game program is %s (%s here, %s published on %s)\n", old ? "OLD: the Online button is blocked until it is updated" : "the newest", g_chk_rt_have, g_chk_rt, g_chk_branch); fflush(stdout); }
 }
-static int ver_gate_off(void) { static int off = -1; if (off < 0) { const char *e = getenv("SSBU_VERSION_CHECK"); off = e && e[0] == '0'; } return off; }
+/* (2026-12-10, owner: "whoever is on the sotocoins branch can enter online, shop and tournaments; I delete the branch
+ * later") the shop's test branch publishes new game programs while friends play it: no "update the game" gate on it
+ * (TEST BRANCH ONLY: take this out if the branch is ever merged) */
+static int ver_gate_off(void) { static int off = -1; if (off < 0) { const char *e = getenv("SSBU_VERSION_CHECK"); off = (e && e[0] == '0') || !strcmp(upd_branch(), "feature/sotocoins");
+    if (off) { printf("menu: version check off (%s)\n", e && e[0] == '0' ? "SSBU_VERSION_CHECK=0" : "the shop's test branch feature/sotocoins"); fflush(stdout); } } return off; }
 /* (2026-12-06, owner) the Ranked Room opens only with the newest game program of this copy's branch (the same check;
  * GitHub not reachable or not answered yet: open). SSBU_VERSION_CHECK=0: no gate. */
 int ver_rr_blocked(void) {

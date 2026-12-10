@@ -1463,6 +1463,15 @@ static int ls_scan(const char *dir, const char *rel, int colour, uint64_t arc, i
         if (!ls_remap(r, colour, ap, sizeof ap) || strlen(ap) >= sizeof g_ls[0].arc_path) { (*skipped)++; lf_logf("[skin] %s: not a file of one colour slot: skipped", r); continue; }
         uint64_t hash = ((uint64_t)(strlen(ap) & 0xff) << 32) | lf_crc32(ap);
         int64_t i = lf_find(arc, hash);
+        if (i < 0 && !strncmp(ap, "ui/replace", 10)) {      /* (2026-12-10) a menu picture: the game may keep it in the other folder (chara_5 / chara_7: replace_patch) */
+            char alt[MAX_PATH * 2];
+            if (!strncmp(ap, "ui/replace_patch/", 17)) snprintf(alt, sizeof alt, "ui/replace/%s", ap + 17);
+            else snprintf(alt, sizeof alt, "ui/replace_patch/%s", ap + 11);
+            uint64_t h2 = ((uint64_t)(strlen(alt) & 0xff) << 32) | lf_crc32(alt);
+            int64_t i2 = strlen(alt) < sizeof g_ls[0].arc_path ? lf_find(arc, h2) : -1;
+            if (i2 >= 0) { snprintf(ap, sizeof ap, "%s", alt); hash = h2; i = i2; }
+        }
+        if (i < 0 && !strncmp(ap, "ui/", 3)) { lf_logf("[skin] %s: the game has no picture %s: left out (only a menu picture)", r, ap); continue; }      /* (a picture never breaks the fighter) */
         if (i < 0) { (*skipped)++; lf_logf("[skin] %s: the game has no file %s: skipped", r, ap); continue; }
         if (g_ls_count >= LS_MAX) { (*skipped)++; continue; }
         LooseSkin *s = &g_ls[g_ls_count];
