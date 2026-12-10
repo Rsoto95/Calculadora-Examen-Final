@@ -2720,6 +2720,7 @@ static const struct { const char *id, *name; } k_hall_fighters[] = {
     {"packun", "Piranha Plant *"}, {"jack", "Joker *"}, {"brave", "Hero *"}, {"buddy", "Banjo & Kazooie *"}, {"dolly", "Terry *"}, {"master", "Byleth *"}, {"tantan", "Min Min *"},
     {"pickel", "Steve *"}, {"edge", "Sephiroth *"}, {"flame_first", "Pyra *"}, {"light_first", "Mythra *"}, {"demon", "Kazuya *"}, {"trail", "Sora *"}};
 enum { HALL_FIGHTERS = (int)(sizeof k_hall_fighters / sizeof k_hall_fighters[0]), HALL_PICK_COLS = 12 };
+static void look_step(const char *hid, int dir, const char *where);      /* (2026-12-10) L / R: the colours, then the skins owned (below) */
 static const char *hs_fighter_of_crc(uint32_t crc) {   /* (lobby 2.8) a station player's fighter (CRC-32 of "ui_chara_<id>") -> its id, "" unknown */
     static uint32_t crcs[HALL_FIGHTERS]; static int done;
     if (!crc) return "";
@@ -3263,10 +3264,8 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         if (down & BIT(B_DOWN)) r = (r + 1) % rows_;
         g_hs_pick_at = r * HALL_PICK_COLS + c;
         if (g_hs_pick_at >= HALL_FIGHTERS) g_hs_pick_at = HALL_FIGHTERS - 1;
-        if (down & (BIT(B_L) | BIT(B_R))) {             /* (2026-12-05, owner) L / R: the fighter's colour */
-            int pc = net_pick_colour(); if (pc < 0) pc = 0;
-            net_pick_colour_set((pc + ((down & BIT(B_R)) ? 1 : 7)) & 7); printf("menu: hall screen: colour %d\n", net_pick_colour() + 1); fflush(stdout);
-        }
+        if (down & (BIT(B_L) | BIT(B_R)))               /* (2026-12-05, owner) L / R: the fighter's colour (2026-12-10: then its skins) */
+            look_step(k_hall_fighters[g_hs_pick_at].id, (down & BIT(B_R)) ? 1 : -1, "hall screen");
         if (down & BIT(B_A)) { net_hall_pick_set(k_hall_fighters[g_hs_pick_at].id); printf("menu: hall screen: fighter %s\n", k_hall_fighters[g_hs_pick_at].id); fflush(stdout); g_hs_pick_open = 0;
                                hall_ctl_for_fighter(k_hall_fighters[g_hs_pick_at].id);      /* (its remembered controls, else the list) */
                                if (g_hs_ctl_open) g_hs_ctl_then_stage = 1; else if (!net_hall_stage()[0]) hall_stage_list(); }      /* (the first time: the stage next) */
@@ -3520,37 +3519,81 @@ static int look_fighter_is(const char *shop_fighter, const char *hid) {      /* 
     if (!strcmp(hid, "ptrainer")) return !strcmp(shop_fighter, "pzenigame") || !strcmp(shop_fighter, "pfushigisou") || !strcmp(shop_fighter, "plizardon");
     return 0;
 }
-static const char *pick_look(const char *hid, uint32_t *skin, char *name, size_t nn) {
-    static NetShop s; static ULONGLONG t; static char out[24];
+static NetShop g_look_s;                                /* the shop's state, at most 0.5 s old */
+static ULONGLONG g_look_t;
+static struct { char hid[24]; uint32_t id; ULONGLONG until; } g_look_set;      /* a choice just sent: shown until the lobby's answer has it */
+static const NetShop *look_shop(void) {
     ULONGLONG now = GetTickCount64();
-    if (!t || now - t > 500) { net_shop_get(&s); t = now; }
+    net_shop_watch();                                   /* (a picker is open: the lobby's state every 2 s) */
+    if (!g_look_t || now - g_look_t > 500) { net_shop_get(&g_look_s); g_look_t = now; }
+    return &g_look_s;
+}
+static int look_owned(const char *hid, int *idx, int most) {      /* the skins this player owns for that fighter: indexes in items */
+    const NetShop *s = look_shop(); int n = 0;
+    for (int k = 0; k < s->n && n < most; k++) if (s->items[k].owned && look_fighter_is(s->items[k].fighter, hid)) idx[n++] = k;
+    return n;
+}
+static uint32_t look_equipped(const char *hid) {
+    const NetShop *s = look_shop();
+    if (g_look_set.until > GetTickCount64() && !strcmp(g_look_set.hid, hid)) return g_look_set.id;
+    for (int i = 0; i < s->neq; i++) if (s->eq[i].id && look_fighter_is(s->eq[i].fighter, hid)) return s->eq[i].id;
+    return 0;
+}
+static const char *pick_look(const char *hid, uint32_t *skin, char *name, size_t nn) {
+    static char out[24];
+    const NetShop *s = look_shop();
     *skin = 0; if (name && nn) name[0] = 0;
-    for (int i = 0; i < s.neq && !*skin; i++)
-        if (s.eq[i].id && look_fighter_is(s.eq[i].fighter, hid) && net_skin_status(s.eq[i].id, NULL) == 2) {
-            *skin = s.eq[i].id;
-            for (int k = 0; k < s.n && name; k++) if (s.items[k].id == *skin) snprintf(name, nn, "%s", s.items[k].name);
-        }
+    uint32_t on = look_equipped(hid);
+    if (on) {
+        for (int k = 0; k < s->n && name; k++) if (s->items[k].id == on) snprintf(name, nn, "%s", s->items[k].name);
+        if (net_skin_status(on, NULL) == 2) *skin = on;
+        else if (name && nn) { size_t L = strlen(name); snprintf(name + L, nn - L, "%s", L ? " (downloading...)" : "downloading..."); *skin = on; }
+    }
     int c = net_pick_colour(); if (c < 0 || c > 7) c = 0;
     if (*skin) snprintf(out, sizeof out, "%s#s%u", hid, (unsigned)*skin); else snprintf(out, sizeof out, "%s#%02d", hid, c);
     return out;
 }
 /* the look's picture in a slanted box: the skin's own portrait, else the shop's picture of it, else the colour's */
-static int look_image(ImDrawList *dl, int kind, const char *hid, ImVec2 a, ImVec2 b, float k, float zoom = 1.0f) {
+static int look_image(ImDrawList *dl, int kind, const char *hid, ImVec2 a, ImVec2 b, float k, float zoom = 1.0f, ImU32 tint = IM_COL32(255, 255, 255, 255)) {
     uint32_t sk = 0; const char *id = pick_look(hid, &sk, NULL, 0);
-    if (hs_slant_image(dl, kind, id, a, b, k, IM_COL32(255, 255, 255, 255), zoom)) return 1;
+    if (hs_slant_image(dl, kind, id, a, b, k, tint, zoom)) return 1;
     if (sk) {
         char tp[MAX_PATH], tid[24]; snprintf(tid, sizeof tid, "%u", (unsigned)sk);
-        if (net_skin_thumb(sk, tp, sizeof tp) && hs_slant_image(dl, ART_SKIN, tid, a, b, k, IM_COL32(255, 255, 255, 255))) return 1;
+        if (net_skin_thumb(sk, tp, sizeof tp) && hs_slant_image(dl, ART_SKIN, tid, a, b, k, tint)) return 1;
         int c = net_pick_colour(); if (c < 0 || c > 7) c = 0; char cid[24]; snprintf(cid, sizeof cid, "%s#%02d", hid, c);
-        if (hs_slant_image(dl, kind, cid, a, b, k, IM_COL32(255, 255, 255, 255), zoom)) return 1;
+        if (hs_slant_image(dl, kind, cid, a, b, k, tint, zoom)) return 1;
     }
-    return hs_slant_image(dl, kind, hid, a, b, k, IM_COL32(255, 255, 255, 255), zoom);      /* (not loaded yet: colour 1's) */
+    return hs_slant_image(dl, kind, hid, a, b, k, tint, zoom);      /* (not loaded yet: colour 1's) */
 }
 /* the line under the fighter's name: "COLOUR 3 / 8 (L / R)" or "SKIN: <name>" */
 static void look_label(char *out, size_t n, const char *hid, int upper) {
-    uint32_t sk = 0; char nm[80]; pick_look(hid, &sk, nm, sizeof nm);
-    if (sk) snprintf(out, n, upper ? "SKIN: %s   (LOCKER: A to take it off)" : "Skin: %s  (Locker: A takes it off)", nm[0] ? nm : "yours");
+    uint32_t sk = 0; char nm[96]; pick_look(hid, &sk, nm, sizeof nm);
+    int idx[32], no = look_owned(hid, idx, 32);
+    if (sk) snprintf(out, n, upper ? "SKIN: %s   (L / R)" : "Skin: %s  (L / R)", nm[0] ? nm : "yours");
+    else if (no) snprintf(out, n, upper ? "COLOUR %d / 8   +%d SKIN%s   (L / R)" : "Colour %d / 8  +%d skin%s  (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1, no, no > 1 ? (upper ? "S" : "s") : "");
     else snprintf(out, n, upper ? "COLOUR %d / 8   (L / R)" : "Colour %d / 8  (L / R)", (net_pick_colour() < 0 ? 0 : net_pick_colour()) + 1);
+}
+/* (2026-12-10, owner: "I don't see the skin among the colours") L / R go through the 8 colours and then the skins this
+ * player owns for the fighter under the cursor: on a skin it is put on (the LOCKER's A), back on a colour it comes off */
+static void look_step(const char *hid, int dir, const char *where) {
+    const NetShop *s = look_shop();
+    int idx[32], no = look_owned(hid, idx, 32), total = 8 + no;
+    uint32_t on = look_equipped(hid);
+    int cur = net_pick_colour(); if (cur < 0 || cur > 7) cur = 0;
+    for (int j = 0; j < no; j++) if (s->items[idx[j]].id == on) cur = 8 + j;
+    int nx = (cur + dir + total) % total;
+    if (nx < 8) {
+        net_pick_colour_set(nx);
+        for (int j = 0; j < no && on; j++) if (s->items[idx[j]].id == on) net_shop_op(NET_SH_EQUIP, 0, s->items[idx[j]].fighter);      /* (the skin off) */
+        snprintf(g_look_set.hid, sizeof g_look_set.hid, "%s", hid); g_look_set.id = 0; g_look_set.until = on ? GetTickCount64() + 6000 : 0;
+        printf("menu: %s: colour %d%s\n", where, nx + 1, on ? " (the skin taken off)" : ""); fflush(stdout);
+    } else {
+        const NetShopItem *it = &s->items[idx[nx - 8]];
+        net_shop_op(NET_SH_EQUIP, it->id, it->fighter);
+        if (net_skin_status(it->id, NULL) == 0) net_skin_fetch(it->id, it->size, it->sha);
+        snprintf(g_look_set.hid, sizeof g_look_set.hid, "%s", hid); g_look_set.id = it->id; g_look_set.until = GetTickCount64() + 6000;
+        printf("menu: %s: skin %u (%s) put on %s\n", where, (unsigned)it->id, it->name, it->fighter); fflush(stdout);
+    }
 }
 static void hs_text(ImDrawList *dl, ImFont *f, float size, ImVec2 p, ImU32 col, const char *t, float shadow = 0.06f) {     /* with a soft drop shadow */
     if (shadow > 0) dl->AddText(f, size, ImVec2(p.x + size * shadow, p.y + size * shadow), IM_COL32(0, 0, 0, (int)(((col >> 24) & 255) * 0.7f)), t);
@@ -3693,7 +3736,9 @@ static void draw_hall_screen(void) {
                 if (who) hs_slant(dl, a_, b_, ks, ct, cb);
                 else hs_slant(dl, a_, b_, ks, hs_mix(ct, IM_COL32(20, 20, 40, 255), 0.72f), hs_mix(cb, IM_COL32(10, 10, 20, 255), 0.6f));
                 const char *pick_ = who && who == h.me ? net_hall_pick() : who && st ? hs_fighter_of_crc(st->ch[k]) : "";      /* (lobby 2.8: the others' too) */
-                int pic_ = pick_[0] && hs_slant_image(dl, ART_WIDE, pick_, a_, b_, ks, IM_COL32(255, 255, 255, rdy_ || (st && st->playing) ? 255 : 200));
+                const ImU32 tn_ = IM_COL32(255, 255, 255, rdy_ || (st && st->playing) ? 255 : 200);
+                int pic_ = pick_[0] && (who == h.me ? look_image(dl, ART_WIDE, pick_, a_, b_, ks, 1.0f, tn_)      /* (2026-12-10) mine: in my colour / skin */
+                                                    : hs_slant_image(dl, ART_WIDE, pick_, a_, b_, ks, tn_));
                 if (who && !pic_) {                      /* no portrait: the player's initial, big, faint (Smash's "?" tile) */
                     char ini[4] = {(char)toupper((unsigned char)net_hall_name(&h, who)[0]), 0};
                     if (!ini[0] || (unsigned char)ini[0] < 32) ini[0] = '?';

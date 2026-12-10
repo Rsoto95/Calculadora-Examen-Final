@@ -336,10 +336,8 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         if (down & BIT(B_UP)) r = (r + rows_ - 1) % rows_;
         if (down & BIT(B_DOWN)) r = (r + 1) % rows_;
         g_tt_pick_at = r * HALL_PICK_COLS + c; if (g_tt_pick_at >= HALL_FIGHTERS) g_tt_pick_at = HALL_FIGHTERS - 1;
-        if (down & (BIT(B_L) | BIT(B_R))) {             /* (2026-12-05, owner) L / R: the fighter's colour */
-            int pc = net_pick_colour(); if (pc < 0) pc = 0;
-            net_pick_colour_set((pc + ((down & BIT(B_R)) ? 1 : 7)) & 7); printf("menu: tournament screen: colour %d\n", net_pick_colour() + 1); fflush(stdout);
-        }
+        if (down & (BIT(B_L) | BIT(B_R)))               /* (2026-12-05, owner) L / R: the fighter's colour (2026-12-10: then its skins) */
+            look_step(k_hall_fighters[g_tt_pick_at].id, (down & BIT(B_R)) ? 1 : -1, "tournament screen");
         if (down & BIT(B_A)) {
             snprintf(g_tt_fighter, sizeof g_tt_fighter, "%s", k_hall_fighters[g_tt_pick_at].id);
             net_hall_pick_set(g_tt_fighter);            /* (the Ranked Room remembers it too) */

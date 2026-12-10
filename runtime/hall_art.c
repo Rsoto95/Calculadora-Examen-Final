@@ -100,11 +100,12 @@ static int art_load(Art *a) {
     if (a->kind != ART_STAGE) { char *hs = strchr(base, '#'); if (hs) { *hs = 0; if (hs[1] == 's') skin = atol(hs + 2); else col = atoi(hs + 1); if (col < 0 || col > 99) col = 0; } }
     if (skin > 0) {
 #ifdef _WIN32
-        int c = a->kind == ART_WIDE ? 6 : 4;
         char exe[MAX_PATH + 160]; DWORD m = GetModuleFileNameA(NULL, exe, MAX_PATH);
         while (m && exe[m - 1] != '\\' && exe[m - 1] != '/') m--;
-        for (int k = 0; k < 2 && !d && m; k++) {
-            char pat[MAX_PATH + 160]; snprintf(pat, sizeof pat, "%.*sskins\\%ld\\ui\\%s\\chara\\chara_%d\\chara_%d_*.bntx", (int)m, exe, skin, dirs[k], c, c);
+        for (int k = 0; k < 4 && !d && m; k++) {      /* (wide: chara_7, head and body; else chara_6, the face) */
+            int c = a->kind == ART_WIDE ? (k < 2 ? 7 : 6) : 4;
+            if (a->kind != ART_WIDE && k >= 2) break;
+            char pat[MAX_PATH + 160]; snprintf(pat, sizeof pat, "%.*sskins\\%ld\\ui\\%s\\chara\\chara_%d\\chara_%d_*.bntx", (int)m, exe, skin, dirs[k & 1], c, c);
             WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(pat, &fd);
             if (fh == INVALID_HANDLE_VALUE) continue;
             char *sl = strrchr(pat, '\\'); if (sl) snprintf(sl + 1, sizeof pat - (size_t)(sl + 1 - pat), "%s", fd.cFileName);
@@ -119,11 +120,14 @@ static int art_load(Art *a) {
     }
     char alt[32] = "";                                  /* (2026-12-09) Pyra / Mythra: the pictures may carry the "e" the ui_chara names do not */
     if (a->kind != ART_STAGE && (!strcmp(fighter_file(base), "flame_first") || !strcmp(fighter_file(base), "light_first"))) snprintf(alt, sizeof alt, "e%s", fighter_file(base));
+    /* (2026-12-10, owner: "zoom out a little so we see the colour or skin") the wide picture is chara_7 (head and body,
+     * 454x300) when the game has it, else chara_6 (the face, 512x256) as before */
+    for (int pass = 0; pass < (a->kind == ART_WIDE ? 2 : 1) && !d; pass++)
     for (int k = 0; k < 4 && !d; k++) {
         const char *fid = k < 2 ? fighter_file(base) : alt;
         if (k >= 2 && !alt[0]) break;
         if (a->kind == ART_STAGE) snprintf(p, sizeof p, "ui/%s/stage/stage_2/stage_2_%s.bntx", dirs[k & 1], stage_file(a->id));
-        else { int c = a->kind == ART_WIDE ? 6 : 4; snprintf(p, sizeof p, "ui/%s/chara/chara_%d/chara_%d_%s_%02d.bntx", dirs[k & 1], c, c, fid, col); }
+        else { int c = a->kind == ART_WIDE ? (pass ? 6 : 7) : 4; snprintf(p, sizeof p, "ui/%s/chara/chara_%d/chara_%d_%s_%02d.bntx", dirs[k & 1], c, c, fid, col); }
         if (!arc_read(p, &d, &n)) d = NULL;
     }
     if (!d) return 0;
@@ -131,7 +135,8 @@ static int art_load(Art *a) {
     int ok = bntx_decode(d, n, &px, &w, &h);
     free(d);
     if (!ok) return 0;
-    if (a->kind == ART_WIDE || a->kind == ART_STAGE) px = rgba_shrink(px, &w, &h, 384, 192);
+    if (a->kind == ART_WIDE) px = rgba_shrink(px, &w, &h, 456, 304);      /* (2026-12-10: chara_7 kept whole, 454x300) */
+    else if (a->kind == ART_STAGE) px = rgba_shrink(px, &w, &h, 384, 192);
     else px = rgba_shrink(px, &w, &h, 162, 162);
     a->rgba = px; a->w = w; a->h = h;
     return 1;
