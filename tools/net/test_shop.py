@@ -16,7 +16,7 @@ sys.path.insert(0, HERE)
 import ladder as LD  # noqa: E402
 import shop as S  # noqa: E402
 
-MONDAY = 1797224400.0     # 2026-12-14 05:00 UTC, a Monday at the week's start
+MONDAY = 1797829200.0     # 2026-12-21 05:00 UTC, a Monday at a shop period's start
 
 
 class Clock:
@@ -62,17 +62,31 @@ class ShopTest(unittest.TestCase):
         self.ld.db.commit()
 
     # ---- the ledger
-    def test_gift_once_a_month(self):
-        self.assertEqual(self.shop.monthly_gift(), 2)
+    def test_gift_once_a_period(self):
+        self.assertEqual(self.shop.monthly_gift(), 0)            # (no ranked games: no gift)
+        self.counted_games(self.a, S.GIFT_MIN_GAMES)            # (Beto plays them too: p2 is Z, so only Ana counts)
+        self.assertEqual(self.shop.monthly_gift(), 1)
         self.assertEqual(self.shop.monthly_gift(), 0)
-        self.assertEqual(self.shop.balance(self.a), S.GIFT_MONTHLY)
+        self.assertEqual(self.shop.balance(self.a), S.GIFT)
         S2 = S.Shop(self.ld.db, self.dir, now=self.clock)        # (a restarted lobby pays nothing twice)
         self.assertEqual(S2.monthly_gift(), 0)
-        self.clock.t += 40 * S.DAY                               # (next month; nobody seen for 40 days)
+        self.clock.t += S.PERIOD                                 # (the next period: her games were in the one before)
+        self.assertEqual(self.shop.monthly_gift(), 1)
+        self.clock.t += S.PERIOD                                 # (no games in the period before)
         self.assertEqual(self.shop.monthly_gift(), 0)
-        self.ld.db.execute("UPDATE players SET seen = ?", (self.clock.t,))
-        self.assertEqual(self.shop.monthly_gift(), 2)
-        self.assertEqual(self.shop.balance(self.a), 2 * S.GIFT_MONTHLY)
+        self.assertEqual(self.shop.balance(self.a), 2 * S.GIFT)
+        self.clock.t = S.PERIOD_ANCHOR + 3600                    # (before GIFT_FROM: 2026-12's monthly gift was given)
+        self.assertEqual(self.shop.monthly_gift(), 0)
+
+    def test_mains_and_rarity_mix(self):
+        self.catalog([item(i, fighter="captain" if i <= 5 else "roy" if i <= 8 else "mario", rarity=("comun", "rara", "epica", "legendaria")[i % 4]) for i in range(1, 61)])
+        out = self.shop.pick("2026-12-21", mains={"captain": 3, "roy": 1, "link": 1})
+        figs = [self.shop.item(i)["fighter"] for i in out]
+        self.assertEqual(figs[:2], ["captain", "roy"])           # (one per fighter used, most played first; link has none)
+        self.assertGreaterEqual(len(out), S.ROTATION_SIZE)
+        rar = [self.shop.item(i)["rarity"] for i in out]
+        self.assertTrue(all(rar.count(r) >= 1 for r in ("comun", "rara", "epica", "legendaria")))
+        self.assertLess(rar.count("comun"), len(out))
 
     def test_admin_never_below_zero(self):
         self.shop.give(self.a, 100)
@@ -88,26 +102,26 @@ class ShopTest(unittest.TestCase):
     def test_rotation_published_with_files(self):
         self.catalog([item(i) for i in range(1, 31)])
         wk, items, left = self.shop.current()
-        self.assertEqual(wk, "2026-12-14")
+        self.assertEqual(wk, "2026-12-21")
         self.assertEqual(len(items), S.ROTATION_SIZE)
-        self.assertEqual(left, int(7 * S.DAY - 3600))
-        self.clock.t += 4 * S.DAY                                   # Friday: the next week is staged
+        self.assertEqual(left, int(S.PERIOD - 3600))
+        self.clock.t += S.PERIOD - 3 * S.DAY                        # three days before the end: the next period is staged
         self.shop.hourly()
-        nxt = self.shop.week_items("2026-12-21")
+        nxt = self.shop.week_items("2027-01-04")
         self.assertEqual(len(nxt), S.ROTATION_SIZE)
         self.assertFalse(set(nxt) & set(items))                    # (30 items: no repeats)
 
     def test_rotation_missing_files(self):
         self.catalog([item(i) for i in range(1, 31)], files=False)
-        self.shop.stage("2026-12-14")
-        staged = self.shop.week_items("2026-12-14")
+        self.shop.stage("2026-12-21")
+        staged = self.shop.week_items("2026-12-21")
         self.assertEqual(self.shop.current()[1], [])                # (no file yet: nothing shown, all wanted)
         self.assertEqual(sorted(self.shop.wanted())[:len(staged)], sorted(staged)[:len(staged)])
         with open(os.path.join(self.dir, "items", "%d.skn" % staged[0]), "wb") as f:
             f.write(b"x" * 100)
         self.assertEqual(self.shop.current()[1], [staged[0]])       # (it shows as soon as its file arrived)
-        self.clock.t += 7 * S.DAY                                    # a week whose files never arrive: the last one's again
-        nxt = self.shop.week_items("2026-12-21")
+        self.clock.t += S.PERIOD                                     # a period whose files never arrive: the last one's again
+        nxt = self.shop.week_items("2027-01-04")
         if staged[0] not in nxt:
             self.assertEqual(self.shop.current()[1], [staged[0]])
 
@@ -135,7 +149,7 @@ class ShopTest(unittest.TestCase):
         self.assertEqual(lines[0], "bal 100 0")
         self.assertIn("eq mario %d" % iid, lines)
         self.assertTrue(any(l.startswith("it %d 600 rara 1 " % iid) for l in lines))
-        self.clock.t += 7 * S.DAY                                   # next week: still owned, listed as inventory
+        self.clock.t += S.PERIOD                                    # next period: still owned, listed as inventory
         lines = self.shop.lines(self.a)
         if iid not in self.shop.current()[1]:
             self.assertTrue(any(l.startswith("inv %d " % iid) for l in lines))

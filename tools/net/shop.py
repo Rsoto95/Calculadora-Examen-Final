@@ -12,7 +12,8 @@ Reasons: gift, admin, buy, refund (an item taken out of the shop: its price back
 win (the pot), return (a stake given back: the set was cancelled).
 
 THE SHOP. items is the catalog (copied every hour from catalog.json, which the owner's mini PC pushes: tools/shop). A
-week (from Monday ROTATION_HOUR UTC) shows ROTATION_SIZE items; the next week's list is made STAGE_DAYS before it starts
+period (PERIOD_DAYS from a Monday ROTATION_HOUR UTC; "week" in the code) shows one skin of each fighter the players use and
+others (pick()); the next period's list is made STAGE_DAYS before it starts
 ("staged", so the mini PC has days to push its files: wanted()), and published at its start with the items whose files
 arrived (missing ones are left out; none at all: last week's list again). An item bought is the player's forever.
 
@@ -33,12 +34,21 @@ import random
 import sqlite3
 import time
 
-GIFT_MONTHLY = 1000               # coins each active account gets every month (owner: "regalo coins cada mes")
-GIFT_ACTIVE_DAYS = 30             # active: its game was on the lobby in the last 30 days
+GIFT = 1000                       # coins each active account gets every shop period (owner 2026-12-10: "every two weeks, with the shop")
+GIFT_MONTHLY = GIFT               # (the old name)
+GIFT_MIN_GAMES = 3                # active: this many counted ranked games in the period before (no coins for idle accounts)
+GIFT_FROM = "2026-12-21"          # the first period with the gift (2026-12's monthly gift was given on 2026-12-10)
+PERIOD_DAYS = 14                  # (owner 2026-12-10) the shop and the gift turn over every two weeks
+PERIOD_ANCHOR = 1796619600.0      # 2026-12-07 05:00 UTC: a period starts there (and every PERIOD_DAYS after)
+MAINS_DAYS = 30                   # the fighters the players use: their games of the last 30 days
+MAINS_PER_PLAYER = 2              # each player's most played fighters (with MAINS_MIN_GAMES games) get a skin in the shop
+MAINS_MIN_GAMES = 3
+ROTATION_MAX = 60                 # the shop of a period at most (one per fighter used + the others)
+RARITY_MIX = (("legendaria", 1), ("epica", 2), ("rara", 4), ("comun", 5))   # (owner: "not all of them should cost 300") per 12
 PRICES = {"comun": 300, "rara": 600, "epica": 1000, "legendaria": 1500}
 RARITY_WEIGHT = {"comun": 6, "rara": 3, "epica": 2, "legendaria": 1}
-ROTATION_SIZE = 12
-ROTATION_HOUR = 5                 # the week starts on Monday at 05:00 UTC (midnight in Mexico City / Lima / Bogota)
+ROTATION_SIZE = 12                # the others: the period's shop is at least this
+ROTATION_HOUR = 5                 # the period starts on a Monday at 05:00 UTC (midnight in Mexico City / Lima / Bogota)
 STAGE_DAYS = 4                    # the next week's list is made on Thursday (4 days ahead: the mini PC may be off that long)
 ROTATION_REPEAT_WEEKS = 8         # an item shown is not shown again for this many weeks (when the catalog allows)
 QUARANTINE_REPORTS = 3            # different players whose game could not load a skin: it leaves the shop
@@ -74,17 +84,23 @@ CREATE TABLE IF NOT EXISTS challenges (id INTEGER PRIMARY KEY, a BLOB NOT NULL, 
 
 
 def week_start(t):
-    """the start (unix s) of the shop week t is in: Monday ROTATION_HOUR:00 UTC"""
-    d = datetime.datetime.fromtimestamp(t, UTC)
-    m = datetime.datetime(d.year, d.month, d.day, ROTATION_HOUR, tzinfo=UTC) - datetime.timedelta(days=d.weekday())
-    if m > d:
-        m -= datetime.timedelta(days=7)
-    return m.timestamp()
+    """the start (unix s) of the shop period t is in: a Monday ROTATION_HOUR:00 UTC, every PERIOD_DAYS from PERIOD_ANCHOR
+    (the code says "week" for a period: the protocol's "wk")"""
+    return PERIOD_ANCHOR + ((t - PERIOD_ANCHOR) // (PERIOD_DAYS * DAY)) * PERIOD_DAYS * DAY
+
+
+PERIOD = PERIOD_DAYS * 24 * 3600.0
 
 
 def week_key(t):
     """"2026-12-14": the date of the week's Monday"""
     return datetime.datetime.fromtimestamp(week_start(t), UTC).strftime("%Y-%m-%d")
+
+
+def item_fighter(key):
+    """a ui_chara key (tournament.chara_key) as the items' fighter name: "light_first" -> "elight", "ptrainer" stays"""
+    k = (key or "").replace("_first", "")
+    return {"light": "elight", "eflame": "eflame", "elight": "elight", "ice_climber": "popo"}.get(k, k)
 
 
 def month_key(t):
@@ -142,15 +158,50 @@ class Shop:
         return self.db.execute("SELECT at, delta, reason, ref, note FROM coin_ledger WHERE account = ? ORDER BY id DESC LIMIT ?", (acc, n)).fetchall()
 
     def monthly_gift(self):
-        """every account seen in the last GIFT_ACTIVE_DAYS gets this month's gift once. Returns how many got it now."""
-        month, n = month_key(self.now()), 0
-        for (acc,) in self.db.execute("SELECT id FROM players WHERE banned = 0 AND seen IS NOT NULL AND seen > ?",
-                                      (self.now() - GIFT_ACTIVE_DAYS * DAY,)).fetchall():
-            if self.move(bytes(acc), GIFT_MONTHLY, "gift", month, "regalo de %s" % month):
+        """(2026-12-10: every period now) every account with GIFT_MIN_GAMES counted games in the period before gets this
+        period's gift once (ref: the period's Monday). Returns how many got it now."""
+        t = self.now()
+        per, n = week_key(t), 0
+        if per < GIFT_FROM:
+            return 0
+        start = week_start(t)
+        for (acc,) in self.db.execute("SELECT p.id FROM players p WHERE p.banned = 0 AND (SELECT COUNT(*) FROM games g WHERE g.state = 'ok'"
+                                      " AND g.at >= ? AND (g.p1 = p.id OR g.p2 = p.id)) >= ?", (start - PERIOD, GIFT_MIN_GAMES)).fetchall():
+            if self.move(bytes(acc), GIFT, "gift", per, "regalo del %s" % per):
                 n += 1
         if n:
             self.db.commit()
         return n
+
+    def mains(self, acc=None, days=MAINS_DAYS):
+        """the fighters (the items' names) the players use: each player's MAINS_PER_PLAYER most played with MAINS_MIN_GAMES
+        games in `days`; {fighter: players}. acc: only that player's fighters (all of them, most played first: a list)"""
+        try:
+            import tournament
+        except ImportError:
+            return [] if acc else {}
+        per = {}
+        q = "SELECT p1, chara1, p2, chara2 FROM games WHERE state = 'ok' AND at > ?" + (" AND (p1 = ? OR p2 = ?)" if acc else "")
+        try:
+            rows = self.db.execute(q, (self.now() - days * DAY,) + ((acc, acc) if acc else ())).fetchall()
+        except sqlite3.Error:
+            return [] if acc else {}
+        for a1, c1, a2, c2 in rows:
+            for a, c in ((a1, c1), (a2, c2)):
+                if a is None or not c or (acc and bytes(a) != bytes(acc)):
+                    continue
+                f = item_fighter(tournament.chara_key(c))
+                if f:
+                    d = per.setdefault(bytes(a), {})
+                    d[f] = d.get(f, 0) + 1
+        if acc:
+            d = per.get(bytes(acc), {})
+            return sorted(d, key=lambda f: -d[f])
+        out = {}
+        for d in per.values():
+            for f in sorted((f for f in d if d[f] >= MAINS_MIN_GAMES), key=lambda f: -d[f])[:MAINS_PER_PLAYER]:
+                out[f] = out.get(f, 0) + 1
+        return out
 
     # ---- the catalog (catalog.json from the mini PC)
     def load_catalog(self, force=False):
@@ -239,29 +290,60 @@ class Shop:
                 items = self.shown(w)
                 if items:
                     break
-        return wk, items, max(0, int(week_start(t) + 7 * DAY - t))
+        return wk, items, max(0, int(week_start(t) + PERIOD - t))
 
-    def pick(self, week, n=ROTATION_SIZE):
-        """n items for week: by rarity weight, none shown in the last ROTATION_REPEAT_WEEKS weeks when the catalog has enough"""
+    def pick(self, week, n=ROTATION_SIZE, mains=None):
+        """the items of a period: (owner 2026-12-10) one skin of each fighter the players use (mains()), the most played
+        first, then others up to n; the rarities mixed as RARITY_MIX (not all commons); one item per mod while there are
+        other mods; none shown in the last ROTATION_REPEAT_WEEKS weeks when the catalog has enough"""
         recent = {r[0] for r in self.db.execute("SELECT item FROM shop_rotation WHERE week < ? AND week >= ?",
                                                 (week, (datetime.datetime.strptime(week, "%Y-%m-%d") - datetime.timedelta(weeks=ROTATION_REPEAT_WEEKS)).strftime("%Y-%m-%d")))}
-        rows = self.db.execute("SELECT id, rarity, link FROM items WHERE state = 'ok' ORDER BY id").fetchall()
+        rows = self.db.execute("SELECT id, rarity, link, fighter FROM items WHERE state = 'ok' ORDER BY id").fetchall()
+        if not rows:
+            return []
         mod = {r[0]: (r[2] or str(r[0])) for r in rows}
-        pool = [(r[0], r[1]) for r in rows]
-        fresh = [p for p in pool if p[0] not in recent]
-        rng = random.Random(week)            # (the same week picks the same items: a restart changes nothing)
+        rar = {r[0]: r[1] for r in rows}
+        fig = {r[0]: r[3] for r in rows}
+        rng = random.Random(week)            # (the same period picks the same items: a restart changes nothing)
+        mains = self.mains() if mains is None else mains
+        want = [f for f in sorted(mains, key=lambda f: (-mains[f], f)) if any(fig[i] == f for i in fig)]
+        size = min(ROTATION_MAX, max(n, len(want) + n // 2))
+        # the rarities of the period's slots: RARITY_MIX scaled to size, shuffled (a fighter's slot takes the next one it has)
+        slots = []
+        for r, k in RARITY_MIX:
+            slots += [r] * max(1, round(size * k / 12.0))
+        rng.shuffle(slots)
         out, mods = [], set()
-        # (2026-12-10) one item per mod (its colours are separate items) while there are other mods: a varied week
-        for cand, one_per_mod in ((fresh, True), ([p for p in pool if p not in fresh], True), (fresh, False), (pool, False)):
-            cand = [p for p in cand if p[0] not in out]
-            while cand and len(out) < n:
-                w = [RARITY_WEIGHT.get(r, 1) for _, r in cand]
-                k = rng.choices(range(len(cand)), weights=w)[0]
-                iid = cand.pop(k)[0]
-                if one_per_mod and mod[iid] in mods:
+
+        def take(cands):
+            """one of cands (ids): a fresh one of a mod not in the period yet, if any; by the rarity slots"""
+            for tier in ([i for i in cands if i not in recent and mod[i] not in mods], [i for i in cands if mod[i] not in mods],
+                         [i for i in cands if i not in recent], list(cands)):
+                tier = [i for i in tier if i not in out]
+                if not tier:
                     continue
+                for r in slots + [None]:
+                    pool = [i for i in tier if r is None or rar[i] == r]
+                    if pool:
+                        iid = rng.choice(pool)
+                        if r is not None:
+                            slots.remove(r)
+                        return iid
+            return None
+        for f in want:                                   # one per fighter used
+            if len(out) >= size:
+                break
+            iid = take([i for i in fig if fig[i] == f])
+            if iid is not None:
                 out.append(iid)
                 mods.add(mod[iid])
+        everyone = list(fig)
+        while len(out) < size:                           # the others
+            iid = take(everyone)
+            if iid is None:
+                break
+            out.append(iid)
+            mods.add(mod[iid])
         return out
 
     def stage(self, week):
@@ -296,7 +378,7 @@ class Shop:
     def wanted(self):
         """the item files this server wants from the mini PC: this week's and the next one's lists, and any a player asked for"""
         t = self.now()
-        weeks = (week_key(t), week_key(t + 7 * DAY))
+        weeks = (week_key(t), week_key(t + PERIOD))
         ids = {r[0] for r in self.db.execute("SELECT r.item FROM shop_rotation r JOIN items i ON i.id = r.item WHERE i.state = 'ok' AND r.week IN (?, ?)", weeks)}
         ids |= {i for i, at in self.requested.items() if t - at < 3 * DAY}
         return sorted(i for i in ids if not self.has_file(i))
@@ -308,11 +390,11 @@ class Shop:
         self.load_catalog()
         n = self.monthly_gift()
         if n:
-            out.append("shop: monthly gift: %d account(s) got %d coins" % (n, GIFT_MONTHLY))
+            out.append("shop: the period's gift: %d account(s) got %d coins" % (n, GIFT))
         t = self.now()
         self.current()
-        if t >= week_start(t) + (7 - STAGE_DAYS) * DAY:
-            self.stage(week_key(t + 7 * DAY))
+        if t >= week_start(t) + PERIOD - STAGE_DAYS * DAY:
+            self.stage(week_key(t + PERIOD))
         if self.dir:
             out += self.write_wanted()
             out += self.clean_files()
@@ -381,7 +463,7 @@ class Shop:
         if total <= cap_bytes:
             return []
         t = self.now()
-        keep = {r[0] for r in self.db.execute("SELECT item FROM shop_rotation WHERE week IN (?, ?)", (week_key(t), week_key(t + 7 * DAY)))}
+        keep = {r[0] for r in self.db.execute("SELECT item FROM shop_rotation WHERE week IN (?, ?)", (week_key(t), week_key(t + PERIOD)))}
         use = dict(self.db.execute("SELECT item, last FROM item_use").fetchall())
         cand = sorted((use.get(int(f[:-4]), 0.0), f, s) for f, s in files if f[:-4].isdigit() and int(f[:-4]) not in keep)
         gone = 0
@@ -616,6 +698,8 @@ class Shop:
     def lines(self, acc, msg=""):
         """the text lines of SHOP_STATE for acc (see ssbu_lobby.py SHOP)"""
         wk, items, left = self.current()
+        mine = self.mains(acc)                           # (this player's fighters first)
+        items = sorted(items, key=lambda i: mine.index(self.item(i)["fighter"]) if self.item(i)["fighter"] in mine else len(mine))
         out = ["bal %d %d" % (self.balance(acc), self.held(acc)), "wk %s %d" % (wk, left)]
         for iid in items:
             it = self.item(iid)
