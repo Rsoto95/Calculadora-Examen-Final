@@ -38,12 +38,14 @@ GIFT = 1000                       # coins each active account gets every shop pe
 GIFT_MONTHLY = GIFT               # (the old name)
 GIFT_MIN_GAMES = 3                # active: this many counted ranked games in the period before (no coins for idle accounts)
 GIFT_FROM = "2026-12-21"          # the first period with the gift (2026-12's monthly gift was given on 2026-12-10)
-PERIOD_DAYS = 14                  # (owner 2026-12-10) the shop and the gift turn over every two weeks
+PERIOD_DAYS = 7                   # (owner 2026-12-10, "rotating the store a little bit faster": option 2) the shop turns over every week
+GIFT_DAYS = 14                    # (owner 2026-12-10) the 1000 coins stay every two weeks (from PERIOD_ANCHOR: 12-07, 12-21, ...)
+PER_FIGHTER = 2                   # (owner 2026-12-10, option 2) skins of each fighter the players use in a period
 PERIOD_ANCHOR = 1796619600.0      # 2026-12-07 05:00 UTC: a period starts there (and every PERIOD_DAYS after)
 MAINS_DAYS = 30                   # the fighters the players use: their games of the last 30 days
 MAINS_PER_PLAYER = 2              # each player's most played fighters (with MAINS_MIN_GAMES games) get a skin in the shop
 MAINS_MIN_GAMES = 3
-ROTATION_MAX = 60                 # the shop of a period at most (one per fighter used + the others)
+ROTATION_MAX = 110                # the shop of a period at most (one per fighter used + the others)
 RARITY_MIX = (("legendaria", 1), ("epica", 2), ("rara", 4), ("comun", 5))   # (owner: "not all of them should cost 300") per 12
 PRICES = {"comun": 300, "rara": 600, "epica": 1000, "legendaria": 1500}
 RARITY_WEIGHT = {"comun": 6, "rara": 3, "epica": 2, "legendaria": 1}
@@ -90,6 +92,16 @@ def week_start(t):
 
 
 PERIOD = PERIOD_DAYS * 24 * 3600.0
+GIFT_PERIOD = GIFT_DAYS * 24 * 3600.0
+
+
+def gift_start(t):
+    """the start of the gift's period t is in (every GIFT_DAYS from PERIOD_ANCHOR, a shop week's Monday)"""
+    return PERIOD_ANCHOR + ((t - PERIOD_ANCHOR) // GIFT_PERIOD) * GIFT_PERIOD
+
+
+def gift_key(t):
+    return datetime.datetime.fromtimestamp(gift_start(t), UTC).strftime("%Y-%m-%d")
 
 
 def week_key(t):
@@ -161,12 +173,12 @@ class Shop:
         """(2026-12-10: every period now) every account with GIFT_MIN_GAMES counted games in the period before gets this
         period's gift once (ref: the period's Monday). Returns how many got it now."""
         t = self.now()
-        per, n = week_key(t), 0
+        per, n = gift_key(t), 0
         if per < GIFT_FROM:
             return 0
-        start = week_start(t)
+        start = gift_start(t)
         for (acc,) in self.db.execute("SELECT p.id FROM players p WHERE p.banned = 0 AND (SELECT COUNT(*) FROM games g WHERE g.state = 'ok'"
-                                      " AND g.at >= ? AND (g.p1 = p.id OR g.p2 = p.id)) >= ?", (start - PERIOD, GIFT_MIN_GAMES)).fetchall():
+                                      " AND g.at >= ? AND (g.p1 = p.id OR g.p2 = p.id)) >= ?", (start - GIFT_PERIOD, GIFT_MIN_GAMES)).fetchall():
             if self.move(bytes(acc), GIFT, "gift", per, "regalo del %s" % per):
                 n += 1
         if n:
@@ -307,7 +319,7 @@ class Shop:
         rng = random.Random(week)            # (the same period picks the same items: a restart changes nothing)
         mains = self.mains() if mains is None else mains
         want = [f for f in sorted(mains, key=lambda f: (-mains[f], f)) if any(fig[i] == f for i in fig)]
-        size = min(ROTATION_MAX, max(n, len(want) + n // 2))
+        size = min(ROTATION_MAX, max(n, PER_FIGHTER * len(want) + n // 2))
         # the rarities of the period's slots: RARITY_MIX scaled to size, shuffled (a fighter's slot takes the next one it has)
         slots = []
         for r, k in RARITY_MIX:
@@ -330,13 +342,14 @@ class Shop:
                             slots.remove(r)
                         return iid
             return None
-        for f in want:                                   # one per fighter used
-            if len(out) >= size:
-                break
-            iid = take([i for i in fig if fig[i] == f])
-            if iid is not None:
-                out.append(iid)
-                mods.add(mod[iid])
+        for _ in range(PER_FIGHTER):                     # PER_FIGHTER of each fighter used (a round each: everyone gets one first)
+            for f in want:
+                if len(out) >= size:
+                    break
+                iid = take([i for i in fig if fig[i] == f])
+                if iid is not None:
+                    out.append(iid)
+                    mods.add(mod[iid])
         everyone = list(fig)
         while len(out) < size:                           # the others
             iid = take(everyone)
@@ -700,7 +713,9 @@ class Shop:
         wk, items, left = self.current()
         mine = self.mains(acc)                           # (this player's fighters first)
         items = sorted(items, key=lambda i: mine.index(self.item(i)["fighter"]) if self.item(i)["fighter"] in mine else len(mine))
-        out = ["bal %d %d" % (self.balance(acc), self.held(acc)), "wk %s %d" % (wk, left)]
+        t = self.now()
+        out = ["bal %d %d" % (self.balance(acc), self.held(acc)), "wk %s %d" % (wk, left),
+               "gf %d" % max(0, int(gift_start(t) + GIFT_PERIOD - t))]      # (2026-12-10) seconds to the next 1000 coins
         for iid in items:
             it = self.item(iid)
             out.append("it %d %d %s %d %d %s %s %d %d|%s|%s|%s" % (iid, it["price"], it["rarity"], int(self.owns(acc, iid)), it["size"], it["sha256"],

@@ -70,9 +70,11 @@ class ShopTest(unittest.TestCase):
         self.assertEqual(self.shop.balance(self.a), S.GIFT)
         S2 = S.Shop(self.ld.db, self.dir, now=self.clock)        # (a restarted lobby pays nothing twice)
         self.assertEqual(S2.monthly_gift(), 0)
-        self.clock.t += S.PERIOD                                 # (the next period: her games were in the one before)
+        self.clock.t += S.PERIOD                                 # (a week on: the shop turns, the gift does not)
+        self.assertEqual(self.shop.monthly_gift(), 0)
+        self.clock.t += S.GIFT_PERIOD - S.PERIOD                 # (the next gift: her games were in the two weeks before)
         self.assertEqual(self.shop.monthly_gift(), 1)
-        self.clock.t += S.PERIOD                                 # (no games in the period before)
+        self.clock.t += S.GIFT_PERIOD                            # (no games in the two weeks before)
         self.assertEqual(self.shop.monthly_gift(), 0)
         self.assertEqual(self.shop.balance(self.a), 2 * S.GIFT)
         self.clock.t = S.PERIOD_ANCHOR + 3600                    # (before GIFT_FROM: 2026-12's monthly gift was given)
@@ -83,6 +85,7 @@ class ShopTest(unittest.TestCase):
         out = self.shop.pick("2026-12-21", mains={"captain": 3, "roy": 1, "link": 1})
         figs = [self.shop.item(i)["fighter"] for i in out]
         self.assertEqual(figs[:2], ["captain", "roy"])           # (one per fighter used, most played first; link has none)
+        self.assertEqual(figs[2:4], ["captain", "roy"])          # (then a second of each: PER_FIGHTER)
         self.assertGreaterEqual(len(out), S.ROTATION_SIZE)
         rar = [self.shop.item(i)["rarity"] for i in out]
         self.assertTrue(all(rar.count(r) >= 1 for r in ("comun", "rara", "epica", "legendaria")))
@@ -107,7 +110,7 @@ class ShopTest(unittest.TestCase):
         self.assertEqual(left, int(S.PERIOD - 3600))
         self.clock.t += S.PERIOD - 3 * S.DAY                        # three days before the end: the next period is staged
         self.shop.hourly()
-        nxt = self.shop.week_items("2027-01-04")
+        nxt = self.shop.week_items(S.week_key(self.clock.t + S.DAY * 3))
         self.assertEqual(len(nxt), S.ROTATION_SIZE)
         self.assertFalse(set(nxt) & set(items))                    # (30 items: no repeats)
 
@@ -121,7 +124,7 @@ class ShopTest(unittest.TestCase):
             f.write(b"x" * 100)
         self.assertEqual(self.shop.current()[1], [staged[0]])       # (it shows as soon as its file arrived)
         self.clock.t += S.PERIOD                                     # a period whose files never arrive: the last one's again
-        nxt = self.shop.week_items("2027-01-04")
+        nxt = self.shop.week_items(S.week_key(self.clock.t + S.DAY * 3))
         if staged[0] not in nxt:
             self.assertEqual(self.shop.current()[1], [staged[0]])
 

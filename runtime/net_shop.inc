@@ -398,6 +398,7 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
         if (!strncmp(ln, "off ", 4)) snprintf(s.off, sizeof s.off, "%s", ln + 4);
         else if (!strncmp(ln, "bal ", 4)) sscanf(ln + 4, "%d %d", &s.balance, &s.held);
         else if (!strncmp(ln, "wk ", 3)) sscanf(ln + 3, "%15s %d", s.week, &s.week_left);
+        else if (!strncmp(ln, "gf ", 3)) s.gift_left = atoi(ln + 3);
         else if ((!strncmp(ln, "it ", 3) || !strncmp(ln, "inv ", 4)) && s.n < NET_SHOP_ITEMS) sh_item(&s.items[s.n++], ln + (ln[1] == 't' ? 3 : 4), ln[1] == 't');
         else if (!strncmp(ln, "eq ", 3) && s.neq < 96) { NetSkinRef *e = &s.eq[s.neq]; if (sscanf(ln + 3, "%23s %u", e->fighter, &e->id) == 2) s.neq++; }
         else if (!strncmp(ln, "rv ", 3) && s.nrv < 96) { NetSkinRef *e = &s.rv[s.nrv]; e->seat = -1; if (sscanf(ln + 3, "%23s %u %u %64s %d", e->fighter, &e->id, &e->size, e->sha, &e->on_server) == 5) s.nrv++; }

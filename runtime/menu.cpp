@@ -133,8 +133,10 @@ static volatile LONG g_ct_on, g_ct_send, g_ct_end;      /* typing; a message to 
 static SRWLOCK g_ct_lock = SRWLOCK_INIT;
 static wchar_t g_ct_buf[NET_CHAT_MOST + 1];
 static int g_ct_len;
+static volatile LONG g_ct_mode;                          /* (2026-12-10) 0: a chat message; 1: the shop's fighter search (Enter sends nothing) */
 static void ct_start(void) {
     AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock);
+    InterlockedExchange(&g_ct_mode, 0);
     InterlockedExchange(&g_ct_send, 0); InterlockedExchange(&g_ct_on, 1);
     printf("menu: hall screen: typing a chat message in the chat box%c", 10); fflush(stdout);
 }
@@ -145,6 +147,8 @@ static void ct_stop(const char *why) {
 }
 static void ct_char(unsigned c) {                       /* (window thread) one character, or 8 / 13 / 27 */
     if (!g_ct_on) return;
+    if (c == 13 && g_ct_mode) { ct_stop("Enter (search)"); return; }
+    if (c == 27 && g_ct_mode) { AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock); ct_stop("Esc (search cleared)"); return; }
     if (c == 13) { int n; AcquireSRWLockShared(&g_ct_lock); n = g_ct_len; ReleaseSRWLockShared(&g_ct_lock); if (n) InterlockedExchange(&g_ct_send, 1); ct_stop(n ? "Enter" : "Enter, nothing typed"); return; }
     if (c == 27) { ct_stop("Esc"); return; }
     AcquireSRWLockExclusive(&g_ct_lock);
@@ -3202,7 +3206,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
-    if (!g_hall_open) { g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; ct_stop("the room's screen closed"); return; }
+    if (!g_hall_open) { g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (InterlockedExchange(&g_chat_fail, 0)) hs_toast("Typing is not possible here: use the quick messages (right stick)", IM_COL32(255, 120, 90, 255));
     if (g_ct_on) {                                       /* typing: the controller's B cancels; nothing else until it ends */
         if (h.from) ct_stop("a challenge came");

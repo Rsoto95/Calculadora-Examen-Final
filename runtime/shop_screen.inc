@@ -1,8 +1,11 @@
 /* shop_screen.inc - (2026-12-10, owner: "una tienda de skins con SotoCoins") THE SHOP and THE LOCKER: two tabs beside REPLAYS
  * (the Ranked Room's Y), L / R go from one to the other. Included by replay_screen.inc (the same hs_* helpers, its g_rs_open:
  * the three tabs are one screen). The data: net_shop.inc (NetShop, the skins' files); the lobby: tools/net/shop.py.
- *   SHOP     this week's skins (a new list every Monday): the picture, its name and author (the credit, always), the fighter,
- *            the price. A: buy (asked first); the skin downloads by itself. Y: the author's page in the browser.
+ *   SHOP     (2026-12-10, owner: "group the skins per character ... search the character and open it up") this week's
+ *            skins (a new list every Monday, 2 of each fighter played) as a grid of FIGHTERS: the arrows move, X types a
+ *            name to search (keyboard: Enter keeps it, Esc clears it), A opens the fighter: its skins, each with the
+ *            picture, its name and author (the credit, always), the price. A: buy (asked first); the skin downloads by
+ *            itself. Y: the author's page in the browser. B: back to the fighters.
  *   LOCKER   the skins this player owns: A puts it on its fighter (A again: the normal colours). One skin per fighter. It shows
  *            in every match: in the Ranked Room the rival sees it too once its file came (a skin only changes what is drawn).
  *   B: back to the Ranked Room. */
@@ -12,6 +15,10 @@ static int g_ss_row[SS_TABS];
 static int g_ss_ask_buy;                                /* the item asked about (0: no question) */
 static NetShop g_ss;                                    /* (render / tick threads: the menu's) the last state */
 static volatile LONG g_ss_req;                          /* (2026-12-10, owner: "a button in the bar") the ZR side panel's Shop item asked */
+static char g_ss_fig[24];                               /* (SHOP) the fighter opened ("": the grid of fighters) */
+static int g_ss_cell;                                   /* (SHOP) the grid's cursor */
+static char g_ss_q[64];                                 /* (SHOP) the search typed (UTF-8; "": every fighter) */
+#define SS_GRID_COLS 10
 /* any thread (match_start.c: the side panel's "Help" item is "Shop", HelpSequenceScene not started): 1 = the shop opens */
 extern "C" int menu_shop_open(void) {
     if (g_enabled <= 0) return 0;
@@ -41,15 +48,34 @@ static const char *ss_rarity_name(const char *r) {
 }
 static int ss_rows(const NetShop *s, int tab, int *idx, int most) {     /* the items of a tab: indexes into s->items */
     int n = 0;
-    for (int i = 0; i < s->n && n < most; i++) if (tab == SS_SHOP ? s->items[i].in_week : s->items[i].owned) idx[n++] = i;
+    for (int i = 0; i < s->n && n < most; i++)
+        if (tab == SS_SHOP ? s->items[i].in_week && (!g_ss_fig[0] || !strcmp(s->items[i].fighter, g_ss_fig)) : s->items[i].owned) idx[n++] = i;
     return n;
 }
+static int ss_has(const char *hay, const char *q) {      /* q in hay, ignoring case (ASCII) */
+    if (!q[0]) return 1;
+    for (; *hay; hay++) { int k = 0; while (q[k] && hay[k] && tolower((unsigned char)hay[k]) == tolower((unsigned char)q[k])) k++; if (!q[k]) return 1; }
+    return 0;
+}
+typedef struct { char f[24]; int n, owned, cheap, first; } SsFig;
+static int ss_figs(const NetShop *s, SsFig *o, int most) {      /* the week's fighters, in the server's order (this player's first), searched */
+    int n = 0;
+    for (int i = 0; i < s->n; i++) {
+        const NetShopItem *it = &s->items[i];
+        if (!it->in_week) continue;
+        int k = 0; while (k < n && strcmp(o[k].f, it->fighter)) k++;
+        if (k == n) { if (n >= most || !ss_has(ss_fighter_name(it->fighter), g_ss_q)) continue; memset(&o[n], 0, sizeof o[n]); snprintf(o[n].f, sizeof o[n].f, "%s", it->fighter); o[n].cheap = it->price; o[n].first = i; n++; }
+        o[k].n++; if (it->owned) o[k].owned++; if (it->price < o[k].cheap) o[k].cheap = it->price;
+    }
+    return n;
+}
+static void ss_search_stop(void) { if (g_ct_mode && g_ct_on) ct_stop("the shop's search closed"); }
 static uint32_t ss_equipped(const NetShop *s, const char *fighter) {
     for (int i = 0; i < s->neq; i++) if (!strcmp(s->eq[i].fighter, fighter)) return s->eq[i].id;
     return 0;
 }
 static void ss_show(int tab, const char *why) {
-    g_ss_tab = tab; g_ss_ask_buy = 0;
+    g_ss_tab = tab; g_ss_ask_buy = 0; g_ss_fig[0] = 0; ss_search_stop();
     if (tab) net_shop_watch();
     printf("menu: %s tab (%s)\n", tab == SS_SHOP ? "shop" : tab == SS_LOCKER ? "locker" : "replays", why); fflush(stdout);
 }
@@ -79,7 +105,36 @@ static int shop_screen_tick(uint64_t b, uint64_t down) {      /* (g_rs_open, g_s
         else if (down & BIT(B_B)) g_ss_ask_buy = 0;
         return 1;
     }
+    static int clear_next;                               /* (the key that opened the search may still type its letter: dropped) */
+    if (clear_next > 0 && g_ct_on && g_ct_mode) { clear_next--; AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock); }
+    if (g_ct_mode) { char q[sizeof g_ss_q * 2]; ct_text(q, sizeof q); snprintf(g_ss_q, sizeof g_ss_q, "%s", q); }      /* (the search typed, live) */
+    if (g_ct_on && g_ct_mode) { if (down & BIT(B_B)) ct_stop("B (search)"); g_ss_cell = 0; return 1; }      /* typing: the keyboard is the search's */
     if (ss_tab_keys(down)) return 1;
+    if (g_ss_tab == SS_SHOP && !g_ss_fig[0]) {           /* the grid of fighters */
+        SsFig fg[NET_SHOP_ITEMS]; int nf = ss_figs(&g_ss, fg, NET_SHOP_ITEMS), c = g_ss_cell;
+        if (nf) {
+            if (down & BIT(B_LEFT)) c = c % SS_GRID_COLS ? c - 1 : c;
+            if (down & BIT(B_RIGHT)) c = c % SS_GRID_COLS < SS_GRID_COLS - 1 && c + 1 < nf ? c + 1 : c;
+            if (down & BIT(B_UP)) c = c >= SS_GRID_COLS ? c - SS_GRID_COLS : c;
+            if (down & BIT(B_DOWN)) c = c + SS_GRID_COLS < nf ? c + SS_GRID_COLS : (c / SS_GRID_COLS < (nf - 1) / SS_GRID_COLS ? nf - 1 : c);
+            if (c >= nf) c = nf - 1;
+            g_ss_cell = c;
+            if (down & BIT(B_A)) { snprintf(g_ss_fig, sizeof g_ss_fig, "%s", fg[c].f); g_ss_row[SS_SHOP] = 0; printf("menu: shop: opened fighter %s (%d skins)\n", fg[c].f, fg[c].n); fflush(stdout); return 1; }
+        }
+        if (down & BIT(B_X)) {                           /* search: type a fighter's name */
+            AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock);
+            InterlockedExchange(&g_ct_mode, 1); InterlockedExchange(&g_ct_send, 0); InterlockedExchange(&g_ct_on, 1); g_ss_q[0] = 0; g_ss_cell = 0; clear_next = 3;
+            printf("menu: shop: searching a fighter%c", 10); fflush(stdout);
+            return 1;
+        }
+        if (down & BIT(B_B)) {
+            if (g_ss_q[0]) { g_ss_q[0] = 0; AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock); return 1; }      /* (B: the search off first) */
+            rs_show(0, "B in the shop"); g_ss_tab = SS_REPLAYS;
+            NetHall h; net_hall_get(&h);
+            if (h.known && h.status == NET_HALL_IN) hall_screen_show(1, "back from the shop");
+        }
+        return 1;
+    }
     int idx[NET_SHOP_ITEMS], n = ss_rows(&g_ss, g_ss_tab, idx, NET_SHOP_ITEMS), *row = &g_ss_row[g_ss_tab];
     if (n) {
         if (down & BIT(B_UP)) *row = (*row + n - 1) % n;
@@ -89,7 +144,7 @@ static int shop_screen_tick(uint64_t b, uint64_t down) {      /* (g_rs_open, g_s
     const NetShopItem *it = n ? &g_ss.items[idx[*row]] : NULL;
     if ((down & BIT(B_A)) && it && !g_ss.pending) {
         if (g_ss_tab == SS_SHOP && !it->owned) g_ss_ask_buy = (int)it->id;
-        else if (g_ss_tab == SS_SHOP && it->owned) { g_ss_tab = SS_LOCKER; for (int k = 0, m = 0; k < g_ss.n; k++) if (g_ss.items[k].owned) { if (g_ss.items[k].id == it->id) g_ss_row[SS_LOCKER] = m; m++; } }
+        else if (g_ss_tab == SS_SHOP && it->owned) { g_ss_tab = SS_LOCKER; g_ss_fig[0] = 0; for (int k = 0, m = 0; k < g_ss.n; k++) if (g_ss.items[k].owned) { if (g_ss.items[k].id == it->id) g_ss_row[SS_LOCKER] = m; m++; } }
         else if (g_ss_tab == SS_LOCKER) {
             int on = ss_equipped(&g_ss, it->fighter) == it->id;
             net_shop_op(NET_SH_EQUIP, on ? 0 : it->id, it->fighter);
@@ -98,6 +153,7 @@ static int shop_screen_tick(uint64_t b, uint64_t down) {      /* (g_rs_open, g_s
         }
     }
     if ((down & BIT(B_Y)) && it && it->link[0]) ss_open_link(it->link);
+    if ((down & BIT(B_B)) && g_ss_tab == SS_SHOP && g_ss_fig[0]) { g_ss_fig[0] = 0; return 1; }      /* back to the fighters */
     if (down & BIT(B_B)) {
         rs_show(0, "B in the shop");
         g_ss_tab = SS_REPLAYS;
@@ -119,13 +175,60 @@ static void ss_draw_tabs(ImDrawList *dl, ImFont *f, float W, float H) {      /* 
     }
     hs_text(dl, f, s * 0.8f, ImVec2(x - W * 0.012f, y + s * 0.1f), IM_COL32(160, 165, 185, 255), "R");
 }
+static void ss_draw_grid(ImDrawList *dl, ImFont *f, float W, float H, const NetShop *s) {      /* (SHOP) the week's fighters */
+    const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), gold = IM_COL32(255, 191, 64, 255), green = IM_COL32(110, 230, 140, 255);
+    SsFig fg[NET_SHOP_ITEMS]; int nf = ss_figs(s, fg, NET_SHOP_ITEMS);
+    const float lx = W * 0.035f, lw = W * 0.93f, top = H * 0.215f, gap = W * 0.006f;
+    const float tw = (lw - gap * (SS_GRID_COLS - 1)) / SS_GRID_COLS, th = H * 0.158f;
+    {   char q[120];                                     /* the search box */
+        float z = H * 0.026f, bx0 = lx, by0 = H * 0.163f, bw = W * 0.36f, bh = z * 1.6f;
+        int typing = g_ct_on && g_ct_mode;
+        dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw, by0 + bh), IM_COL32(20, 18, 44, 235), bh * 0.25f);
+        dl->AddRect(ImVec2(bx0, by0), ImVec2(bx0 + bw, by0 + bh), typing ? gold : IM_COL32(110, 96, 200, 255), bh * 0.25f, 0, typing ? H * 0.003f : H * 0.0015f);
+        if (typing) snprintf(q, sizeof q, "Search: %s%s", g_ss_q, (GetTickCount64() / 500) & 1 ? "_" : " ");
+        else if (g_ss_q[0]) snprintf(q, sizeof q, "Search: %s   (B: clear)", g_ss_q);
+        else snprintf(q, sizeof q, "X: search a fighter");
+        char fit[120]; hs_fit(fit, sizeof fit, f, z, bw * 0.95f, q);
+        hs_text(dl, f, z, ImVec2(bx0 + bh * 0.3f, by0 + (bh - z) * 0.5f), typing || g_ss_q[0] ? white : dim, fit);
+        char t[80]; snprintf(t, sizeof t, "%d fighters", nf);
+        hs_text(dl, f, z * 0.85f, ImVec2(bx0 + bw + W * 0.015f, by0 + (bh - z * 0.85f) * 0.5f), dim, t);
+    }
+    if (!nf) { if (s->known && !s->off[0]) { const char *t = g_ss_q[0] ? "No fighter with that name in this week's shop." : "The new skins are on their way: come back in a while.";
+        hs_text(dl, f, H * 0.028f, ImVec2((W - hs_w(f, H * 0.028f, t)) * 0.5f, H * 0.45f), dim, t); } return; }
+    int rows = (int)((H * 0.84f - top) / (th + gap)), crow = g_ss_cell / SS_GRID_COLS, first = crow - rows + 1 > 0 ? crow - rows + 1 : 0;
+    for (int i = first * SS_GRID_COLS; i < nf && i < (first + rows) * SS_GRID_COLS; i++) {
+        int c = i % SS_GRID_COLS, r = i / SS_GRID_COLS - first, sel = i == g_ss_cell;
+        float x = lx + c * (tw + gap), y = top + r * (th + gap);
+        hs_slant(dl, ImVec2(x, y), ImVec2(x + tw, y + th), H * 0.008f, sel ? IM_COL32(120, 70, 215, 255) : IM_COL32(30, 28, 62, 235), sel ? IM_COL32(80, 40, 160, 255) : IM_COL32(20, 18, 44, 235));
+        hs_slant_edge(dl, ImVec2(x, y), ImVec2(x + tw, y + th), H * 0.008f, sel ? white : IM_COL32(110, 96, 200, 255), sel ? H * 0.0035f : H * 0.0012f);
+        float ps = th * 0.6f, px = x + (tw - ps) * 0.5f, py = y + th * 0.05f;
+        if (!hs_slant_image(dl, ART_SQUARE, ss_fighter_art(fg[i].f), ImVec2(px, py), ImVec2(px + ps, py + ps), 0, IM_COL32(255, 255, 255, 255)))
+            dl->AddRectFilled(ImVec2(px, py), ImVec2(px + ps, py + ps), IM_COL32(60, 60, 90, 255));
+        char nm[48]; float z = H * 0.018f; hs_fit(nm, sizeof nm, f, z, tw * 0.94f, ss_fighter_name(fg[i].f));
+        hs_text(dl, f, z, ImVec2(x + (tw - hs_w(f, z, nm)) * 0.5f, y + th * 0.68f), white, nm);
+        char sb[48]; float z2 = H * 0.015f;
+        if (fg[i].owned == fg[i].n) snprintf(sb, sizeof sb, "%d skin%s: yours", fg[i].n, fg[i].n == 1 ? "" : "s");
+        else snprintf(sb, sizeof sb, "%d skin%s  from %d", fg[i].n, fg[i].n == 1 ? "" : "s", fg[i].cheap);
+        char sf[48]; hs_fit(sf, sizeof sf, f, z2, tw * 0.94f, sb);
+        hs_text(dl, f, z2, ImVec2(x + (tw - hs_w(f, z2, sf)) * 0.5f, y + th * 0.83f), fg[i].owned == fg[i].n ? green : gold, sf);
+        if (fg[i].owned && fg[i].owned < fg[i].n) dl->AddCircleFilled(ImVec2(x + tw * 0.9f, y + th * 0.1f), H * 0.007f, green);      /* (one of them is yours) */
+    }
+    int total_rows = (nf + SS_GRID_COLS - 1) / SS_GRID_COLS;
+    if (total_rows > rows) {                             /* more rows: a scroll bar */
+        float sx = lx + lw + W * 0.008f, sy0 = top, sy1 = top + rows * (th + gap) - gap, k = (sy1 - sy0) / total_rows;
+        dl->AddRectFilled(ImVec2(sx, sy0), ImVec2(sx + W * 0.004f, sy1), IM_COL32(40, 40, 70, 255), W * 0.002f);
+        dl->AddRectFilled(ImVec2(sx, sy0 + first * k), ImVec2(sx + W * 0.004f, sy0 + (first + rows) * k), gold, W * 0.002f);
+    }
+}
 static void draw_shop_screen(void) {
     ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = ImGui::GetForegroundDrawList(); ImFont *f = ImGui::GetFont();
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), amber = IM_COL32(255, 205, 60, 255), gold = IM_COL32(255, 191, 64, 255),
                 green = IM_COL32(110, 230, 140, 255), panel = IM_COL32(30, 28, 62, 235), edge = IM_COL32(110, 96, 200, 255), sel_fill = IM_COL32(120, 70, 215, 255);
     hs_background(dl, W, H);
-    hs_text_outline(dl, f, H * 0.07f, ImVec2(W * 0.035f, H * 0.04f), white, IM_COL32(110, 0, 10, 255), g_ss_tab == SS_SHOP ? "SHOP" : "LOCKER");
+    {   char ttl[64]; snprintf(ttl, sizeof ttl, "%s", g_ss_tab == SS_LOCKER ? "LOCKER" : g_ss_fig[0] ? ss_fighter_name(g_ss_fig) : "SHOP");
+        float z = H * 0.07f; while (z > H * 0.035f && hs_w(f, z, ttl) > W * 0.36f) z *= 0.92f;      /* (a long fighter name: smaller) */
+        hs_text_outline(dl, f, z, ImVec2(W * 0.035f, H * 0.04f + (H * 0.07f - z) * 0.5f), white, IM_COL32(110, 0, 10, 255), ttl); }
     ss_draw_tabs(dl, f, W, H);
     const NetShop *s = &g_ss;
     {   char t[200];                                     /* the coins, the week's time left */
@@ -134,14 +237,28 @@ static void draw_shop_screen(void) {
             hs_text(dl, f, H * 0.034f, ImVec2(W * 0.965f - hs_w(f, H * 0.034f, t), H * 0.05f), gold, t);
             if (g_ss_tab == SS_SHOP && s->week[0]) {
                 int d = s->week_left / 86400, hh = s->week_left % 86400 / 3600;
-                snprintf(t, sizeof t, "New skins and 1000 SotoCoins in %d d %d h", d, hh);
+                if (s->gift_left > 0) snprintf(t, sizeof t, "New skins in %d d %d h    1000 SotoCoins in %d d %d h", d, hh, s->gift_left / 86400, s->gift_left % 86400 / 3600);
+                else snprintf(t, sizeof t, "New skins in %d d %d h", d, hh);
                 hs_text(dl, f, H * 0.024f, ImVec2(W * 0.965f - hs_w(f, H * 0.024f, t), H * 0.095f), dim, t);
             }
         }
-        const char *sub = g_ss_tab == SS_SHOP ? menu_skins_on() ? "Skins of the fighters you all play (yours first). Every 2 weeks: new skins + 1000 SotoCoins (3 ranked games); more in moneymatches."
-                                              : "Skins are OFF on this PC (F1 > Online > Show skins): you can buy, but you see normal colours."
+        const char *sub = g_ss_tab == SS_SHOP ? !menu_skins_on() ? "Skins are OFF on this PC (F1 > Online > Show skins): you can buy, but you see normal colours."
+                                              : g_ss_fig[0] ? "This week's skins of this fighter. A: buy. B: back to the fighters."
+                                              : "2 skins of each fighter you all play (yours first). New skins every Monday; 1000 SotoCoins every 2 weeks (3 ranked games)."
                                               : "Your skins. A: put it on its fighter (A again: normal colours). Your rival sees it too.";
         hs_text(dl, f, H * 0.026f, ImVec2(W * 0.035f, H * 0.125f), dim, sub);
+    }
+    if (g_ss_tab == SS_SHOP && !g_ss_fig[0]) {           /* (2026-12-10) the grid of fighters */
+        ss_draw_grid(dl, f, W, H, s);
+        const char *st = !s->known ? "Asking the server for the shop..." : s->off[0] ? s->off : s->msg;
+        if (st[0]) { float z = H * 0.024f; char fit[260]; hs_fit(fit, sizeof fit, f, z, W * 0.93f, st); hs_text(dl, f, z, ImVec2((W - hs_w(f, z, fit)) * 0.5f, H * 0.87f), s->msg[0] ? amber : dim, fit); }
+        dl->AddRectFilledMultiColor(ImVec2(0, H * 0.918f), ImVec2(W, H), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
+        float bx = W * 0.035f, by = H * 0.955f, bs = H * 0.026f;
+        if (g_ct_on && g_ct_mode) { hs_button(dl, f, bs, &bx, by, "Enter", "Done"); hs_button(dl, f, bs, &bx, by, "Esc", "Clear"); }
+        else { hs_button(dl, f, bs, &bx, by, "A", "See its skins"); hs_button(dl, f, bs, &bx, by, "X", "Search"); hs_button(dl, f, bs, &bx, by, "L/R", "Tabs"); hs_button(dl, f, bs, &bx, by, "B", g_ss_q[0] ? "Clear search" : "Back"); }
+        if (s->pending || !s->known) hs_spinner(dl, ImVec2(W * 0.5f, H * 0.8f), H * 0.02f, gold);
+        (void)green; (void)panel; (void)edge; (void)sel_fill;
+        return;
     }
     int idx[NET_SHOP_ITEMS], n = ss_rows(s, g_ss_tab, idx, NET_SHOP_ITEMS), row = g_ss_row[g_ss_tab];
     const float lx = W * 0.035f, lw = W * 0.93f, rh = H * 0.092f, gap = H * 0.008f, top = H * 0.175f;
@@ -210,7 +327,7 @@ static void draw_shop_screen(void) {
     else hs_button(dl, f, bs, &bx, by, "A", "Put on / take off");
     hs_button(dl, f, bs, &bx, by, "Y", "Author's page");
     hs_button(dl, f, bs, &bx, by, "L/R", "Tabs");
-    hs_button(dl, f, bs, &bx, by, "B", "Back");
+    hs_button(dl, f, bs, &bx, by, "B", g_ss_tab == SS_SHOP ? "Fighters" : "Back");
     if (s->pending || !s->known) hs_spinner(dl, ImVec2(W * 0.5f, H * 0.8f), H * 0.02f, gold);
     if (g_ss_ask_buy) {                                  /* the question */
         const NetShopItem *it = NULL; for (int k = 0; k < s->n; k++) if ((int)s->items[k].id == g_ss_ask_buy) it = &s->items[k];
