@@ -168,6 +168,20 @@ static int tourney_button(Ctx *c) {
     printf("[match start] the Local Wireless item: the Tournament screen instead (Local Wireless not started)%c", 10); fflush(stdout);
     return 1;
 }
+/* (2026-12-10, owner: "the shop should be a button in the bar, like Ranked Room or Tournaments") the side panel's Help
+ * item asks for "MenuSequenceScene" and then "HelpSequenceScene" (run p3_help): the second is not queued, the main menu
+ * comes back and the shop opens over it (menu.cpp shop_screen.inc). SSBU_SHOP_BUTTON=0: Help as before. */
+static int shop_button(Ctx *c) {
+    char to[64], from[64];
+    const char *e = getenv("SSBU_SHOP_BUTTON");
+    if (e && e[0] == '0') return 0;
+    name_read(c->x[1], to, sizeof to); name_read(c->x[2], from, sizeof from);
+    if (strcmp(to, "HelpSequenceScene") || strcmp(from, "MenuSequenceScene")) return 0;
+    int menu_shop_open(void);                           /* menu.cpp (menu_stub.c: 0, no menu: Help stays) */
+    if (!menu_shop_open()) return 0;
+    printf("[match start] the Help item: the shop instead (Help not started)%c", 10); fflush(stdout);
+    return 1;
+}
 /* (2026-12-06) a button taken over (Spirits -> Custom Room, Local Wireless -> Tournament) leaves the main menu up: the scene
  * it asked for is forgotten, or match_start_on_main_menu() said no ("Go back to the main menu first" on a Tournament Ready) */
 /* (2026-12-06, owner: "on the main menu the game goes to a waiting screen and starts a fight by itself: it gets in the way
@@ -195,7 +209,7 @@ static void ask_next_hook(Ctx *c, void *user) {
     (void)user;
     if (g_root_owner && idle_title(c)) return;
     trace_request(c, "next"); on_request(c);
-    if (custom_room_button(c) || tourney_button(c)) { memcpy(g_last_scene, was, sizeof g_last_scene); return; }
+    if (custom_room_button(c) || tourney_button(c) || shop_button(c)) { memcpy(g_last_scene, was, sizeof g_last_scene); return; }
     g_orig_ask_next(c);
 }
 static void ask_last_hook(Ctx *c, void *user) { (void)user; trace_request(c, "last"); on_request(c); g_orig_ask_last(c); }

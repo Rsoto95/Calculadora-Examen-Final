@@ -30,6 +30,7 @@ int menu_is_open(void) { return 0; }
 int menu_input_blocked(void) { return 0; }
 void menu_tourney_open_now(void) {}      /* (2026-12-05) no Tournament screen here */
 int menu_tourney_open(void) { return 0; }
+int menu_shop_open(void) { return 0; }      /* (2026-12-10) no shop: the Help item stays Help (match_start.c) */
 int menu_custom_room_open(void) { return 0; }      /* (2026-12-04) no page: the Spirits button stays Spirits (match_start.c) */
 void menu_request_toggle(void) {}
 void menu_notice(const char *text) { (void)text; }      /* (the message is in the log only) */

@@ -347,6 +347,11 @@ static int replay_screen_tick(uint64_t b, uint64_t down) {
         else g_rs_b_t0 = 0;
         return 0;                                        /* (the game's pads are the file's: nothing to keep from it) */
     }
+    if (InterlockedExchange(&g_ss_req, 0) && !g_open) {      /* (2026-12-10) the side panel's Shop item */
+        if (g_hall_open) hall_screen_show(0, "the shop");
+        rs_show(1, "the side panel's Shop item"); ss_show(SS_SHOP, "the side panel's Shop item");
+        return 1;
+    }
     if (!g_rs_open) return 0;
     if (g_open) { rs_show(0, "F1 opened"); return 0; }
     if (g_ss_tab && !g_rs_q_busy) return shop_screen_tick(b, down);      /* (2026-12-10) the SHOP / LOCKER tabs */

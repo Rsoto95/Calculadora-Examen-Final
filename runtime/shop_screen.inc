@@ -11,6 +11,13 @@ static int g_ss_tab;                                    /* the tab shown (g_rs_o
 static int g_ss_row[SS_TABS];
 static int g_ss_ask_buy;                                /* the item asked about (0: no question) */
 static NetShop g_ss;                                    /* (render / tick threads: the menu's) the last state */
+static volatile LONG g_ss_req;                          /* (2026-12-10, owner: "a button in the bar") the ZR side panel's Shop item asked */
+/* any thread (match_start.c: the side panel's "Help" item is "Shop", HelpSequenceScene not started): 1 = the shop opens */
+extern "C" int menu_shop_open(void) {
+    if (g_enabled <= 0) return 0;
+    InterlockedIncrement(&g_ss_req);
+    return 1;
+}
 static const char *ss_fighter_name(const char *f) {
     for (int i = 0; i < HALL_FIGHTERS; i++) if (!strcmp(k_hall_fighters[i].id, f)) return k_hall_fighters[i].name;
     if (!strcmp(f, "popo") || !strcmp(f, "nana")) return "Ice Climbers";

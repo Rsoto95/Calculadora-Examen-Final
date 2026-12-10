@@ -35,6 +35,7 @@ static int g_mt_trace;                                  /* SSBU_MENU_TEXT_TRACE=
 static const struct { const char *label, *text; } k_mt_new[] = {
     {"mnu_top_spirits", "Ranked Room"},      /* (2026-12-05, owner: the Custom Room is called Ranked Room) */
     {"mnu_pallet_spirits", "Ranked Match"},      /* (the ZR side panel's "Collection" / "Colección" item; owner 2026-12-04: not the Vault tile) */
+    {"mnu_pallet_help", "Shop"},      /* (2026-12-10, owner: the shop as a button in the bar) the side panel's "Help" / "Ayuda": the SotoCoins shop (match_start.c) */
     {"mnu_pallet_local", "Tournament"},      /* (2026-12-05, owner: the side panel's "Local Wireless" / "Juego local", below Ranked Match, opens the Tournament screen: match_start.c) */
 };
 #define MT_N ((int)(sizeof k_mt_new / sizeof k_mt_new[0]))
