@@ -194,6 +194,18 @@ def license_ok(prof):
     return False, "sin permiso de compartir"
 
 
+# (2026-12-10, owner: the lingerie skins out) GameBanana's API does not say which mods are for adults: their name and text do
+ADULT = re.compile(r"lingerie|underwear|\bnude\b|\bnudity\b|nsfw|\blewd|hentai|\bsexy\b|panties|\bthong|\bbra\b|fetish|18\+|ecchi|"
+                   r"stripper|bondage|\bporn|\bboobs?\b|\bbutt\b|jiggle|\bxxx\b", re.I)
+
+
+def adult(prof):
+    """a mod for adults (its name, its text or its tags say so)"""
+    p = prof or {}
+    text = " ".join([p.get("_sName") or "", re.sub(r"<[^>]+>", " ", p.get("_sText") or ""), " ".join(str(t) for t in p.get("_aTags") or [])])
+    return bool(ADULT.search(text))
+
+
 def rarity_of(likes, downloads):
     score = likes * 20 + downloads
     if score >= 20000:
@@ -388,6 +400,8 @@ class GameBanana:
             ok, why = license_ok(prof)
             if not ok:
                 res = why
+        if res is None and adult(prof):
+            res = "contenido para adultos"
         files = [f for f in (prof or {}).get("_aFiles") or [] if not f.get("_bIsArchived")] if res is None else []
         if res is None and not files:
             res = "sin archivos"
