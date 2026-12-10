@@ -99,10 +99,10 @@ static const GdPage k_gd_inv[] = {
     {"CÓMO INVITAR",
      {"En la tienda (ZR > Shop) presiona Y: Invitar a un amigo.",
       "También en F1 > Online > Invite a friend.",
-      "A crea tu enlace y X lo copia: pégalo en WhatsApp por privado.",
+      "A crea tu enlace y se copia solo (o el botón COPIAR ENLACE): pégalo en WhatsApp por privado.",
       "Ahí mismo ves a tus invitados: esperando, ya entró, ya cobraron.",
       "", "Puedes tener 3 enlaces sin usar y crear 1 por día.", NULL},
-     "Shop > Y (or F1 > Online): A makes a link, X copies it. Send it privately.", 2},
+     "Shop > Y (or F1 > Online): A makes a link and copies it. Send it privately.", 2},
 };
 static const GdPage *gd_pages(int g, int *n) {
     if (g == GD_MM) { *n = (int)(sizeof k_gd_mm / sizeof k_gd_mm[0]); return k_gd_mm; }
@@ -353,8 +353,11 @@ static void draw_iv_panel(void) {
             int hover = m.x >= a.x && m.x <= b.x && m.y >= a.y && m.y <= b.y;
             dl->AddRectFilled(a, b, hover ? IM_COL32(255, 225, 120, 255) : gold, bh * 0.3f);
             hs_text(dl, g, bz, ImVec2(bx0 + bz * 1.1f, by0 + (bh - bz) * 0.5f), IM_COL32(30, 20, 0, 255), cp);
-            hs_text(dl, f, H * 0.022f, ImVec2(b.x + bz * 0.6f, by0 + (bh - H * 0.022f) * 0.5f), dim, "X o clic  ·  se copia solo al crearlo");
-            if (hover && ImGui::IsMouseClicked(0)) iv_copy(s->inv[g_iv_row].link, "click");
+            char how[96]; snprintf(how, sizeof how, "%s o clic  ·  se copia solo al crearlo", hs_kb_label("X"));      /* (the keyboard: C, not X = B) */
+            hs_text(dl, f, H * 0.022f, ImVec2(b.x + bz * 0.6f, by0 + (bh - H * 0.022f) * 0.5f), dim, how);
+            static bool was_down; bool down = ImGui::GetIO().MouseDown[0];
+            if (hover && down && !was_down) iv_copy(s->inv[g_iv_row].link, "click");
+            was_down = down;
         }
         if (!s->inv_can && s->inv_why[0]) { char fit[200]; hs_fit(fit, sizeof fit, g, H * 0.024f, pw * 0.9f, s->inv_why); hs_text(dl, g, H * 0.024f, ImVec2((W - hs_w(g, H * 0.024f, fit)) * 0.5f, py + ph + H * 0.075f), orange, fit); }      /* (under the panel: the COPY button is inside) */
     }

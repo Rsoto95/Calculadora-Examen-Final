@@ -1869,18 +1869,8 @@ static void sec_rank(void) {
         ImGui::TreePop();
     }
 }
-static void sec_online(void) {
-    if (InterlockedExchange(&g_osk_done, 0) == 1) { snprintf(O.join, sizeof O.join, "%s", g_osk_text); online_save(); }
-    NetStats ns;
-    net_stats_get(&ns);
-    static const char *const st[] = {"Offline", "Connecting...", "Connected", "Disconnected"};
-    ImVec4 col = ns.state == NET_CONNECTED ? ImVec4(0.45f, 0.9f, 0.45f, 1) : ns.state == NET_CONNECTING ? ImVec4(1, 0.8f, 0.2f, 1) : ns.state == NET_DISCONNECTED ? ImVec4(1, 0.4f, 0.4f, 1) : ImVec4(0.7f, 0.7f, 0.7f, 1);
-    ImGui::Text("Now:"); ImGui::SameLine();
-    if (ns.state == NET_CONNECTED) ImGui::TextColored(col, "%s - %s, %d player%s%s", st[2], k_online_name[O0.mode], ns.players, ns.players == 1 ? "" : "s", "");
-    else ImGui::TextColored(col, "%s%s%s", ns.state >= 0 && ns.state <= 3 ? st[ns.state] : "?", O0.mode ? " - " : "", O0.mode ? k_online_name[O0.mode] : "");
-    if (ns.state == NET_CONNECTED && ns.ping_ms >= 0) { ImGui::SameLine(); ImGui::Text("  ping %d ms", ns.ping_ms); }
-    sec_rank();
-    sec_account_code();
+/* (2026-12-10) SotoCoins, skins and invitations: in F1 > Online (sec_rooms) and Experimental > Online play (sec_online) */
+static void sec_club(void) {
     {   bool sk = menu_skins_on() != 0;                  /* (2026-12-10) skins: on / off for this PC */
         if (ImGui::Checkbox("Show skins (mine and my rivals')##skins", &sk)) {
             g_skins_on = sk ? 1 : 0; ini("skins", sk ? "on" : "off");
@@ -1905,6 +1895,20 @@ static void sec_online(void) {
             }
         }
     }
+}
+static void sec_online(void) {
+    if (InterlockedExchange(&g_osk_done, 0) == 1) { snprintf(O.join, sizeof O.join, "%s", g_osk_text); online_save(); }
+    NetStats ns;
+    net_stats_get(&ns);
+    static const char *const st[] = {"Offline", "Connecting...", "Connected", "Disconnected"};
+    ImVec4 col = ns.state == NET_CONNECTED ? ImVec4(0.45f, 0.9f, 0.45f, 1) : ns.state == NET_CONNECTING ? ImVec4(1, 0.8f, 0.2f, 1) : ns.state == NET_DISCONNECTED ? ImVec4(1, 0.4f, 0.4f, 1) : ImVec4(0.7f, 0.7f, 0.7f, 1);
+    ImGui::Text("Now:"); ImGui::SameLine();
+    if (ns.state == NET_CONNECTED) ImGui::TextColored(col, "%s - %s, %d player%s%s", st[2], k_online_name[O0.mode], ns.players, ns.players == 1 ? "" : "s", "");
+    else ImGui::TextColored(col, "%s%s%s", ns.state >= 0 && ns.state <= 3 ? st[ns.state] : "?", O0.mode ? " - " : "", O0.mode ? k_online_name[O0.mode] : "");
+    if (ns.state == NET_CONNECTED && ns.ping_ms >= 0) { ImGui::SameLine(); ImGui::Text("  ping %d ms", ns.ping_ms); }
+    sec_rank();
+    sec_account_code();
+    sec_club();
     if (menu_online_mode_closed()) {      /* (2026-12-06) the Online mode is closed: rivals are found in the Ranked Room */
         ImGui::Separator();
         ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.29f, 1), "Find a rival");
@@ -4603,6 +4607,7 @@ static void sec_rooms(void) {
     static char pop_title[96], pop_text[512];
     int state = 0, n = net_rooms_get(rooms, 32, &state);
     {   char c[128]; if (net_account_code(c, sizeof c)) { sec_account_code(); ImGui::Separator(); } }
+    sec_club(); ImGui::Separator();      /* (owner: the invite and copy buttons were not in this tab) */
     if (!state) {
         help("Online play is off: Experimental > Online play.");
         return;
