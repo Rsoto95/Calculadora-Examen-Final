@@ -58,3 +58,14 @@ Una vez al día el lobby escribe `shop: ALERT ...` en su journal en estos casos:
 - no entra ninguna skin nueva en 30 días.
 
 `--shop-status` muestra lo mismo.
+
+## Anuncio del lanzamiento (cuando la tienda pase a main)
+
+No se publicó antes porque un anuncio sale a todos al guardarlo, y la tienda estaba solo en la rama de prueba.
+El día que se fusione a main, en https://sotosmashclub.com/tournaments, panel **Anuncios en el juego**, crear uno con:
+
+- Título: `¡Llegó la tienda SotoCoins!`
+- Subtítulo: `Skins nuevos cada lunes. Ranked Room > Y > R. Y reta con monedas: moneymatch`
+- Estilo: dorado; sin torneo; "hasta": 7 días después.
+
+Las guías (es/en) ya tienen la sección "Paso 9 / Step 9": al fusionar, quitar el aviso "EN PRUEBA / TESTING" y reimprimir los PDF.
