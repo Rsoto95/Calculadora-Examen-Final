@@ -99,6 +99,21 @@ class P(T.Fake):
             for _ in range(n):
                 d["wn"][b[o]] = b[o + 1]
                 o += 2
+        if b[o:o + 2] == b"MM":                     # 3.5: moneymatches
+            bal, held, n = struct.unpack_from(">IIB", b, o + 2)
+            o += 11
+            offers = []
+            for _ in range(n):
+                offers.append(struct.unpack_from(">IBHB", b, o))
+                o += 8
+            mine = struct.unpack_from(">IBHB", b, o)
+            o += 8
+            mnum, ml = b[o], b[o + 1]
+            msg = b[o + 2:o + 2 + ml].decode("utf-8")
+            o += 2 + ml
+            act = struct.unpack_from(">IBH", b, o)
+            o += 7
+            d["mm"] = {"balance": bal, "held": held, "offers": offers, "mine": mine, "n": mnum, "msg": msg, "active": act}
         if status != L.HS_IN:                       # (out of a hall: the fixed part only)
             return d
         assert o == len(b), (o, len(b))

@@ -163,6 +163,25 @@ same from the command line: --account-merge, --merge-machines, --season-new, --r
                     (ladder.py codes), seconds waited u16, name length u8, name (UTF-8)}: the waiting ones, the longest
                     waiting first, at most 4, never the player's own
 
+SotoCoins (3.5, 2026-12-10, shop.py; plan ~/.claude/plans/estaba-pensando-en-que-vast-flute.md): coins that are only given
+(each month, by the admin) or won (moneymatches), never bought or sold; a weekly skin shop; moneymatches in the Ranked Room.
+    52 SHOP         game:   cookie u64, seq u16, op u8, argument u32, text (NUL-ended). Ops: 0 look, 1 buy (item), 2 equip
+                    (item, 0 = the fighter's own colours; text: the fighter's name, as in fighter/<name>), 3 a skin did not
+                    load (item; text: why), 4 a file this server does not have (item: asked from the mini PC). An op other
+                    than 0 is done once per new seq (the game sends it again until SHOP_STATE acknowledges that seq).
+    53 SHOP_STATE   lobby:  acknowledged seq u16, part u8, parts u8, version u32, then text lines (shop.py Shop.lines: bal, wk,
+                    it, inv, eq, msg; "off <why>" when the player has no shop). A long state comes in several parts of one
+                    version.
+    HALL ops (3.5) 15 MONEY: challenge the player `argument` to a moneymatch (bytes 30..32 of the HALL: best-of u8 (3 / 5),
+       coins u16), 16 accept the moneymatch of `argument`, 17 decline it, 18 take one's own back. On acceptance both
+       stakes are held and the two play a ladder-kind set (the ladder queue's: strikes, bans, picks, each game rated);
+       its winner gets both stakes; a set that ends before its first game gives both back. HALL_STATE then ends (after
+       "WN") with "MM" + balance u32 + held u32 + offers to this player u8 + n x (address u32, best-of u8, coins u16,
+       seconds left u8) + its own offer: address u32 (0 none), best-of u8, coins u16, seconds left u8 + message number u8
+       + length u8 + the last message of a moneymatch op (UTF-8) + its moneymatch being played: rival address u32 (0
+       none), best-of u8, coins u16.
+    Skin files: GET /shop/item/<id>.skn (shop.py pack_files) and /shop/thumb/<id>.png on --status-port; /shop.json the week.
+
 Python 3.8+, standard library only. No encryption: run it for people you know."""
 import argparse
 import json
@@ -207,6 +226,12 @@ try:                         # (2026-12-04) live.py, the same way: the players' 
     _spec.loader.exec_module(live_mod)
 except (ImportError, OSError):
     live_mod = None
+try:                         # (2026-12-10) shop.py, the same way: SotoCoins, the skin shop, moneymatches
+    _spec = importlib.util.spec_from_file_location("shop", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shop.py"))
+    shop_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(shop_mod)
+except (ImportError, OSError):
+    shop_mod = None
 try:                         # (2026-12-05) replays.py, the same way: every online fight's replay (plan/replays.md)
     _spec = importlib.util.spec_from_file_location("replays", os.path.join(os.path.dirname(os.path.abspath(__file__)), "replays.py"))
     replays_mod = importlib.util.module_from_spec(_spec)
@@ -215,7 +240,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.4"
+LOBBY_VERSION = "3.5"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -239,6 +264,9 @@ LEFT_NOTICE, LEFT_SEEN, LEFT_NOTICE_EVERY = 49, 50, 5.0
 # (2026-12-09) CRASHED game -> lobby: cookie u64, kind u8 (1 a crash, 2 a fight left for a game error): the game it does not
 # report is not "left" (ladder.py note_crash): our errors never cost a player the leaver's points
 CRASHED = 51
+SHOP, SHOP_STATE = 52, 53                    # 3.5 (2026-12-10): SotoCoins and the skin shop (see the top of this file, shop.py)
+SH_LOOK, SH_BUY, SH_EQUIP, SH_REPORT, SH_WANT = range(5)
+SHOP_PART = 1100                             # bytes of text in one SHOP_STATE part
 ROOM_SCORE = 43                              # (2026-11-22) a Battle Arena's table: every player of the room with its wins / losses there
 ROOM_SCORE_FOR = 1200.0                      # s: a player is of a room this long after its last search or group message there
 F_STOCKS_FALLS = 4                           # RESULT flag: stocks left = the rule's stocks less the falls (a newer game: its winner is right)
@@ -260,7 +288,9 @@ HALL_WAIT_SEATS = 6                          # 3.1: the first ones of a line (se
 HALL_READY_FOR = int(os.environ.get("SSBU_LOBBY_HALL_READY_FOR", "60"))                           # 2.3 (2026-12-04, owner): s a seated player has to press + once everyone is back; then, with a line, to the back of it
 HALL_BACK_FOR = 180                           # 2.3: s after its match started that a game not back yet is taken as back (an older build never says it)
 (H_LEAVE, H_STAY, H_LOOK, H_MAKE, H_CHALLENGE, H_ACCEPT, H_DECLINE, H_SIT, H_STAND, H_CANCEL, H_READY, H_NOT_READY,
- H_QUEUE, H_UNQUEUE, H_BACK) = range(15)
+ H_QUEUE, H_UNQUEUE, H_BACK, H_MONEY, H_MONEY_ACCEPT, H_MONEY_DECLINE, H_MONEY_CANCEL) = range(19)     # 3.5: 15..18 moneymatches
+MONEY_RULES = {"kind": "ladder", "money": 1, "checkin": False, "bans": 3, "stocks": 3, "noshow": 120, "noshow_first": 120,
+               "turn_for": 60, "organizer_name": "Moneymatch"}     # (+ bo, bo_top8, bo_finals = the challenge's; cid, coins)
 HS_OUT, HS_IN, HS_NONE, HS_FULL = range(4)   # HALL_STATE status: not in a hall, in one, no hall with that code, no room (hall / halls full)
 HP_FREE, HP_SEATED, HP_MATCHED, HP_PLAYING, HP_QUEUED = range(5)   # a player in a hall: free, alone at a station, its station is full (go and fight), playing
 HALL_CODE = "ABCDEFGHJKLMNPQRSTUVWXY0123456789"
@@ -317,6 +347,21 @@ NI_SIZE, NI_SESSION, NI_POLICY, NI_NODE_MAX, NI_NODE_COUNT, NI_NODES, NODE_LEN =
 LIST_MAX = 24
 CLIENT_TIMEOUT, ROOM_TIMEOUT, LISTED_FOR = 10.0, 10.0, 4.0
 MAX_DATA = 1500
+
+
+def shop_week_json(shop_dir, db_path):
+    """3.5: this week's shop for the web (its own connection: the web thread): items with name, author, link, price"""
+    db = sqlite3.connect(db_path)
+    try:
+        wk = shop_mod.week_key(time.time())
+        rows = db.execute("SELECT i.id, i.fighter, i.name, i.author, i.link, i.rarity, i.price FROM shop_rotation r JOIN items i ON i.id = r.item"
+                          " WHERE r.week = ? AND i.state = 'ok' ORDER BY i.price DESC", (wk,)).fetchall()
+        return {"week": wk, "items": [dict(zip(("id", "fighter", "name", "author", "link", "rarity", "price"), r)) for r in rows
+                                      if os.path.exists(os.path.join(shop_dir, "items", "%d.skn" % r[0]))]}
+    except sqlite3.Error:
+        return {"week": None, "items": []}
+    finally:
+        db.close()
 
 
 def hdr(kind):
@@ -415,6 +460,11 @@ class Client:
         self.t_watch = None       # 2.7: (tournament id, set id) this game watches (T_WATCH), since when
         self.t_watch_at = 0.0
         self.t_watch_ready = 1    # 2.9: its game is on the main menu, able to go to the watched fight (an older game: always)
+        self.shop_seq = None      # 3.5: the last SHOP op done (its seq) and the message it left
+        self.shop_msg = ""
+        self.shop_ver = 0
+        self.mm_msg = ""          # 3.5: the last moneymatch message (HALL_STATE "MM") and its number
+        self.mm_n = 0
 
 
 class Station:
@@ -1049,6 +1099,7 @@ class TourneyMixin:
         """save t, and send the new state to its players (and to whoever looks at it)"""
         self.t_rate(t)
         self.t_pay(t)
+        self.t_money(t)
         self.tourneys.save(t)
         for x in list(self.by_at.values()):
             if x.t_focus == t.id or (x.ladder_id is not None and t.find(x.ladder_id.hex()) >= 0) or (x.t_watch is not None and x.t_watch[0] == t.id):
@@ -1899,6 +1950,8 @@ class Lobby(TourneyMixin):
         self.score = {}           # 1.8: player key -> [wins, losses, time of its last match, the room (arena key) it counts in]
         self.score_seeds = {}     # 1.8: match seeds already counted (both games send their RESULT)
         self.stats = {"relayed game datagrams": 0, "ldn messages": 0, "dropped": 0}
+        self.shop = None          # 3.5: shop.Shop (main: with the ladder)
+        self.shop_used = collections.deque(maxlen=1000)    # 3.5: item files downloaded (the web thread; shop_drain)
 
     def say(self, *what):
         print(time.strftime("%H:%M:%S"), *what, flush=True)
@@ -2118,10 +2171,14 @@ class Lobby(TourneyMixin):
             self.on_tourney(c, p, now)
         elif kind == ARENA and len(p) >= 13 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_arena(c, p[12], now)
+        elif kind == HALL and self.halls_on and len(p) >= 17 and struct.unpack_from(">Q", p, 4)[0] == c.cookie and H_MONEY <= p[12] <= H_MONEY_CANCEL:
+            self.on_money(c, p[12], struct.unpack_from(">I", p, 13)[0], p, now)     # 3.5
         elif kind == HALL and self.halls_on and len(p) >= 17 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_hall(c, p[12], struct.unpack_from(">I", p, 13)[0], p[17:22].rstrip(b"\0").decode("ascii", "replace").upper() if len(p) >= 22 else "", now)
             if len(p) >= 30:                            # 3.4: a game with the chat: the lines it misses
                 self.chat_sync(c, *struct.unpack_from(">II", p, 22), now=now)
+        elif kind == SHOP and len(p) >= 19 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_shop(c, p, now)
         elif kind == HALL_CHAT and self.halls_on and len(p) >= 17 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_hall_chat(c, p, now)
         elif kind == DATA and len(p) >= 16:
@@ -2737,6 +2794,13 @@ class Lobby(TourneyMixin):
         for c in list(self.by_at.values()):
             if now - c.seen > CLIENT_TIMEOUT:
                 self.drop(c, "silent for %d s" % CLIENT_TIMEOUT)
+        if self.shop is not None:                        # 3.5: moneymatch offers not answered in time
+            for acc_a, acc_b in self.shop.expire_offers():
+                x, y = self.client_of_acc(acc_a), self.client_of_acc(acc_b)
+                if x is not None:
+                    self.mm_say(x, "Tu reto vencio: %s no respondio." % (y.ladder_why if y is not None else "el otro jugador"))
+                if y is not None:
+                    self.mm_say(y, "El reto de %s vencio." % (x.ladder_why if x is not None else "otro jugador"))
         for c in list(self.by_at.values()):
             if c.search_since is not None and c.match is None and now - c.search_since > self.search_for:
                 self.match_end(c, MS_TIMEOUT, "no opponent in %d s" % self.search_for)
@@ -2779,6 +2843,182 @@ class Lobby(TourneyMixin):
                 self.arena_end(a, None, "no result of the match of %s and %s in %d s" % (a.pair[0].name, a.pair[1].name, ARENA_PLAY_FOR), now)
 
     # ---- 1.9 hall
+    # ---- 3.5 (2026-12-10) SotoCoins: the shop (SHOP / SHOP_STATE) and the moneymatches (HALL ops 15..18)
+    def on_shop(self, c, p, now):
+        seq, op, arg = struct.unpack_from(">HBI", p, 12)
+        txt = text(p[19:]) if len(p) > 19 else ""
+        sh = self.shop
+        if sh is None or c.ladder_id is None:
+            return self.shop_send(c, seq, ["off %s" % ("este servidor no tiene tienda" if sh is None else "tu juego no tiene cuenta ranked")])
+        acc = c.ladder_id
+        sh.load_catalog()                                # (a new catalog.json shows at once; a stat when unchanged)
+        if op != SH_LOOK and seq != c.shop_seq:
+            c.shop_seq = seq
+            msg = ""
+            try:
+                if op == SH_BUY:
+                    why = sh.buy(acc, arg)
+                    it = sh.item(arg)
+                    msg = why or "Compraste %s. Equipala en el Casillero." % (it["name"] if it else "el item")
+                    if not why:
+                        self.say("shop: %s bought item %d (%s)" % (c.ladder_why, arg, it["name"] if it else "?"))
+                elif op == SH_EQUIP:
+                    why = sh.equip(acc, txt.strip().lower(), arg)
+                    msg = why or ("Skin equipada." if arg else "Colores normales.")
+                elif op == SH_REPORT:
+                    if sh.report(acc, arg, txt):
+                        self.say("shop: item %d quarantined (it did not load in %d games); its buyers were refunded" % (arg, shop_mod.QUARANTINE_REPORTS))
+                elif op == SH_WANT:
+                    if sh.item(arg) is not None and not sh.has_file(arg):
+                        sh.requested[arg] = time.time()
+            except Exception as e:      # (never stops the lobby)
+                msg = "Error de la tienda."
+                self.say("shop: op %d from %s failed: %r" % (op, c.ladder_why, e))
+            c.shop_msg = msg
+        self.shop_send(c, seq if op != SH_LOOK else (c.shop_seq or 0), sh.lines(acc, c.shop_msg))
+
+    def shop_send(self, c, seq, lines):
+        """SHOP_STATE: the lines, in parts of at most SHOP_PART bytes (a line never split)"""
+        parts, cur = [], b""
+        for ln in lines:
+            b = ln.encode("utf-8", "replace")[:SHOP_PART - 1] + b"\n"
+            if len(cur) + len(b) > SHOP_PART:
+                parts.append(cur)
+                cur = b""
+            cur += b
+        parts.append(cur)
+        c.shop_ver = (c.shop_ver + 1) & 0xFFFFFFFF
+        for i, part in enumerate(parts[:255]):
+            self.send(hdr(SHOP_STATE) + struct.pack(">HBBI", seq or 0, i, min(len(parts), 255), c.shop_ver) + part, c.at)
+
+    def client_of_acc(self, acc, part=None):
+        for x in self.by_at.values():
+            if x.ladder_id == acc and (part is None or x.part == part):
+                return x
+        return None
+
+    def mm_say(self, c, msg):
+        c.mm_msg, c.mm_n = msg, (c.mm_n + 1) & 0xFF
+
+    def on_money(self, c, op, arg, p, now):
+        """HALL ops 15..18 (3.5): the moneymatches of the Ranked Room"""
+        h, sh = c.hall, self.shop
+        if h is None:
+            return self.hall_send(c, now)
+        if sh is None or c.ladder_id is None:
+            self.mm_say(c, "Los moneymatches necesitan una cuenta ranked." if sh is not None else "Este servidor no tiene moneymatches.")
+            return self.hall_send(c, now)
+        o = self.by_ip.get(arg)
+        if o is not None and (o is c or o.hall is not h or o.ladder_id is None):
+            o = None
+        if op == H_MONEY:
+            bo = p[30] if len(p) > 30 else 3
+            coins = struct.unpack_from(">H", p, 31)[0] if len(p) >= 33 else 0
+            if o is None:
+                self.mm_say(c, "Ese jugador ya no esta en el Ranked Room o no tiene cuenta ranked.")
+            else:
+                why = sh.offer(c.ladder_id, o.ladder_id, bo, coins)
+                if why:
+                    self.mm_say(c, why)
+                else:
+                    self.mm_say(c, "Retaste a %s: BO%d por %d SotoCoins. Tiene %d s para aceptar." % (o.ladder_why, bo, coins, int(shop_mod.MM_OFFER_S)))
+                    self.mm_say(o, "%s te reta: BO%d por %d SotoCoins." % (c.ladder_why, bo, coins))
+                    self.say("moneymatch: %s challenges %s (BO%d, %d coins)" % (c.ladder_why, o.ladder_why, bo, coins))
+        elif op == H_MONEY_ACCEPT and o is not None:
+            got = sh.accept(c.ladder_id, o.ladder_id)
+            if isinstance(got, str):
+                self.mm_say(c, got)
+                self.mm_say(o, "%s no pudo aceptar: %s" % (c.ladder_why, got))
+            else:
+                self.money_start(o, c, *got, now=now)
+        elif op == H_MONEY_ACCEPT:
+            self.mm_say(c, "El reto ya no existe.")
+        elif op == H_MONEY_DECLINE and o is not None:
+            if sh.decline(c.ladder_id, o.ladder_id):
+                self.mm_say(o, "%s rechazo tu reto." % c.ladder_why)
+                self.mm_say(c, "Rechazaste el reto.")
+        elif op == H_MONEY_CANCEL:
+            sh.withdraw(c.ladder_id)
+            self.mm_say(c, "Retiraste tu reto.")
+        self.hall_changed(h, now)
+
+    def money_start(self, a, b, cid, bo, coins, now):
+        """both stakes are held: a's and b's ladder-kind set (a is player 1)"""
+        h = a.hall
+        for x in (a, b):
+            if h is not None and x.hall is h:
+                if h.station_of(x) is not None:
+                    self.hall_stand(h, x, "plays a moneymatch")
+                if h.line_of(x) is not None:
+                    self.hall_unqueue(h, x, "plays a moneymatch")
+            self.lq_leave(x, "plays a moneymatch")
+        if self.tourneys is None:
+            sh = self.shop
+            sh.refund_challenge(cid, "this server has no sets")
+            return
+        rules = dict(MONEY_RULES, bo=bo, bo_top8=bo, bo_finals=bo, cid=cid, coins=coins, part=[a.part[0].decode("ascii", "replace"), a.part[1]])
+        t = self.tourneys.create("Moneymatch: %s vs %s (%d)" % (a.ladder_why, b.ladder_why, coins), "", rules)
+        for x in (a, b):
+            row = self.ladder.player(x.ladder_id)
+            t.sign_up(x.ladder_id.hex(), x.ladder_why, row[1] if row else None)
+        t.start()
+        self.shop.set_tid(cid, t.id)
+        for x, y in ((a, b), (b, a)):
+            self.mm_say(x, "Moneymatch contra %s: BO%d por %d SotoCoins. Se abre la pantalla del set." % (y.ladder_why, bo, coins))
+        self.say("moneymatch %d: %s vs %s, BO%d, %d coins each (set %d)" % (cid, a.ladder_why, b.ladder_why, bo, coins, t.id))
+        self.t_changed(t, now)
+
+    def t_money(self, t):
+        """3.5: a moneymatch's set over (or cancelled): the pot to its winner when at least one game was played, else both
+        stakes back (once: rules["money_done"])"""
+        cid = t.rules.get("cid")
+        if self.shop is None or not t.rules.get("money") or not cid or t.rules.get("money_done") or t.state not in ("done", "cancelled"):
+            return
+        sh = self.shop
+        r = t.results.get("0") or {}
+        played = sum(1 for g in r.get("games", []) if g.get("winner") in (0, 1))
+        v = t.view[0] if t.view else None
+        if t.state == "cancelled" or v is None or v.get("winner") is None or not played:
+            sh.refund_challenge(cid, "cancelled before the first game" if not played else "cancelled")
+            self.say("moneymatch %d: %s: both stakes back" % (cid, "no game was played" if not played else "cancelled"))
+            for e in (0, 1):
+                x = self.client_of_acc(bytes.fromhex(t.entrants[e]["pid"]))
+                if x is not None:
+                    self.mm_say(x, "El moneymatch se cancelo antes del primer game: te devolvimos tus SotoCoins.")
+        else:
+            w = t.entrants[v["winner"]]
+            got = sh.pay(cid, bytes.fromhex(w["pid"]), "won the set (%s)" % r.get("by", "games"))
+            self.say("moneymatch %d: %s wins %d coins" % (cid, w["name"], got))
+            for e in (0, 1):
+                x = self.client_of_acc(bytes.fromhex(t.entrants[e]["pid"]))
+                if x is not None:
+                    self.mm_say(x, "Ganaste el moneymatch: +%d SotoCoins." % got if e == v["winner"] else
+                                "Perdiste el moneymatch contra %s." % w["name"])
+        t.rules["money_done"] = 1
+
+    def mm_block(self, c, h):
+        """HALL_STATE's "MM" block (3.5, see the top of this file)"""
+        sh = self.shop
+        msg = c.mm_msg.encode("utf-8", "replace")[:120]
+        tail = bytes((c.mm_n & 0xFF, len(msg))) + msg
+        if sh is None or c.ladder_id is None:
+            return b"MM" + struct.pack(">IIB", 0, 0, 0) + struct.pack(">IBHB", 0, 0, 0, 0) + tail + struct.pack(">IBH", 0, 0, 0)
+        acc = c.ladder_id
+        offers = []
+        for a, bo, coins, left in sh.offers_to(acc)[:4]:
+            x = self.client_of_acc(a, c.part)
+            if x is not None:
+                offers.append(struct.pack(">IBHB", x.ip, bo, coins, max(0, min(255, left))))
+        out = b"MM" + struct.pack(">IIB", max(0, sh.balance(acc)), sh.held(acc), len(offers)) + b"".join(offers)
+        mine = sh.offer_of(acc)
+        x = self.client_of_acc(mine[0], c.part) if mine else None
+        out += struct.pack(">IBHB", x.ip, mine[1], mine[2], max(0, min(255, mine[3]))) if x is not None else struct.pack(">IBHB", 0, 0, 0, 0)
+        out += tail
+        act = sh.active_challenge(acc)
+        y = self.client_of_acc(bytes(act["b"] if bytes(act["a"]) == acc else act["a"]), c.part) if act else None
+        out += struct.pack(">IBH", y.ip if y is not None else 0, act["bo"] if act else 0, act["coins"] if act else 0)
+        return out
+
     def hall_send(self, c, now, status=None, code=""):
         """HALL_STATE to c:
             version u32, status u8 (HS_*), code[5]
@@ -2841,6 +3081,7 @@ class Lobby(TourneyMixin):
         wl = [s_ for s_ in rows if s_.watchers]  # 3.0: "WA" + count u8 + count x (station u8, mask u8: bit k = the k-th of its QU line only watches)
         out += b"WA" + bytes((len(wl),)) + b"".join(bytes((s_.n, sum(1 << k for k, x in enumerate(s_.queue[:8]) if x in s_.watchers))) for s_ in wl)
         out += b"WN" + bytes((len(wl),)) + b"".join(bytes((s_.n, min(len(s_.watchers), 255))) for s_ in wl)      # 3.1: every station's watchers, all of them
+        out += self.mm_block(c, h)                       # 3.5: moneymatches
         # 2.4: the members, the ones that matter to this player first: itself, its rival, its challenges, its station's line,
         # the players at stations, the ones in lines, then the rest in the order they came; as many as fit in one packet
         order, seen = [], set()
@@ -5211,6 +5452,20 @@ def start_status_server(lobby, bind, port, started):
                             return 200, data, "image/png"
                     except OSError:
                         pass
+            if path.startswith("/shop/") and getattr(lobby, "shop", None) is not None:     # 3.5: skin files and their pictures
+                m = re.match(r"^/shop/(item|thumb)/(\d{1,9})\.(skn|png)$", path)
+                if m and (m.group(1) == "item") == (m.group(3) == "skn"):
+                    fp = os.path.join(lobby.shop_dir, "items" if m.group(1) == "item" else "thumbs", "%d.%s" % (int(m.group(2)), m.group(3)))
+                    try:
+                        with open(fp, "rb") as f:
+                            data = f.read(256 << 20)
+                        if m.group(1) == "item":
+                            lobby.shop_used.append(int(m.group(2)))
+                        return 200, data, "application/octet-stream" if m.group(1) == "item" else "image/png"
+                    except OSError:
+                        return 404, b"not here (yet)", "text/plain"
+            if path == "/shop.json" and getattr(lobby, "shop", None) is not None:
+                return 200, json.dumps(shop_week_json(lobby.shop_dir, ld.path)).encode(), "application/json"
             if path == "/media.json" and lobby.media_dir:      # (2026-12-08) the game's pictures kept on the server (the owner's logo)
                 return 200, json.dumps(media_list(lobby.media_dir)).encode(), "application/json"
             if path.startswith("/media/") and lobby.media_dir:
@@ -5466,6 +5721,11 @@ def main():
     ap.add_argument("--live-api", default=live_mod.MTX_API if live_mod is not None else "off",
                     help="live streams (/live): MediaMTX's control API (deploy_live.sh); off: no /live watcher")
     ap.add_argument("--replays-dir", default="", help="replays: the folder of the games' uploaded replays (replays.py; empty: no replays)")
+    ap.add_argument("--shop-dir", default="", help="SotoCoins shop: catalog.json, items/, thumbs/, wanted.txt (default: shop beside --ladder-db; tools/shop)")
+    ap.add_argument("--coins-give", nargs=2, metavar=("NAME", "COINS"), help="SotoCoins: give (negative: take) coins to an account, and exit")
+    ap.add_argument("--coins-ledger", metavar="NAME", help="SotoCoins: an account's balance and its last movements, and exit")
+    ap.add_argument("--item-retire", type=int, metavar="ID", help="shop: take an item out (an author asked; its buyers get their coins back), and exit")
+    ap.add_argument("--shop-status", action="store_true", help="shop: this week, the catalog, the moneymatches, and exit")
     ap.add_argument("--no-halls", action="store_true", help="halls (1.9: several pairs playing at once) off: HALL is not answered, as an older lobby")
     o = ap.parse_args()
     ladder = None
@@ -5494,6 +5754,29 @@ def main():
             for g in ladder.reviews():
                 print("%6d  %-7s %-24s %s vs %s  stocks %s  %d s  (%s)" % (g["id"], g["state"], time.strftime("%Y-%m-%d %H:%M", time.localtime(g["at"])),
                                                                          g["players"][0], g["players"][1], "-".join(map(str, g["stocks"])), g["seconds"], g["why"]))
+            return 0
+        if (o.coins_give or o.coins_ledger or o.item_retire or o.shop_status) and shop_mod is not None:
+            sh = shop_mod.Shop(ladder.db, o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop"))
+            name = o.coins_give[0] if o.coins_give else o.coins_ledger
+            row = ladder.db.execute("SELECT id FROM players WHERE name = ?", (name,)).fetchone() if name else None
+            if name and row is None:
+                print("no account called %s" % name)
+                return 1
+            if o.coins_give:
+                print("%s: %d SotoCoins now" % (name, sh.give(bytes(row[0]), int(o.coins_give[1]), "admin")))
+            elif o.coins_ledger:
+                print("%s: %d SotoCoins (%d held in a moneymatch)" % (name, sh.balance(bytes(row[0])), sh.held(bytes(row[0]))))
+                for at, delta, reason, ref, note in sh.ledger(bytes(row[0])):
+                    print("  %s  %+6d  %-7s %s" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(at)), delta, reason, note or ref))
+            elif o.item_retire:
+                n = sh.retire(o.item_retire)
+                print("no item %d" % o.item_retire if n is None else "item %d retired: %d buyer(s) refunded" % (o.item_retire, n))
+            else:
+                wk, items, left = sh.current()
+                print("week %s (%d h left): %s" % (wk, left // 3600, ", ".join("%d %s" % (i, sh.item(i)["name"]) for i in items) or "empty"))
+                print("catalog: %d items; wanted from the mini PC: %s" % (ladder.db.execute("SELECT COUNT(*) FROM items WHERE state = 'ok'").fetchone()[0], sh.wanted() or "none"))
+                for r in ladder.db.execute("SELECT id, state, coins, bo, made FROM challenges ORDER BY id DESC LIMIT 10"):
+                    print("  moneymatch %d: %s, %d coins, BO%d, %s" % (r[0], r[1], r[2], r[3], time.strftime("%Y-%m-%d %H:%M", time.localtime(r[4]))))
             return 0
         act = (ladder.rename(*o.account_rename) if o.account_rename else ladder.ban(o.account_ban) if o.account_ban else
                ladder.ban(o.account_unban, False) if o.account_unban else ladder.delete(o.account_delete) if o.account_delete else
@@ -5524,6 +5807,12 @@ def main():
         lobby.say("relay near the players: RELAY_HB accepted (key from %s)" % o.relay_secret)
     lobby.media_dir = o.media_dir or (os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "media") if o.ladder_db else "")
     lobby.icons_dir = o.icons_dir or (os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "icons") if o.ladder_db else "")
+    if ladder is not None and shop_mod is not None:      # 3.5 (2026-12-10) SotoCoins
+        lobby.shop_dir = o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop")
+        for sub in ("items", "thumbs"):
+            os.makedirs(os.path.join(lobby.shop_dir, sub), exist_ok=True)
+        lobby.shop = shop_mod.Shop(ladder.db, lobby.shop_dir, log=lobby.say)
+        lobby.say("shop: SotoCoins on (%s)" % lobby.shop_dir)
     lobby.replays = None
     if o.replays_dir and replays_mod is not None:      # (2026-12-05) every online fight's replay
         lobby.replays = replays_mod.ReplayStore(o.replays_dir, ladder_db=o.ladder_db or None)
@@ -5571,6 +5860,14 @@ def main():
                     lobby.say("ranked: %s lost %d points for inactivity (%s -> %s)" % (name, round(lost), ladder_mod.rank_name(was), ladder_mod.rank_name(code)))
             except Exception as e:  # never stops the lobby
                 lobby.say("ranked: decay failed: %r" % (e,))
+            if lobby.shop is not None:                  # 3.5: gift, rotation, wanted list, clean-up, old stakes back
+                try:
+                    while lobby.shop_used:
+                        lobby.shop.note_use(lobby.shop_used.popleft())
+                    for line in lobby.shop.hourly():
+                        lobby.say(line)
+                except Exception as e:  # never stops the lobby
+                    lobby.say("shop: hourly job failed: %r" % (e,))
         if o.stats and now - last_stats >= o.stats:
             last_stats = now
             if lobby.by_at:
