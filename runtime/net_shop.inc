@@ -405,7 +405,8 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
     ReleaseSRWLockExclusive(&g_sh_lock);
     if (s.off[0] && !was_off) say("shop: off on this server: %s", s.off);
     for (int k = 0; k < s.n; k++) if (s.items[k].owned && s.items[k].on_server && s.items[k].sha[0]) net_skin_fetch(s.items[k].id, s.items[k].size, s.items[k].sha);   /* (what I own comes once) */
-    for (int i = 0; i < s.nrv; i++) if (s.rv[i].on_server && i < 12) net_skin_fetch(s.rv[i].id, s.rv[i].size, s.rv[i].sha);       /* (the rival's) */
+    {   int menu_skins_on(void); if (menu_skins_on())       /* (F1 skins off: the rivals' never downloaded) */
+    for (int i = 0; i < s.nrv; i++) if (s.rv[i].on_server && i < 12) net_skin_fetch(s.rv[i].id, s.rv[i].size, s.rv[i].sha);       /* (the rival's) */ }
     for (int i = 0; i < nup; i++) if (sk_have(ups[i], NULL)) sk_job(SK_UP, ups[i], 0, NULL, 0);
 }
 static void shop_state(const uint8_t *p, int n) {       /* (client thread) a SHOP_STATE body: its parts put together */

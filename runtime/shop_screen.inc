@@ -134,11 +134,12 @@ static void draw_shop_screen(void) {
             hs_text(dl, f, H * 0.034f, ImVec2(W * 0.965f - hs_w(f, H * 0.034f, t), H * 0.05f), gold, t);
             if (g_ss_tab == SS_SHOP && s->week[0]) {
                 int d = s->week_left / 86400, hh = s->week_left % 86400 / 3600;
-                snprintf(t, sizeof t, "New skins in %d d %d h", d, hh);
+                snprintf(t, sizeof t, "New skins and 1000 SotoCoins in %d d %d h", d, hh);
                 hs_text(dl, f, H * 0.024f, ImVec2(W * 0.965f - hs_w(f, H * 0.024f, t), H * 0.095f), dim, t);
             }
         }
-        const char *sub = g_ss_tab == SS_SHOP ? "This week's skins. Buy with SotoCoins: 1000 every month, more by winning moneymatches."
+        const char *sub = g_ss_tab == SS_SHOP ? menu_skins_on() ? "Skins of the fighters you all play (yours first). Every 2 weeks: new skins + 1000 SotoCoins (3 ranked games); more in moneymatches."
+                                              : "Skins are OFF on this PC (F1 > Online > Show skins): you can buy, but you see normal colours."
                                               : "Your skins. A: put it on its fighter (A again: normal colours). Your rival sees it too.";
         hs_text(dl, f, H * 0.026f, ImVec2(W * 0.035f, H * 0.125f), dim, sub);
     }
@@ -183,7 +184,7 @@ static void draw_shop_screen(void) {
     const char *st = s->msg;
     if (!s->known) st = "Asking the server for the shop...";
     else if (s->off[0]) st = s->off;
-    else if (!st[0] && !n) st = g_ss_tab == SS_SHOP ? "This week's skins are on their way: come back in a while." : "No skins yet: buy one in the SHOP tab (R / L).";
+    else if (!st[0] && !n) st = g_ss_tab == SS_SHOP ? "The new skins are on their way: come back in a while." : "No skins yet: buy one in the SHOP tab (R / L).";
     else if (!st[0] && n && g_ss_row[g_ss_tab] < n) {    /* the credit of the one chosen */
         static char cr[220]; const NetShopItem *it = &s->items[idx[g_ss_row[g_ss_tab]]];
         snprintf(cr, sizeof cr, "\"%s\" by %s   %s", it->name, it->author, it->link); st = cr;

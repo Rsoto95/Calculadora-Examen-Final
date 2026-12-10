@@ -817,7 +817,8 @@ static void skin_apply(uint64_t st, uint64_t rec, int idx) {
         loose_skin_add(g_dm_skin[idx], rd8(rec + 0x19));
         return;
     }
-    {   const char *e = getenv("SSBU_SKINS"); if (e && e[0] == '0') return; }
+    {   int menu_skins_on(void);                         /* (2026-12-10) F1 > Online > Show skins (graphics.ini skins; SSBU_SKINS=0) */
+        if (!menu_skins_on()) { if (idx == 0) { printf("[skin] skins are off on this PC (F1 > Online > Show skins): normal colours\n"); fflush(stdout); } return; } }
     if (g_hs_ok && !g_hs_local) {
         int rbn_spectating(void), rbn_local_player(void);
         int r = rank_of(idx);

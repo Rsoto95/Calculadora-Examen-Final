@@ -312,7 +312,7 @@ void net_hall_money(int op, uint32_t who, int bo, int coins);      /* challenge 
 
 /* (2026-12-10, lobby 3.5) the SotoCoins shop (net_shop.inc, tools/net/shop.py) */
 enum { NET_SH_LOOK = 0, NET_SH_BUY, NET_SH_EQUIP, NET_SH_REPORT, NET_SH_WANT };
-#define NET_SHOP_ITEMS 64
+#define NET_SHOP_ITEMS 160                     /* (2026-12-10: a period shows one skin per fighter used: ~50, + what this player owns) */
 typedef struct { uint32_t id; int price; char rarity[12]; int owned; uint32_t size; char sha[65]; char fighter[24]; int slot, on_server, in_week;
                  char name[48], author[40], link[128]; } NetShopItem;
 typedef struct { char fighter[24]; uint32_t id, size; char sha[65]; int on_server; } NetSkinRef;

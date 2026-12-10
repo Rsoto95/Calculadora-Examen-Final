@@ -1383,6 +1383,12 @@ static int arena_alerts_on(void) {
     if (g_arena_alerts < 0) { char v[16]; g_arena_alerts = !ini_read("arena_alerts", v, sizeof v) || !off_word(v); }
     return g_arena_alerts;
 }
+static int g_skins_on = -1;                /* (2026-12-10, owner: "some people don't like to see skins: an F1 option that turns them off completely") graphics.ini skins (on by default) */
+extern "C" int menu_skins_on(void) {
+    if (g_skins_on < 0) { char v[16]; g_skins_on = !ini_read("skins", v, sizeof v) || !off_word(v);
+        const char *e = getenv("SSBU_SKINS"); if (e && e[0] == '0') g_skins_on = 0; }
+    return g_skins_on;
+}
 static void online_init(void) {
     char v[128];
     memset(&O, 0, sizeof O);
@@ -1868,6 +1874,13 @@ static void sec_online(void) {
     if (ns.state == NET_CONNECTED && ns.ping_ms >= 0) { ImGui::SameLine(); ImGui::Text("  ping %d ms", ns.ping_ms); }
     sec_rank();
     sec_account_code();
+    {   bool sk = menu_skins_on() != 0;                  /* (2026-12-10) skins: on / off for this PC */
+        if (ImGui::Checkbox("Show skins (mine and my rivals')##skins", &sk)) {
+            g_skins_on = sk ? 1 : 0; ini("skins", sk ? "on" : "off");
+            printf("menu: skins %s\n", sk ? "on" : "off"); fflush(stdout);
+        }
+        help("Off = every fighter in its normal colours in your game, yours and your rivals' (they still see their own skins). The shop still works.");
+    }
     if (menu_online_mode_closed()) {      /* (2026-12-06) the Online mode is closed: rivals are found in the Ranked Room */
         ImGui::Separator();
         ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.29f, 1), "Find a rival");
@@ -3540,11 +3553,13 @@ static const NetShop *look_shop(void) {
 }
 static int look_owned(const char *hid, int *idx, int most) {      /* the skins this player owns for that fighter: indexes in items */
     const NetShop *s = look_shop(); int n = 0;
+    if (!menu_skins_on()) return 0;                      /* (F1: skins off: only the colours) */
     for (int k = 0; k < s->n && n < most; k++) if (s->items[k].owned && look_fighter_is(s->items[k].fighter, hid)) idx[n++] = k;
     return n;
 }
 static uint32_t look_equipped(const char *hid) {
     const NetShop *s = look_shop();
+    if (!menu_skins_on()) return 0;
     if (g_look_set.until > GetTickCount64() && !strcmp(g_look_set.hid, hid)) return g_look_set.id;
     for (int i = 0; i < s->neq; i++) if (s->eq[i].id && look_fighter_is(s->eq[i].fighter, hid)) return s->eq[i].id;
     return 0;
@@ -3587,6 +3602,7 @@ static void look_label(char *out, size_t n, const char *hid, int upper) {
  * another outfit whose files the skin does not match (Mario c07: the game then used the normal colours). With a skin on
  * for the fighter chosen, the colour is the skin's own. */
 static void look_fix_colour(const char *hid, const char *where) {
+    if (!menu_skins_on()) return;
     uint32_t on = look_equipped(hid); if (!on) return;
     const NetShop *s = look_shop();
     for (int k = 0; k < s->n; k++) if (s->items[k].id == on && s->items[k].slot >= 0 && s->items[k].slot <= 7 && net_pick_colour() != s->items[k].slot) {
