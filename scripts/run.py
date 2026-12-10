@@ -956,6 +956,8 @@ def main():
                 env['SSBU_UPDATE_TOKEN'] = acceso.token()
                 env['SSBU_ACCESS_USER'] = d.get('usuario', '')
                 env['SSBU_ACCESS_PASSWORD'] = d.get('password', '')
+            if d.get('invitacion') and not os.environ.get('SSBU_LADDER_INVITE'):
+                env['SSBU_LADDER_INVITE'] = d['invitacion']   # (2026-12-10: sent only until the game's account is ranked)
         except Exception:
             pass
         try:                                          # (2026-11-02) F1 > About > Check for updates compares the server's newest with this

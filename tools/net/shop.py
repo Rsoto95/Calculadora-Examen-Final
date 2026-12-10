@@ -26,13 +26,16 @@ gets both (win); a set cancelled before its first game, or not finished in CHALL
 (ladder.py homes) or one PC, at most MM_PAIR_DAY coins won from the same person in a day.
 
 Python 3.8+, standard library only. No game content."""
+import base64
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import random
 import sqlite3
 import time
+import urllib.parse
 
 GIFT = 1000                       # coins each active account gets every shop period (owner 2026-12-10: "every two weeks, with the shop")
 GIFT_MONTHLY = GIFT               # (the old name)
@@ -59,6 +62,18 @@ MM_MIN_GAMES = 10                 # counted ladder games an account needs to pla
 MM_PAIR_DAY = 2000                # coins one player may win from the same person in 24 h
 MM_OFFER_S = 60.0                 # an offer not answered in this many seconds expires (owner: "on the go, rapido")
 CHALLENGE_MAX_S = 2 * 3600.0      # a held moneymatch not finished by then: both stakes back
+# (2026-12-10, owner: "el fight club" grows by invitation; "incentivar a la gente que invite gente") a member's invitation link
+INV_MIN_GAMES = 10                # who can invite: this many counted ranked games,
+INV_AGE_DAYS = 7                  # the first of them this many days ago,
+INV_ACTIVE_DAYS = 5               # ranked games on this many different days of the last 7 ("1 semana jugando seguido"),
+INV_OPEN_MAX = 3                  # links not used yet at most,
+INV_DAILY = 1                     # new links a day at most
+INV_TTL_DAYS = 7                  # a link opens for this many days
+INV_GUEST_GAMES = 10              # the guest's counted ranked games that pay the reward
+INV_REWARD = 500                  # coins for the member who invited
+INV_WELCOME = 500                 # coins for the guest (both win: the owner wants people to invite)
+INV_DAY_SHIFT = 6 * 3600.0        # the days of INV_ACTIVE_DAYS are Mexico City's (UTC-6)
+CLUB_URL = "https://elvergalarga.tailea9178.ts.net:10000/alta/unirse/"   # alta.py serves the link (the mini PC)
 DAY = 24 * 3600.0
 UTC = datetime.timezone.utc
 FIGHTER_OK = set("abcdefghijklmnopqrstuvwxyz0123456789_")
@@ -79,10 +94,25 @@ CREATE TABLE IF NOT EXISTS shop_weeks (week TEXT PRIMARY KEY, state TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS skin_reports (item INTEGER NOT NULL, account BLOB NOT NULL, at REAL NOT NULL, why TEXT,
     PRIMARY KEY (item, account));
 CREATE TABLE IF NOT EXISTS item_use (item INTEGER PRIMARY KEY, last REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS club_invites (code TEXT PRIMARY KEY, inviter BLOB NOT NULL, inviter_name TEXT NOT NULL,
+    created REAL NOT NULL, expires REAL NOT NULL, account BLOB, joined REAL, rewarded REAL, told INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS challenges (id INTEGER PRIMARY KEY, a BLOB NOT NULL, b BLOB NOT NULL, bo INTEGER NOT NULL,
     coins INTEGER NOT NULL, state TEXT NOT NULL, made REAL NOT NULL, closed REAL, tid INTEGER, winner BLOB, why TEXT,
     games INTEGER NOT NULL DEFAULT 0);
 """
+
+
+def club_code(secret, inviter_name, expires, rand=None):
+    """a member's invitation code: base32 of random[6] + expires (u32 BE) + HMAC-SHA256(secret, those + the inviter's name)[:8]
+    (29 letters: it fits the game's ladder_invite, 40). alta.py checks it with the same secret: no call between the servers."""
+    rand = rand if rand is not None else os.urandom(6)
+    body = rand + int(expires).to_bytes(4, "big")
+    sig = hmac.new(secret, body + inviter_name.encode("utf-8"), hashlib.sha256).digest()[:8]
+    return base64.b32encode(body + sig).decode().rstrip("=")
+
+
+def club_link(code, inviter_name):
+    return CLUB_URL + code + "?de=" + urllib.parse.quote(inviter_name, safe="")
 
 
 def week_start(t):
@@ -412,6 +442,7 @@ class Shop:
             out += self.write_wanted()
             out += self.clean_files()
             out += self.alerts()
+        out += self.invite_rewards()
         for (cid,) in self.db.execute("SELECT id FROM challenges WHERE state = 'held' AND made < ?", (t - CHALLENGE_MAX_S,)).fetchall():
             self.refund_challenge(cid, "not finished in 2 hours")
             out.append("moneymatch %d: not finished in 2 hours: both stakes back" % cid)
@@ -730,6 +761,94 @@ class Shop:
             out.append("eq %s %d" % (f, i))
         if msg:
             out.append("msg %s" % clean_text(msg, 120))
+        return out
+
+    # ---- (2026-12-10) the club's invitations: a member's one-use link brings a friend; both get coins once the friend plays
+    def invite_progress(self, acc):
+        """(why not, or None; games, first game's age in days, active days of the last 7)"""
+        row = self.db.execute("SELECT banned, rank FROM players WHERE id = ?", (acc,)).fetchone()
+        g = self.counted(acc)
+        first = self.db.execute("SELECT MIN(at) FROM games WHERE state IN ('ok', 'left') AND (p1 = ? OR p2 = ?)", (acc, acc)).fetchone()[0]
+        t = self.now()
+        age = int((t - first) // DAY) if first else 0
+        days = len({int((at - INV_DAY_SHIFT) // DAY) for (at,) in self.db.execute(
+            "SELECT at FROM games WHERE state IN ('ok', 'left') AND (p1 = ? OR p2 = ?) AND at > ?", (acc, acc, t - 7 * DAY))})
+        if row is None or row[0]:
+            why = "Necesitas una cuenta ranked."
+        elif g < INV_MIN_GAMES:
+            why = "Juega %d partidas ranked (llevas %d)." % (INV_MIN_GAMES, g)
+        elif row[1] is None or row[1] <= 1:          # (ladder.T_PLACEMENT: no elo yet)
+            why = "Termina tus partidas de clasificacion para tener elo."
+        elif age < INV_AGE_DAYS:
+            why = "Tu primera ranked fue hace %d dia(s): faltan %d." % (age, INV_AGE_DAYS - age)
+        elif days < INV_ACTIVE_DAYS:
+            why = "Juega ranked %d dias distintos en una semana (llevas %d)." % (INV_ACTIVE_DAYS, days)
+        else:
+            why = None
+        return why, g, age, days
+
+    def invite_issue(self, acc, secret):
+        """-> (code, None) or (None, why not)"""
+        if not secret:
+            return None, "Las invitaciones no estan activas en este servidor."
+        why = self.invite_progress(acc)[0]
+        if why:
+            return None, why
+        t = self.now()
+        n_open = self.db.execute("SELECT COUNT(*) FROM club_invites WHERE inviter = ? AND account IS NULL AND expires > ?", (acc, t)).fetchone()[0]
+        if n_open >= INV_OPEN_MAX:
+            return None, "Ya tienes %d enlaces sin usar: espera a que tus amigos entren." % INV_OPEN_MAX
+        n_day = self.db.execute("SELECT COUNT(*) FROM club_invites WHERE inviter = ? AND created > ?", (acc, t - DAY)).fetchone()[0]
+        if n_day >= INV_DAILY:
+            return None, "Solo puedes crear %d enlace al dia." % INV_DAILY
+        name = self.db.execute("SELECT name FROM players WHERE id = ?", (acc,)).fetchone()[0]
+        exp = int(t + INV_TTL_DAYS * DAY)
+        code = club_code(secret, name, exp)
+        self.db.execute("INSERT INTO club_invites (code, inviter, inviter_name, created, expires) VALUES (?, ?, ?, ?, ?)",
+                        (code, acc, name, t, exp))
+        self.db.commit()
+        return code, None
+
+    def invite_lines(self, acc):
+        """ivp <can 0/1> <games> <need> <age> <need> <days> <need>|<why not>; ivl <state> <expires> <link>|<guest> (state 0 waiting,
+        1 joined, 2 reward paid, 3 expired, 4 no reward: same home); ivt <kind 1 joined / 2 paid> <coins>|<guest> once each"""
+        why, g, age, days = self.invite_progress(acc)
+        out = ["ivp %d %d %d %d %d %d %d|%s" % (int(why is None), g, INV_MIN_GAMES, age, INV_AGE_DAYS, days, INV_ACTIVE_DAYS, why or "")]
+        t = self.now()
+        rows = self.db.execute("SELECT c.code, c.inviter_name, c.expires, c.account, c.rewarded, c.told, p.name FROM club_invites c"
+                               " LEFT JOIN players p ON p.id = c.account WHERE c.inviter = ? ORDER BY c.created DESC LIMIT 12", (acc,)).fetchall()
+        for code, iname, exp, guest, paid, told, gname in rows:
+            st = (2 if paid and paid > 0 else 4) if paid else (1 if guest else (3 if exp <= t else 0))
+            out.append("ivl %d %d %s|%s" % (st, int(exp), club_link(code, iname), clean_text(gname or "", 32)))
+            if guest and told < 1:
+                out.append("ivt 1 0|%s" % clean_text(gname or "", 32))
+                self.db.execute("UPDATE club_invites SET told = 1 WHERE code = ?", (code,))
+            if paid and paid > 0 and told < 2:
+                out.append("ivt 2 %d|%s" % (INV_REWARD, clean_text(gname or "", 32)))
+                self.db.execute("UPDATE club_invites SET told = 2 WHERE code = ?", (code,))
+        mine = self.db.execute("SELECT c.inviter_name, c.rewarded FROM club_invites c WHERE c.account = ?", (acc,)).fetchone()
+        if mine and mine[1] and mine[1] > 0:
+            out.append("ivw %d|%s" % (INV_WELCOME, clean_text(mine[0], 32)))
+        self.db.commit()
+        return out
+
+    def invite_rewards(self):
+        """(hourly) a guest with INV_GUEST_GAMES counted games: the member and the guest get their coins (once, the ledger's key)"""
+        out = []
+        for code, inviter, guest in self.db.execute("SELECT code, inviter, account FROM club_invites WHERE account IS NOT NULL"
+                                                    " AND rewarded IS NULL").fetchall():
+            inviter, guest = bytes(inviter), bytes(guest)
+            if self.counted(guest) < INV_GUEST_GAMES:
+                continue
+            if self.same_home(inviter, guest):
+                self.db.execute("UPDATE club_invites SET rewarded = -1 WHERE code = ?", (code,))
+                out.append("club: invitation %s..: the guest is from the inviter's home: no reward" % code[:6])
+                continue
+            self.move(inviter, INV_REWARD, "invite", guest.hex())
+            self.move(guest, INV_WELCOME, "welcome", inviter.hex())
+            self.db.execute("UPDATE club_invites SET rewarded = ? WHERE code = ?", (self.now(), code))
+            out.append("club: invitation %s..: the guest played %d ranked: %d + %d coins" % (code[:6], INV_GUEST_GAMES, INV_REWARD, INV_WELCOME))
+        self.db.commit()
         return out
 
     def rival_lines(self, me, rival):

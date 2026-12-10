@@ -18,6 +18,15 @@ Endpoints (any path prefix: the HTTPS front may keep /alta or strip it):
     GET  .../nonce                  {"nonce": 32 hex}           single use, 5 minutes
     POST .../cuenta   {"id", "nonce", "proof"} (hex)  ->  200 {"usuario", "password", "token"} | 403 {"error"}
 
+(2026-12-10, owner: the club grows by invitation, "solo con el link de invitacion") A member's game asks the lobby for a link
+(shop.py invite_issue): .../unirse/<code>?de=<member>. The code is signed with the secret both servers share
+(--club-invite-secret), so this service checks it without asking the lobby. Used codes: invitados.json.
+    GET  .../unirse/<code>?de=<name>    the invitation page (a button)
+    POST .../unirse/<code>?de=<name>    the guest's user, password and a download key (once: the link is used)
+    GET  .../descargar/<code>?k=<key>   the project's ZIP (24 h after the link was used)
+    GET  .../mi-invitacion   (Authorization: Basic user:password)   {"code"}: the game sends it at its first online
+                                        JOIN, so the lobby links the guest's ranked account to the member (the reward)
+
 Standard library only. Secrets (keys, passwords, tokens) are never printed.
 """
 import argparse
@@ -32,6 +41,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -40,6 +50,8 @@ NONCE_MAX = 20000
 RATE_WINDOW, RATE_MAX = 600, 40          # per address: at most 40 requests in 10 minutes
 ID_LEN, KEY_LEN = 16, 32
 NAME_OK = re.compile(r'[^A-Za-z0-9_.-]+')
+INV_DOWNLOAD_S = 24 * 3600
+BASE_URL = 'https://elvergalarga.tailea9178.ts.net:10000'
 RESERVED = {'admin', 'api', 'assets', 'attachments', 'avatars', 'explore', 'help', 'install', 'issues', 'login', 'notifications',
             'org', 'pulls', 'repo', 'user', 'raw', 'releases', 'swagger', 'rsoto95', 'ghost', 'gitea-actions', 'prueba'}
 
@@ -51,6 +63,19 @@ def say(msg):
 def proof_of(key, nonce):
     """ladder.join_proof: HMAC-SHA256(key, nonce)"""
     return hmac.new(key, nonce, hashlib.sha256).digest()
+
+
+def club_check(secret, code, inviter_name):
+    """the expiry (unix s) of a member's invitation code (shop.py club_code), None when the signature is wrong"""
+    try:
+        raw = base64.b32decode(code.upper() + '=' * (-len(code) % 8))
+    except (ValueError, TypeError):
+        return None
+    if len(raw) != 18 or base64.b32encode(raw).decode().rstrip('=') != code.upper():   # (one spelling: the last letter's spare bit)
+        return None
+    body, sig = raw[:10], raw[10:]
+    want = hmac.new(secret, body + inviter_name.encode('utf-8'), hashlib.sha256).digest()[:8]
+    return int.from_bytes(body[6:10], 'big') if hmac.compare_digest(want, sig) else None
 
 
 def user_name(ladder_name, taken):
@@ -127,8 +152,11 @@ class Gitea:
 
 
 class Alta:
-    def __init__(self, confianza, cuentas_path, pendientes_path, gitea, now=time.time):
+    def __init__(self, confianza, cuentas_path, pendientes_path, gitea, now=time.time, club_secret=None, invitados_path=None):
         self.conf = confianza
+        self.club_secret = club_secret
+        self.invitados_path = invitados_path or os.path.join(os.path.dirname(os.path.abspath(cuentas_path)), 'invitados.json')
+        self.invitados = load_json(self.invitados_path, {})
         self.cuentas_path, self.pendientes_path = cuentas_path, pendientes_path
         self.cuentas = load_json(cuentas_path, {})
         self.gitea, self.now = gitea, now
@@ -214,6 +242,118 @@ class Alta:
         return 200, {'usuario': name, 'password': pw, 'token': tok}
 
 
+    # ---- (2026-12-10) a member's invitation link
+    def invitation(self, code, de):
+        """('ok' | 'used' | 'expired' | 'bad', expiry)"""
+        if not self.club_secret or not code or len(code) > 40:
+            return 'bad', None
+        exp = club_check(self.club_secret, code, de)
+        if exp is None:
+            return 'bad', None
+        if code.upper() in self.invitados:
+            return 'used', exp
+        return ('ok' if exp > self.now() else 'expired'), exp
+
+    def join(self, code, de, addr='?'):
+        """(status, dict) for POST unirse: a new user for the guest; the link is used after it"""
+        code = code.upper()
+        with self.lock:
+            st, _ = self.invitation(code, de)
+            if st != 'ok':
+                return st, {}
+            taken = {c['usuario'].lower() for c in self.cuentas.values()} | {v['usuario'].lower() for v in self.invitados.values()}
+            name = user_name('invitado-' + secrets.token_hex(2), taken)
+            while self.gitea.user_exists(name):
+                taken.add(name.lower())
+                name = user_name('invitado-' + secrets.token_hex(2), taken)
+            pw = secrets.token_urlsafe(12)
+            try:
+                self.gitea.make_user(name, pw)
+            except (RuntimeError, OSError) as e:
+                say('alta: Gitea refused the guest of %s: %s' % (de, e))
+                return 'error', {}
+            k = secrets.token_urlsafe(16)
+            self.invitados[code] = {'usuario': name, 'de': de, 'creada': time.strftime('%Y-%m-%d %H:%M:%S'), 'at': self.now(),
+                                    'descarga': k}
+            save_json(self.invitados_path, self.invitados)
+        say('alta: %s invited a friend: new user %s' % (de, name))
+        return 'ok', {'usuario': name, 'password': pw, 'k': k}
+
+    def download_ok(self, code, k):
+        e = self.invitados.get((code or '').upper())
+        return bool(e and k and not e.get('descargado') and hmac.compare_digest(e.get('descarga', ''), k) and self.now() - e.get('at', 0) < INV_DOWNLOAD_S)
+
+    def download_done(self, code):
+        """(owner: "solo funciona una vez, no se tiene que poder distribuir") the page's download button works once; later the guest
+        downloads from the Gitea page with its user and password"""
+        with self.lock:
+            e = self.invitados.get((code or '').upper())
+            if e:
+                e['descargado'] = time.strftime('%Y-%m-%d %H:%M:%S')
+                save_json(self.invitados_path, self.invitados)
+
+    def my_invitation(self, auth):
+        """the code a guest came with, from its Authorization header (Basic user:password: Gitea says who it is; the game's
+        read-only token cannot ask /user)"""
+        if not auth or not auth.startswith('Basic ') or len(auth) > 300:
+            return None
+        st, js = self.gitea.call('GET', '/api/v1/user', auth=auth)
+        if st != 200 or not js:
+            return None
+        who = (js.get('login') or '').lower()
+        for code, e in self.invitados.items():
+            if e['usuario'].lower() == who:
+                return code
+        return None
+
+
+PAGE = """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Latam Smash Club</title><style>
+body{margin:0;background:#0d1016;color:#e8e6e0;font:17px/1.5 system-ui,sans-serif;display:flex;justify-content:center}
+main{max-width:620px;padding:40px 22px}h1{font-size:28px;margin:0 0 6px;color:#f2c14e}h2{font-size:19px;margin:28px 0 8px}
+.card{background:#171c25;border:1px solid #2a3140;border-radius:12px;padding:18px 20px;margin:18px 0}
+button,.btn{display:inline-block;background:#f2c14e;color:#1a1300;border:0;border-radius:10px;padding:12px 22px;font:600 17px system-ui;
+cursor:pointer;text-decoration:none}code{background:#0d1016;border:1px solid #2a3140;border-radius:6px;padding:2px 8px;font-size:18px}
+.warn{color:#ffb4a2}.muted{color:#9aa3b2;font-size:15px}ol li{margin:6px 0}
+</style></head><body><main>%s</main></body></html>"""
+
+
+def page_invite(de, code, st):
+    if st == 'used':
+        body = ('<h1>Este enlace ya se usó</h1><p>Cada invitación es para una sola persona. Si eras tú, usa el usuario y la '
+                'contraseña que te salieron (también están en el juego: <b>F1 → About</b>).</p><p class="muted">Si no, pídele a %s otro enlace.</p>' % esc(de))
+    elif st == 'expired':
+        body = '<h1>Este enlace venció</h1><p>Los enlaces duran 7 días. Pídele a <b>%s</b> uno nuevo.</p>' % esc(de)
+    elif st != 'ok':
+        body = '<h1>Enlace no válido</h1><p>Revisa que lo copiaste completo, o pide uno nuevo a quien te invitó.</p>'
+    else:
+        body = ('<h1>%s te invitó a Latam Smash Club</h1><p>Un club privado de Smash Ultimate en PC: ranked, torneos, repeticiones y '
+                'tienda de skins.</p><div class="card"><form method="post"><p>Al pulsar el botón te damos <b>tu usuario y tu '
+                'contraseña</b> y la descarga del juego. El enlace funciona <b>una sola vez</b>.</p><button>Obtener mi acceso</button>'
+                '</form></div><p class="muted">Necesitas tu propia copia del juego de Switch (versión 13.0.5) para instalarlo.</p>' % esc(de))
+    return (PAGE % body).encode()
+
+
+def page_welcome(de, code, got):
+    body = ('<h1>¡Bienvenido al club!</h1><p>Te invitó <b>%s</b>. Esto es solo para ti, <b>no lo compartas</b>:</p>'
+            '<div class="card"><p>Usuario: <code>%s</code></p><p>Contraseña: <code>%s</code></p>'
+            '<p class="warn">Guárdalos ahora (una foto o una nota): esta página no se vuelve a mostrar.</p></div>'
+            '<p><a class="btn" href="../descargar/%s?k=%s">Descargar el juego (ZIP, 10 MB)</a></p>'
+            '<p class="muted">El botón funciona una vez. Si la descarga falla, entra a la página del club con tu usuario y '
+            'contraseña y baja el ZIP desde ahí (Code → Download ZIP).</p><h2>Para instalar</h2><ol>'
+            '<li>Descomprime el ZIP en una carpeta nueva (por ejemplo <code>D:\\SSBU</code>).</li>'
+            '<li>Abre <b>Install SSBU.bat</b>. La primera vez te pide tu <b>usuario y contraseña</b>: escríbelos una vez.</li>'
+            '<li>Sigue el instalador. Cuando termine, juega con <b>Play SSBU.bat</b>. Se actualiza solo.</li>'
+            '<li>Entra a la <b>Ranked Room</b> y juega tus primeras 10 ranked: tú y %s reciben <b>500 SotoCoins</b> cada uno.</li></ol>'
+            '<p class="muted">Tu usuario y contraseña también están en el juego: <b>F1 → About</b>. No los muestres en stream.</p>'
+            % (esc(de), esc(got['usuario']), esc(got['password']), code, got['k'], esc(de)))
+    return (PAGE % body).encode()
+
+
+def esc(s):
+    return (s or '').replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
+
+
 def handler_for(alta):
     class H(BaseHTTPRequestHandler):
         server_version = 'alta'
@@ -235,17 +375,81 @@ def handler_for(alta):
             self.end_headers()
             self.wfile.write(raw)
 
+        def html(self, st, raw):
+            self.send_response(st)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(raw)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Robots-Tag', 'noindex')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def parts(self):
+            """(the last two path parts, the query)"""
+            path, _, q = self.path.partition('?')
+            seg = [x for x in path.split('/') if x]
+            return seg[-2:] if len(seg) >= 2 else ['', ''], urllib.parse.parse_qs(q)
+
         def do_GET(self):
             if alta.limited(self.addr()):
                 return self.reply(429, {'error': 'demasiados intentos, espera unos minutos'})
             if self.path.split('?')[0].rstrip('/').endswith('/nonce'):
                 return self.reply(200, {'nonce': alta.new_nonce()})
+            if self.path.split('?')[0].rstrip('/').endswith('/mi-invitacion'):
+                code = alta.my_invitation((self.headers.get('Authorization') or '').strip())
+                return self.reply(200, {'code': code}) if code else self.reply(404, {'error': 'sin invitacion'})
+            (kind, code), q = self.parts()
+            if kind == 'unirse':
+                de = (q.get('de') or [''])[0][:40]
+                return self.html(200, page_invite(de, code, alta.invitation(code, de)[0]))
+            if kind == 'descargar':
+                if not alta.download_ok(code, (q.get('k') or [''])[0]):
+                    return self.html(403, (PAGE % '<h1>Esta descarga ya se usó</h1><p>El botón funciona una sola vez. Entra a '
+                                           '<a href="/">la página del club</a> con tu usuario y contraseña, abre '
+                                           '<b>Rsoto95/latam-smash-club</b> y pulsa <b>Code → Download ZIP</b>.</p>').encode())
+                if self.stream_zip():
+                    alta.download_done(code)
+                return None
             self.reply(404, {'error': 'no'})
+
+        def stream_zip(self):
+            req = urllib.request.Request(alta.gitea.base + '/api/v1/repos/%s/archive/main.zip' % alta.gitea.repo,
+                                         headers={'Authorization': 'token ' + alta.gitea.tok})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/zip')
+                    self.send_header('Content-Disposition', 'attachment; filename="latam-smash-club.zip"')
+                    n = r.headers.get('Content-Length')
+                    if n:
+                        self.send_header('Content-Length', n)
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    while True:
+                        b = r.read(1 << 16)
+                        if not b:
+                            break
+                        self.wfile.write(b)
+                return True
+            except (urllib.error.URLError, OSError) as e:
+                say('alta: the ZIP for a guest failed: %s' % e)
+                return False
 
         def do_POST(self):
             a = self.addr()
             if alta.limited(a):
                 return self.reply(429, {'error': 'demasiados intentos, espera unos minutos'})
+            (kind, code), q = self.parts()
+            if kind == 'unirse':
+                de = (q.get('de') or [''])[0][:40]
+                st, got = alta.join(code, de, a)
+                if st == 'ok':
+                    return self.html(200, page_welcome(de, code.upper(), got))
+                if st == 'error':
+                    return self.html(502, (PAGE % '<h1>El servidor no respondió</h1><p>Intenta de nuevo en unos minutos: '
+                                           'el enlace sigue sirviendo.</p>').encode())
+                return self.html(200, page_invite(de, code, st))
             if not self.path.split('?')[0].rstrip('/').endswith('/cuenta'):
                 return self.reply(404, {'error': 'no'})
             try:
@@ -266,6 +470,7 @@ def main():
     ap.add_argument('--gitea', default='http://127.0.0.1:3300')
     ap.add_argument('--admin-token-file', required=True, help='a file with a line token=<admin token>')
     ap.add_argument('--repo', default='Rsoto95/latam-smash-club')
+    ap.add_argument('--club-invite-secret', help="a file with the secret (hex) shared with the lobby: members' invitation links")
     ap.add_argument('--host', default='127.0.0.1')
     ap.add_argument('--port', type=int, default=3310)
     a = ap.parse_args()
@@ -276,7 +481,8 @@ def main():
     if not conf or 'ids' not in conf:
         sys.exit('cannot read ' + a.confianza)
     pend = a.pendientes or os.path.join(os.path.dirname(os.path.abspath(a.cuentas)), 'pendientes.json')
-    alta = Alta(conf, a.cuentas, pend, Gitea(a.gitea, tok[0], a.repo))
+    club = bytes.fromhex(open(a.club_invite_secret).read().strip()) if a.club_invite_secret else None
+    alta = Alta(conf, a.cuentas, pend, Gitea(a.gitea, tok[0], a.repo), club_secret=club)
     say('alta: %d accounts (%d ids) trusted, %d already have a user; listening on %s:%d'
         % (len(conf['accounts']), len(conf['ids']), len(alta.cuentas), a.host, a.port))
     ThreadingHTTPServer((a.host, a.port), handler_for(alta)).serve_forever()

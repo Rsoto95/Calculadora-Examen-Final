@@ -43,3 +43,12 @@ Sacar a alguien: `docker exec -u git gitea gitea admin user change-password ...`
 
 Los amigos que **ya tenían el juego** reciben su usuario solos (servicio `gitea-alta`, `tools/net/alta.py`). Las copias
 que no estaban en la lista quedan en `~/Proyectos/gitea/alta/pendientes.json`.
+
+## Invitaciones de miembros (2026-12-10)
+
+Ahora los miembros traen gente solos: en el juego, **Tienda → Y** o **F1 → Online → Invite a friend** crea un enlace
+`https://elvergalarga.tailea9178.ts.net:10000/alta/unirse/<código>?de=<miembro>`. Quien lo abre recibe su usuario, su
+contraseña, la descarga del ZIP (un solo uso) y los pasos; el enlace no vuelve a servir. El código lo firma el lobby y lo
+revisa `gitea-alta` con el mismo secreto (`/etc/ssbu-club-invite.key` en Oracle, `~/Proyectos/gitea/alta/club_invite.secret`
+aquí). Quién invitó a quién: `~/Proyectos/gitea/alta/invitados.json` y la tabla `club_invites` del lobby. Reglas y premio
+(500 + 500 SotoCoins a las 10 ranked del invitado): `tools/net/shop.py` (`INV_*`).

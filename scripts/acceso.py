@@ -214,10 +214,25 @@ def login(user, password, keep_password=True):
     if st != 201 or not js.get('sha1'):
         say('The server refused (HTTP %d %s).' % (st, js.get('message', '')))
         return False
-    save({'usuario': user, 'password': password if keep_password else '', 'token': js['sha1'], 'desde': 'login',
-          'fecha': time.strftime('%Y-%m-%d %H:%M:%S')})
+    d = {'usuario': user, 'password': password if keep_password else '', 'token': js['sha1'], 'desde': 'login',
+         'fecha': time.strftime('%Y-%m-%d %H:%M:%S')}
+    code = invitation(basic)
+    if code:
+        d['invitacion'] = code
+    save(d)
     say('This copy has its access to the project server now (user %s).' % user)
     return True
+
+
+def invitation(basic):
+    """(2026-12-10) the code of the member's link this user came with (alta.py mi-invitacion), None when none: the game sends it
+    at its first online JOIN (SSBU_LADDER_INVITE, run.py), so the lobby links the new ranked account to the member"""
+    try:
+        st, js = _json(ALTA + '/mi-invitacion', headers={'Authorization': basic}, timeout=15)
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    code = js.get('code') if st == 200 else None
+    return code if isinstance(code, str) and code.isalnum() and len(code) <= 40 else None
 
 
 def check():

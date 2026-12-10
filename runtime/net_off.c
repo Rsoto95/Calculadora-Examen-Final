@@ -112,6 +112,7 @@ int net_relay_in_use(void) { return 0; }
 /* (2026-12-10, lobby 3.5) SotoCoins: no shop without online play */
 void net_hall_money(int op, uint32_t who, int bo, int coins) { (void)op; (void)who; (void)bo; (void)coins; }
 void net_shop_get(NetShop *o) { memset(o, 0, sizeof *o); }
+int net_shop_notes(NetShopNote *out, int max) { (void)out; (void)max; return 0; }
 void net_shop_watch(void) {}
 void net_shop_op(int op, uint32_t arg, const char *text) { (void)op; (void)arg; (void)text; }
 int net_skin_status(uint32_t id, float *done) { (void)id; if (done) *done = 0; return 0; }

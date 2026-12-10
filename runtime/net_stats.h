@@ -311,7 +311,7 @@ enum { NET_HALL_MONEY = 15, NET_HALL_MONEY_ACCEPT, NET_HALL_MONEY_DECLINE, NET_H
 void net_hall_money(int op, uint32_t who, int bo, int coins);      /* challenge who (BO3/5, coins) / accept / decline its offer / withdraw mine */
 
 /* (2026-12-10, lobby 3.5) the SotoCoins shop (net_shop.inc, tools/net/shop.py) */
-enum { NET_SH_LOOK = 0, NET_SH_BUY, NET_SH_EQUIP, NET_SH_REPORT, NET_SH_WANT };
+enum { NET_SH_LOOK = 0, NET_SH_BUY, NET_SH_EQUIP, NET_SH_REPORT, NET_SH_WANT, NET_SH_INVITE };      /* NET_SH_INVITE (2026-12-10): a new invitation link */
 #define NET_SHOP_ITEMS 160                     /* (2026-12-10: a period shows one skin per fighter used: ~50, + what this player owns) */
 typedef struct { uint32_t id; int price; char rarity[12]; int owned; uint32_t size; char sha[65]; char fighter[24]; int slot, on_server, in_week;
                  char name[48], author[40], link[128]; } NetShopItem;
@@ -324,7 +324,15 @@ typedef struct {
     int nrv; NetSkinRef rv[96];                 /* (at a station / in a set) the rival's; (2026-12-10, watching a fight) both its players' (seat 0/1) */
     char msg[128];                              /* the lobby's answer to the last request */
     uint32_t ver; int pending;
+    /* (2026-12-10, owner: the club grows by invitation) inv_known: the lobby said; inv_can: this member may make a link (else
+     * inv_why); the progress to it; the member's links (state 0 waiting, 1 the friend joined, 2 both got the coins, 3 expired,
+     * 4 no coins: the same home); welcome: this player came with a link and got its coins from welcome_from */
+    int inv_known, inv_can, inv_games, inv_games_need, inv_age, inv_age_need, inv_days, inv_days_need; char inv_why[128];
+    int ninv; struct { int state; long long expires; char link[200]; char guest[33]; } inv[12];
+    int welcome; char welcome_from[33];
 } NetShop;
+typedef struct { int kind, coins; char name[33]; } NetShopNote;      /* kind 1: my friend joined the club; 2: they played 10 ranked (coins) */
+int net_shop_notes(NetShopNote *out, int max);  /* (2026-12-10) the lobby's one-time news, taken (never blocks)  */
 void net_shop_get(NetShop *out);
 void net_shop_watch(void);                      /* the Shop / Locker screen is open: it looks every 2 s */
 void net_shop_op(int op, uint32_t arg, const char *text);      /* NET_SH_BUY <item>, NET_SH_EQUIP <item> "<fighter>" (0: normal colours) */

@@ -6,7 +6,11 @@
  *   MONEYMATCH  the first time in the Ranked Room's screen (no question or panel open): step by step.
  * Right / A next, Left back, B later. F1 > Online shows either again. Included by menu.cpp after replay_screen.inc
  * (menu_shop_open, look_shop). SSBU_SHOP_INTRO=0: never by themselves. */
-enum { GD_SHOP = 0, GD_MM, GD_N };
+/* (2026-12-10, owner: "incentivar a la gente que invite gente") INVITE: the first time a member may invite (the lobby's "ivp 1",
+ * on the main menu): what the link is and that both get 500 SotoCoins; its last A opens the invite PANEL (GD_PANEL: not a
+ * guide of pages, the same input and drawing slot), which the shop's Y and F1 > Online open too. The lobby's one-time news
+ * (my friend joined, we got the coins) show as popups on the menus, never in a fight. */
+enum { GD_SHOP = 0, GD_MM, GD_INV, GD_N, GD_PANEL = GD_N };
 static int g_gd_open = -1, g_gd_page;
 static volatile LONG g_gd_req = -1;
 struct GdPage { const char *title; const char *lines[8]; const char *en; int hot; };     /* hot: the line in orange (-1 none) */
@@ -79,24 +83,85 @@ static const GdPage k_gd_mm[] = {
       "No se puede contra cuentas de tu misma casa o PC.",
       "Entre las mismas dos personas: máximo 2000 SotoCoins ganadas por día.", NULL},
      "Leaving after game 1 loses. Not finished in 2 h: coins back. Not against your own home. 2000 a day per pair.", 1}};
+static const GdPage k_gd_inv[] = {
+    {"INVITA A TUS AMIGOS AL CLUB",
+     {"El club crece por invitación: solo entra quien tiene el enlace de un miembro.",
+      "Ya puedes invitar: jugaste ranked una semana seguida.",
+      "Cada enlace es para una persona y sirve 7 días.",
+      "Tu amigo lo abre y recibe su usuario, la descarga del juego y los pasos.", NULL},
+     "Invite your friends: the club grows by invitation. One link per person, valid 7 days.", -1},
+    {"LOS DOS GANAN 500 SOTOCOINS",
+     {"Cuando tu amigo juegue sus primeras 10 partidas ranked:",
+      "tú recibes 500 SotoCoins y tu amigo también recibe 500.",
+      "Sin límite: cada amigo que traigas son 500 más para ti.",
+      "", "No cuenta alguien de tu misma casa o PC.", NULL},
+     "When your friend plays 10 ranked games: 500 SotoCoins for you and 500 for them.", 1},
+    {"CÓMO INVITAR",
+     {"En la tienda (ZR > Shop) presiona Y: Invitar a un amigo.",
+      "También en F1 > Online > Invite a friend.",
+      "A crea tu enlace y X lo copia: pégalo en WhatsApp por privado.",
+      "Ahí mismo ves a tus invitados: esperando, ya entró, ya cobraron.",
+      "", "Puedes tener 3 enlaces sin usar y crear 1 por día.", NULL},
+     "Shop > Y (or F1 > Online): A makes a link, X copies it. Send it privately.", 2},
+};
 static const GdPage *gd_pages(int g, int *n) {
     if (g == GD_MM) { *n = (int)(sizeof k_gd_mm / sizeof k_gd_mm[0]); return k_gd_mm; }
+    if (g == GD_INV) { *n = (int)(sizeof k_gd_inv / sizeof k_gd_inv[0]); return k_gd_inv; }
     *n = (int)(sizeof k_gd_shop / sizeof k_gd_shop[0]); return k_gd_shop;
 }
 static const char *gd_flag_path(int g) {
     static char path[GD_N][MAX_PATH + 64];
     if (!path[g][0]) { char exe[MAX_PATH], tmp[MAX_PATH + 48]; GetModuleFileNameA(NULL, exe, MAX_PATH); char *sl = strrchr(exe, '\\'); if (sl) *sl = 0;
-        snprintf(tmp, sizeof tmp, "%s\\..\\config\\guide_%s.txt", exe, g == GD_MM ? "moneymatch" : "shop"); if (!_fullpath(path[g], tmp, MAX_PATH)) snprintf(path[g], sizeof path[g], "%s", tmp); }
+        snprintf(tmp, sizeof tmp, "%s\\..\\config\\guide_%s.txt", exe, g == GD_MM ? "moneymatch" : g == GD_INV ? "invite" : "shop"); if (!_fullpath(path[g], tmp, MAX_PATH)) snprintf(path[g], sizeof path[g], "%s", tmp); }
     return path[g];
 }
 static int gd_skips(int g) { FILE *f = fopen(gd_flag_path(g), "r"); if (!f) return 0; int n = 0; if (fscanf(f, "%d", &n) != 1) n = -1; fclose(f); return n; }
 static void gd_mark(int g, int n) { FILE *f = fopen(gd_flag_path(g), "w"); if (f) { fprintf(f, "%d\n", n); fclose(f); } }
 static void gd_show(int g, const char *why) {
     if (g == g_gd_open) return;
-    printf("menu: guide %s %s (%s)\n", (g >= 0 ? g : g_gd_open) == GD_MM ? "moneymatch" : "shop", g >= 0 ? "shown" : "closed", why); fflush(stdout);
+    static const char *nm[] = {"shop", "moneymatch", "invite", "invite panel"};
+    int k = g >= 0 ? g : g_gd_open;
+    printf("menu: guide %s %s (%s)\n", k >= 0 && k <= GD_PANEL ? nm[k] : "?", g >= 0 ? "shown" : "closed", why); fflush(stdout);
     g_gd_open = g; g_gd_page = 0; if (g >= 0) net_shop_watch();
 }
-extern "C" void menu_guide_open(int g) { if (g >= 0 && g < GD_N) InterlockedExchange(&g_gd_req, g); }
+extern "C" void menu_guide_open(int g) { if (g >= 0 && g <= GD_PANEL) InterlockedExchange(&g_gd_req, g); }
+static int guide_asked(void) { return g_gd_req >= 0; }
+static int g_iv_row;                                    /* (GD_PANEL) the link chosen */
+static int iv_panel_tick(uint64_t down);
+static void draw_iv_panel(void);
+static const char *iv_flag_path(const char *name) {     /* config\club_<name>.txt: a one-time notice was shown */
+    static char path[2][MAX_PATH + 64]; int i = !strcmp(name, "welcome");
+    if (!path[i][0]) { char exe[MAX_PATH], tmp[MAX_PATH + 48]; GetModuleFileNameA(NULL, exe, MAX_PATH); char *sl = strrchr(exe, '\\'); if (sl) *sl = 0;
+        snprintf(tmp, sizeof tmp, "%s\\..\\config\\club_%s.txt", exe, name); if (!_fullpath(path[i], tmp, MAX_PATH)) snprintf(path[i], sizeof path[i], "%s", tmp); }
+    return path[i];
+}
+static void iv_notices(void) {                          /* the lobby's news: one popup at a time, on the menus only */
+    if (popup_on() || g_open || dm_fight_on() || osk_active() || !(match_start_on_main_menu() || g_hall_open || g_rs_open)) return;
+    NetShopNote n;
+    if (net_shop_notes(&n, 1) == 1) {
+        char t[400];
+        if (n.kind == 1) {
+            snprintf(t, sizeof t, "%s entró al club con tu invitación.\nCuando juegue sus primeras 10 partidas ranked, los dos reciben 500 SotoCoins.", n.name[0] ? n.name : "Tu amigo");
+            popup_for("¡TU AMIGO ENTRÓ AL CLUB!", t, 10000);
+        } else {
+            snprintf(t, sizeof t, "%s jugó sus 10 partidas ranked: tú recibes %d SotoCoins y tu amigo también.\n¿Otro? Tienda > Y: Invitar a un amigo.", n.name[0] ? n.name : "Tu amigo", n.coins);
+            popup_for("+500 SOTOCOINS POR INVITAR", t, 12000);
+        }
+        printf("menu: club news shown (kind %d)\n", n.kind); fflush(stdout);
+        return;
+    }
+    static ULONGLONG at; static NetShop s; ULONGLONG now = GetTickCount64();
+    if (now - at < 3000) return;
+    at = now; net_shop_get(&s);
+    if (s.welcome > 0) {
+        FILE *f = fopen(iv_flag_path("welcome"), "r");
+        if (f) { fclose(f); return; }
+        if ((f = fopen(iv_flag_path("welcome"), "w"))) { fprintf(f, "1\n"); fclose(f); }
+        char t[300]; snprintf(t, sizeof t, "Jugaste tus 10 partidas ranked: recibes %d SotoCoins de bienvenida, y %s, que te invitó, también.\nGástalas en la tienda: ZR > Shop.", s.welcome, s.welcome_from[0] ? s.welcome_from : "quien te invitó");
+        popup_for("+500 SOTOCOINS DE BIENVENIDA", t, 12000);
+        printf("menu: club welcome coins shown\n"); fflush(stdout);
+    }
+}
 static int gd_due(int g, int *asked) {                  /* this guide has not been read (and not put off twice) */
     const char *e = getenv("SSBU_SHOP_INTRO");
     if (*asked || (e && e[0] == '0')) return 0;
@@ -104,15 +169,20 @@ static int gd_due(int g, int *asked) {                  /* this guide has not be
 }
 static int shop_intro_tick(uint64_t down) {              /* 1: a guide took the input */
     LONG r = InterlockedExchange(&g_gd_req, -1);
-    if (r >= 0) gd_show((int)r, "F1 > Online");
+    if (r >= 0) gd_show((int)r, r == GD_PANEL ? "asked (shop Y / F1)" : "F1 > Online");
+    if (g_gd_open == GD_PANEL) return iv_panel_tick(down);
     if (g_gd_open < 0) {
+        iv_notices();
         static int asked[GD_N]; static ULONGLONG since[GD_N];
-        {   static int tested; const char *t = getenv("SSBU_GUIDE_TEST");          /* (tests offline: "shop" / "mm" on the main menu) */
-            if (t && !tested && match_start_on_main_menu() && !g_open) { tested = 1; gd_show(!strcmp(t, "mm") ? GD_MM : GD_SHOP, "SSBU_GUIDE_TEST"); return 1; } }
+        {   static int tested; const char *t = getenv("SSBU_GUIDE_TEST");          /* (tests offline: "shop" / "mm" / "inv" / "panel" on the main menu) */
+            if (t && !tested && match_start_on_main_menu() && !g_open) { tested = 1; gd_show(!strcmp(t, "mm") ? GD_MM : !strcmp(t, "inv") ? GD_INV : !strcmp(t, "panel") ? GD_PANEL : GD_SHOP, "SSBU_GUIDE_TEST"); return 1; } }
         ULONGLONG now = GetTickCount64();
         int base = !g_open && !osk_active() && !popup_on() && !dm_fight_on() && net_online() > 0;
         int ok[GD_N];
         ok[GD_SHOP] = base && gd_due(GD_SHOP, &asked[GD_SHOP]) && rr_joined_before() && !g_room_open && !g_hall_open && !g_t_open && !g_rs_open && match_start_on_main_menu();
+        {   static ULONGLONG at; static int can;            /* (the lobby says this member may invite now: once a second) */
+            if (now - at > 1000) { at = now; NetShop *t = (NetShop *)malloc(sizeof *t); if (t) { net_shop_get(t); can = t->inv_known && t->inv_can; free(t); } }
+            ok[GD_INV] = base && can && gd_due(GD_INV, &asked[GD_INV]) && gd_skips(GD_SHOP) < 0 && !g_room_open && !g_hall_open && !g_t_open && !g_rs_open && match_start_on_main_menu(); }
         ok[GD_MM] = base && gd_due(GD_MM, &asked[GD_MM]) && g_hall_open && !g_hs_pick_open && !g_hs_stage_open && !g_hs_ctl_open && !g_hs_mm_to && !g_chat_panel
                     && !g_hs_ask_watch && !g_hs_ask_unqueue && !g_hs_ask_leave && !g_hs_ask_join;
         for (int g = 0; g < GD_N; g++) {
@@ -126,12 +196,13 @@ static int shop_intro_tick(uint64_t down) {              /* 1: a guide took the 
     int n; gd_pages(g_gd_open, &n);
     if (down & (BIT(B_RIGHT) | BIT(B_A))) {
         if (g_gd_page < n - 1) g_gd_page++;
-        else { int g = g_gd_open; gd_mark(g, -1); gd_show(-1, "read to the end"); if (g == GD_SHOP) menu_shop_open(); }
+        else { int g = g_gd_open; gd_mark(g, -1); gd_show(-1, "read to the end"); if (g == GD_SHOP) menu_shop_open(); else if (g == GD_INV) gd_show(GD_PANEL, "the invite guide's last A"); }
     } else if ((down & BIT(B_LEFT)) && g_gd_page > 0) g_gd_page--;
     else if (down & BIT(B_B)) { int g = g_gd_open, k = gd_skips(g); gd_mark(g, g_gd_page == n - 1 || k < 0 ? -1 : k + 1); gd_show(-1, "B: later"); }
     return 1;
 }
 static void draw_shop_intro(void) {
+    if (g_gd_open == GD_PANEL) { draw_iv_panel(); return; }
     if (g_gd_open < 0) return;
     ImGuiIO &io = ImGui::GetIO();
     ImDrawList *dl = ImGui::GetForegroundDrawList();
@@ -142,7 +213,7 @@ static void draw_shop_intro(void) {
     int n; const GdPage *pages = gd_pages(g_gd_open, &n), *p = &pages[g_gd_page];
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, 238));
     for (int i = -6; i < 30; i++) dl->AddLine(ImVec2(W * 0.05f * i, H), ImVec2(W * 0.05f * i + H * 0.55f, 0), IM_COL32(255, 190, 60, 12), H * 0.012f);
-    const char *top = g_gd_open == GD_MM ? "CÓMO HACER UN MONEYMATCH" : "¡NUEVO!  SOTOCOINS Y TIENDA DE SKINS";
+    const char *top = g_gd_open == GD_MM ? "CÓMO HACER UN MONEYMATCH" : g_gd_open == GD_INV ? "¡NUEVO!  INVITA A TUS AMIGOS" : "¡NUEVO!  SOTOCOINS Y TIENDA DE SKINS";
     hs_text(dl, g, H * 0.05f, ImVec2((W - hs_w(g, H * 0.05f, top)) * 0.5f, H * 0.07f), gold, top);
     char pg[32]; snprintf(pg, sizeof pg, "%d / %d", g_gd_page + 1, n);
     hs_text(dl, f, H * 0.024f, ImVec2((W - hs_w(f, H * 0.024f, pg)) * 0.5f, H * 0.14f), dim, pg);
@@ -172,7 +243,105 @@ static void draw_shop_intro(void) {
         dl->AddCircleFilled(ImVec2(W * 0.5f + (i - (n - 1) * 0.5f) * H * 0.035f, py + ph + H * 0.035f), H * (i == g_gd_page ? 0.009f : 0.006f), i == g_gd_page ? gold : dim);
     float x = px, by = H * 0.93f, bs = H * 0.03f;
     if (g_gd_page < n - 1) hs_button(dl, f, bs, &x, by, "A", "Siguiente / Next");
-    else hs_button(dl, f, bs, &x, by, "A", g_gd_open == GD_SHOP ? "Ir a la tienda / Open the shop" : "¡Entendido! / Got it");
+    else hs_button(dl, f, bs, &x, by, "A", g_gd_open == GD_SHOP ? "Ir a la tienda / Open the shop" : g_gd_open == GD_INV ? "Invitar ahora / Invite now" : "¡Entendido! / Got it");
     if (g_gd_page > 0) hs_button(dl, f, bs, &x, by, "<", "Atrás / Back");
     hs_button(dl, f, bs, &x, by, "B", "Después / Later");
+}
+
+/* ---- (2026-12-10) the invite panel (GD_PANEL): the member's links, a new one, copy; or what is missing to invite */
+static const char *iv_state_name(int st) {
+    static const char *k[] = {"Esperando a tu amigo", "Ya entró: le faltan sus 10 ranked", "¡Cobraron! +500 para los dos", "Venció sin usarse", "Sin premio (misma casa)"};
+    return st >= 0 && st <= 4 ? k[st] : "?";
+}
+static int iv_panel_tick(uint64_t down) {
+    if (g_open || dm_fight_on()) { gd_show(-1, "F1 or a fight"); return 0; }
+    const NetShop *s = look_shop();
+    if (s->ninv) { if (g_iv_row >= s->ninv) g_iv_row = s->ninv - 1; } else g_iv_row = 0;
+    if ((down & BIT(B_UP)) && g_iv_row > 0) g_iv_row--;
+    if ((down & BIT(B_DOWN)) && g_iv_row + 1 < s->ninv) g_iv_row++;
+    if (down & BIT(B_A)) {
+        if (s->inv_known && s->inv_can) { net_shop_op(NET_SH_INVITE, 0, ""); g_iv_row = 0; printf("menu: invite: a new link asked%c", 10); fflush(stdout); }
+        else menu_toast(s->inv_why[0] ? s->inv_why : "Todavía no puedes invitar.", 4000);
+    }
+    if ((down & BIT(B_X)) && s->ninv && s->inv[g_iv_row].state == 0) {
+        ImGui::SetClipboardText(s->inv[g_iv_row].link);
+        menu_toast("Enlace copiado: pégalo en WhatsApp por privado a tu amigo.", 4000);
+        printf("menu: invite: link %d copied%c", g_iv_row, 10); fflush(stdout);
+    }
+    if (down & BIT(B_B)) gd_show(-1, "B (invite panel)");
+    return 1;
+}
+static void draw_iv_panel(void) {
+    ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *f = ImGui::GetFont(), *g = g_font_game ? g_font_game : f;
+    const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(170, 175, 195, 255), gold = IM_COL32(255, 205, 60, 255),
+                orange = IM_COL32(255, 160, 40, 255), green = IM_COL32(120, 240, 150, 255), sel = IM_COL32(120, 70, 215, 255);
+    const NetShop *s = look_shop();
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, 240));
+    for (int i = -6; i < 30; i++) dl->AddLine(ImVec2(W * 0.05f * i, H), ImVec2(W * 0.05f * i + H * 0.55f, 0), IM_COL32(255, 190, 60, 12), H * 0.012f);
+    const char *top = "INVITA A UN AMIGO";
+    hs_text(dl, g, H * 0.06f, ImVec2((W - hs_w(g, H * 0.06f, top)) * 0.5f, H * 0.05f), gold, top);
+    const char *sub = "Cuando tu amigo juegue sus primeras 10 ranked: +500 SotoCoins para ti y +500 para tu amigo.";
+    hs_text(dl, g, H * 0.03f, ImVec2((W - hs_w(g, H * 0.03f, sub)) * 0.5f, H * 0.13f), green, sub);
+    float pw = W * 0.74f, px = (W - pw) * 0.5f, py = H * 0.2f, ph = H * 0.62f;
+    hs_slant(dl, ImVec2(px, py), ImVec2(px + pw, py + ph), H * 0.016f, IM_COL32(40, 30, 90, 245), IM_COL32(20, 14, 50, 245));
+    hs_slant_edge(dl, ImVec2(px, py), ImVec2(px + pw, py + ph), H * 0.016f, gold, H * 0.003f);
+    float x0 = px + pw * 0.05f, y = py + H * 0.035f, ls = H * 0.03f;
+    int invited = 0, paid = 0;
+    for (int i = 0; i < s->ninv; i++) { if (s->inv[i].state == 1 || s->inv[i].state == 2 || s->inv[i].state == 4) invited++; if (s->inv[i].state == 2) paid++; }
+    if (!s->known || !s->inv_known) {
+        hs_text(dl, g, ls, ImVec2(x0, y), dim, s->known && s->off[0] ? s->off : "Preguntando al servidor...");
+        hs_spinner(dl, ImVec2(W * 0.5f, py + ph * 0.5f), H * 0.02f, gold);
+    } else if (!s->inv_can && !s->ninv) {                /* what is missing */
+        hs_text(dl, g, H * 0.036f, ImVec2(x0, y), orange, "Todavía no puedes invitar");
+        y += H * 0.06f;
+        char why[200]; hs_fit(why, sizeof why, g, ls, pw * 0.9f, s->inv_why);
+        hs_text(dl, g, ls, ImVec2(x0, y), white, why);
+        y += ls * 2.0f;
+        struct { const char *what; int have, need; } bars[] = {
+            {"Partidas ranked", s->inv_games, s->inv_games_need}, {"Días desde tu primera ranked", s->inv_age, s->inv_age_need},
+            {"Días con ranked esta semana", s->inv_days, s->inv_days_need}};
+        for (int i = 0; i < 3; i++) {
+            char t[96]; int h = bars[i].have < bars[i].need ? bars[i].have : bars[i].need;
+            snprintf(t, sizeof t, "%s: %d / %d", bars[i].what, h, bars[i].need);
+            hs_text(dl, g, ls, ImVec2(x0, y), h >= bars[i].need ? green : white, t);
+            float bx = x0 + pw * 0.5f, bw = pw * 0.38f, fr = bars[i].need ? (float)h / bars[i].need : 1.0f;
+            dl->AddRectFilled(ImVec2(bx, y + ls * 0.25f), ImVec2(bx + bw, y + ls * 0.85f), IM_COL32(255, 255, 255, 30), ls * 0.3f);
+            dl->AddRectFilled(ImVec2(bx, y + ls * 0.25f), ImVec2(bx + bw * fr, y + ls * 0.85f), h >= bars[i].need ? green : gold, ls * 0.3f);
+            y += ls * 1.9f;
+        }
+        y += ls * 0.6f;
+        const char *k = "Así el club crece con gente que de verdad juega.";
+        hs_text(dl, g, ls * 0.85f, ImVec2(x0, y), dim, k);
+    } else {
+        char t[160];
+        snprintf(t, sizeof t, "Invitaste a %d   ·   cobraste %d x 500 SotoCoins", invited, paid);
+        hs_text(dl, g, H * 0.032f, ImVec2(x0, y), gold, t);
+        y += H * 0.055f;
+        if (!s->ninv) { hs_text(dl, g, ls, ImVec2(x0, y), white, "Todavía no tienes enlaces: presiona A para crear el primero."); y += ls * 1.6f; }
+        for (int i = 0; i < s->ninv && i < 8; i++) {
+            float rh = ls * 1.55f;
+            if (i == g_iv_row) dl->AddRectFilled(ImVec2(x0 - pw * 0.015f, y - rh * 0.12f), ImVec2(px + pw * 0.95f, y + rh * 0.88f), sel, rh * 0.2f);
+            int st = s->inv[i].state;
+            ImU32 c = st == 0 ? white : st == 1 ? gold : st == 2 ? green : dim;
+            char row[200], left[48] = "";
+            long long secs = s->inv[i].expires - (long long)time(NULL);
+            if (st == 0 && secs > 0) snprintf(left, sizeof left, "   (vence en %lld d %lld h)", secs / 86400, secs % 86400 / 3600);
+            snprintf(row, sizeof row, "%s%s%s%s", iv_state_name(st), s->inv[i].guest[0] ? ": " : "", s->inv[i].guest, left);
+            hs_text(dl, g, ls, ImVec2(x0, y), c, row);
+            y += rh;
+        }
+        if (s->ninv && s->inv[g_iv_row].state == 0) {    /* the chosen link itself */
+            char fit[220]; hs_fit(fit, sizeof fit, f, H * 0.022f, pw * 0.9f, s->inv[g_iv_row].link);
+            hs_text(dl, f, H * 0.022f, ImVec2(x0, py + ph - H * 0.11f), dim, fit);
+        }
+        if (!s->inv_can && s->inv_why[0]) { char fit[200]; hs_fit(fit, sizeof fit, g, H * 0.024f, pw * 0.9f, s->inv_why); hs_text(dl, g, H * 0.024f, ImVec2(x0, py + ph - H * 0.075f), orange, fit); }
+    }
+    if (s->msg[0]) { char fit[200]; hs_fit(fit, sizeof fit, g, H * 0.026f, W * 0.9f, s->msg); hs_text(dl, g, H * 0.026f, ImVec2((W - hs_w(g, H * 0.026f, fit)) * 0.5f, py + ph + H * 0.03f), gold, fit); }
+    if (s->pending) hs_spinner(dl, ImVec2(px + pw - H * 0.04f, py + H * 0.04f), H * 0.016f, gold);
+    float x = px, by = H * 0.93f, bs = H * 0.03f;
+    if (s->inv_can) hs_button(dl, f, bs, &x, by, "A", "Crear enlace / New link");
+    if (s->ninv && s->inv[g_iv_row].state == 0) hs_button(dl, f, bs, &x, by, "X", "Copiar enlace / Copy");
+    hs_button(dl, f, bs, &x, by, "B", "Volver / Back");
 }

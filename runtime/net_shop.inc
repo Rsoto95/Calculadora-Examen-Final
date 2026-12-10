@@ -14,6 +14,15 @@
 #define SH_PART_MOST 32
 static SRWLOCK g_sh_lock = SRWLOCK_INIT;
 static NetShop g_sh;                                    /* (g_sh_lock) */
+static NetShopNote g_sh_notes[8]; static int g_sh_nnotes;     /* (g_sh_lock) the lobby's "ivt" news not shown yet */
+int net_shop_notes(NetShopNote *out, int max) {
+    AcquireSRWLockExclusive(&g_sh_lock);
+    int n = g_sh_nnotes < max ? g_sh_nnotes : max;
+    memcpy(out, g_sh_notes, sizeof *out * (size_t)n);
+    memmove(g_sh_notes, g_sh_notes + n, sizeof *out * (size_t)(g_sh_nnotes - n)); g_sh_nnotes -= n;
+    ReleaseSRWLockExclusive(&g_sh_lock);
+    return n;
+}
 static volatile LONG64 g_sh_watch;                      /* when the Shop / Locker screen last asked */
 static uint16_t g_sh_seq; static int g_sh_req_op, g_sh_pending; static uint32_t g_sh_req_arg; static char g_sh_req_txt[40];      /* (g_sh_lock) */
 static uint64_t g_sh_tx;
@@ -393,6 +402,7 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
     static NetShop s;
     memset(&s, 0, sizeof s); s.known = 1;
     uint32_t ups[16]; int nup = 0;
+    NetShopNote notes[8]; int nnote = 0;
     char *ctx = NULL;
     for (char *ln = strtok_s(text, "\n", &ctx); ln; ln = strtok_s(NULL, "\n", &ctx)) {
         if (!strncmp(ln, "off ", 4)) snprintf(s.off, sizeof s.off, "%s", ln + 4);
@@ -405,10 +415,27 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
         else if (!strncmp(ln, "sw ", 3) && s.nrv < 96) { NetSkinRef *e = &s.rv[s.nrv]; if (sscanf(ln + 3, "%d %23s %u %u %64s %d", &e->seat, e->fighter, &e->id, &e->size, e->sha, &e->on_server) == 6) s.nrv++; }      /* (2026-12-10) a spectator: the watched fight's players' */
         else if (!strncmp(ln, "up ", 3) && nup < 16) ups[nup++] = (uint32_t)strtoul(ln + 3, NULL, 10);
         else if (!strncmp(ln, "msg ", 4)) snprintf(s.msg, sizeof s.msg, "%s", ln + 4);
+        else if (!strncmp(ln, "ivp ", 4)) {             /* (2026-12-10) invitations: may I, and how far */
+            char *bar = strchr(ln, '|'); if (bar) snprintf(s.inv_why, sizeof s.inv_why, "%s", bar + 1);
+            s.inv_known = sscanf(ln + 4, "%d %d %d %d %d %d %d", &s.inv_can, &s.inv_games, &s.inv_games_need, &s.inv_age, &s.inv_age_need, &s.inv_days, &s.inv_days_need) == 7;
+        } else if (!strncmp(ln, "ivl ", 4) && s.ninv < 12) {
+            char *bar = strchr(ln, '|'); if (bar) *bar = 0;
+            if (sscanf(ln + 4, "%d %lld %199s", &s.inv[s.ninv].state, &s.inv[s.ninv].expires, s.inv[s.ninv].link) == 3) {
+                if (bar) snprintf(s.inv[s.ninv].guest, sizeof s.inv[s.ninv].guest, "%s", bar + 1);
+                s.ninv++;
+            }
+        } else if (!strncmp(ln, "ivt ", 4) && nnote < 8) {
+            char *bar = strchr(ln, '|'); NetShopNote *o = &notes[nnote];
+            if (sscanf(ln + 4, "%d %d", &o->kind, &o->coins) == 2) { snprintf(o->name, sizeof o->name, "%s", bar ? bar + 1 : ""); nnote++; }
+        } else if (!strncmp(ln, "ivw ", 4)) {
+            char *bar = strchr(ln, '|'); s.welcome = atoi(ln + 4);
+            if (bar) snprintf(s.welcome_from, sizeof s.welcome_from, "%s", bar + 1);
+        }
     }
     for (int i = 0; i < s.neq; i++) for (int k = 0; k < s.n; k++) if (s.items[k].id == s.eq[i].id) { s.eq[i].size = s.items[k].size; memcpy(s.eq[i].sha, s.items[k].sha, 65); s.eq[i].on_server = s.items[k].on_server; }
     AcquireSRWLockExclusive(&g_sh_lock);
     int was_off = g_sh.known && g_sh.off[0];
+    for (int i = 0; i < nnote && g_sh_nnotes < 8; i++) g_sh_notes[g_sh_nnotes++] = notes[i];
     if (g_sh_pending && seq == g_sh_seq) g_sh_pending = 0;
     else if (!s.msg[0]) snprintf(s.msg, sizeof s.msg, "%s", g_sh.msg);      /* (a look: the last answer stays on the screen) */
     s.ver = g_sh.ver + 1;

@@ -121,6 +121,7 @@ static int shop_screen_tick(uint64_t b, uint64_t down) {      /* (g_rs_open, g_s
             g_ss_cell = c;
             if (down & BIT(B_A)) { snprintf(g_ss_fig, sizeof g_ss_fig, "%s", fg[c].f); g_ss_row[SS_SHOP] = 0; printf("menu: shop: opened fighter %s (%d skins)\n", fg[c].f, fg[c].n); fflush(stdout); return 1; }
         }
+        if (down & BIT(B_Y)) { menu_guide_open(3); printf("menu: shop: Y, the invite panel%c", 10); fflush(stdout); return 1; }      /* (2026-12-10) invite a friend */
         if (down & BIT(B_X)) {                           /* search: type a fighter's name */
             AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock);
             InterlockedExchange(&g_ct_mode, 1); InterlockedExchange(&g_ct_send, 0); InterlockedExchange(&g_ct_on, 1); g_ss_q[0] = 0; g_ss_cell = 0; clear_next = 3;
@@ -255,7 +256,7 @@ static void draw_shop_screen(void) {
         dl->AddRectFilledMultiColor(ImVec2(0, H * 0.918f), ImVec2(W, H), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
         float bx = W * 0.035f, by = H * 0.955f, bs = H * 0.026f;
         if (g_ct_on && g_ct_mode) { hs_button(dl, f, bs, &bx, by, "Enter", "Done"); hs_button(dl, f, bs, &bx, by, "Esc", "Clear"); }
-        else { hs_button(dl, f, bs, &bx, by, "A", "See its skins"); hs_button(dl, f, bs, &bx, by, "X", "Search"); hs_button(dl, f, bs, &bx, by, "L/R", "Tabs"); hs_button(dl, f, bs, &bx, by, "B", g_ss_q[0] ? "Clear search" : "Back"); }
+        else { hs_button(dl, f, bs, &bx, by, "A", "See its skins"); hs_button(dl, f, bs, &bx, by, "X", "Search"); hs_button(dl, f, bs, &bx, by, "Y", "Invite a friend: +500 each"); hs_button(dl, f, bs, &bx, by, "L/R", "Tabs"); hs_button(dl, f, bs, &bx, by, "B", g_ss_q[0] ? "Clear search" : "Back"); }
         if (s->pending || !s->known) hs_spinner(dl, ImVec2(W * 0.5f, H * 0.8f), H * 0.02f, gold);
         (void)green; (void)panel; (void)edge; (void)sel_fill;
         return;

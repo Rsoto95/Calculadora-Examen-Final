@@ -265,7 +265,7 @@ LEFT_NOTICE, LEFT_SEEN, LEFT_NOTICE_EVERY = 49, 50, 5.0
 # report is not "left" (ladder.py note_crash): our errors never cost a player the leaver's points
 CRASHED = 51
 SHOP, SHOP_STATE = 52, 53                    # 3.5 (2026-12-10): SotoCoins and the skin shop (see the top of this file, shop.py)
-SH_LOOK, SH_BUY, SH_EQUIP, SH_REPORT, SH_WANT = range(5)
+SH_LOOK, SH_BUY, SH_EQUIP, SH_REPORT, SH_WANT, SH_INVITE = range(6)   # (SH_INVITE 2026-12-10: a member's invitation link)
 SHOP_PART = 1100                             # bytes of text in one SHOP_STATE part
 ROOM_SCORE = 43                              # (2026-11-22) a Battle Arena's table: every player of the room with its wins / losses there
 ROOM_SCORE_FOR = 1200.0                      # s: a player is of a room this long after its last search or group message there
@@ -1951,6 +1951,7 @@ class Lobby(TourneyMixin):
         self.score_seeds = {}     # 1.8: match seeds already counted (both games send their RESULT)
         self.stats = {"relayed game datagrams": 0, "ldn messages": 0, "dropped": 0}
         self.shop = None          # 3.5: shop.Shop (main: with the ladder)
+        self.club_secret = None   # (2026-12-10) --club-invite-secret: signs the members' invitation links (alta.py checks them)
         self.shop_used = collections.deque(maxlen=1000)    # 3.5: item files downloaded (the web thread; shop_drain)
 
     def say(self, *what):
@@ -2253,7 +2254,12 @@ class Lobby(TourneyMixin):
                 c.ld_pending = (nonce, ld)
                 c.ladder_why = "signing up"
                 return b"LD" + bytes((LD_UNRANKED,)) + self.ladder_numbers(c) + b"signing up".ljust(NAME_LEN, b"\0") + self.rank_block(c)
+            self.ladder.club_joined = None
             got, why = self.ladder.identify(pid, c.name, nonce, proof, key, invite, machine, c.at[0])
+            cj = getattr(self.ladder, "club_joined", None)
+            if cj is not None and got is not None:
+                row = self.ladder.db.execute("SELECT inviter_name FROM club_invites WHERE code = ?", (cj[1],)).fetchone()
+                self.say("club: %s joined with the invitation of %s" % (c.name, row[0] if row else "?"))
             if got is None and why == "identity of another PC":
                 self.say("ladder: %s uses the identity of another PC (a copied game folder): told to make its own" % c.name)
                 status = LD_COPIED
@@ -2868,6 +2874,11 @@ class Lobby(TourneyMixin):
                 elif op == SH_REPORT:
                     if sh.report(acc, arg, txt):
                         self.say("shop: item %d quarantined (it did not load in %d games); its buyers were refunded" % (arg, shop_mod.QUARANTINE_REPORTS))
+                elif op == SH_INVITE:
+                    code, why = sh.invite_issue(acc, self.club_secret)
+                    msg = why or "Tu enlace esta listo: copialo y mandaselo a tu amigo por privado."
+                    if code:
+                        self.say("club: %s made an invitation link (%s..)" % (c.ladder_why, code[:6]))
                 elif op == SH_WANT:
                     if sh.item(arg) is not None and not sh.has_file(arg) and sh.owns(acc, arg):
                         if arg not in sh.requested:
@@ -2880,7 +2891,7 @@ class Lobby(TourneyMixin):
             c.shop_msg = msg
         rv = self.rival_client(c)
         self.shop_send(c, seq if op != SH_LOOK else (c.shop_seq or 0), sh.lines(acc, c.shop_msg)
-                       + sh.rival_lines(acc, rv.ladder_id if rv is not None else None)
+                       + sh.rival_lines(acc, rv.ladder_id if rv is not None else None) + sh.invite_lines(acc)
                        + (sh.watch_lines(self.watched_accounts(c)) if rv is None else []))
 
     def watched_accounts(self, c):
@@ -5799,6 +5810,7 @@ def main():
     ap.add_argument("--live-api", default=live_mod.MTX_API if live_mod is not None else "off",
                     help="live streams (/live): MediaMTX's control API (deploy_live.sh); off: no /live watcher")
     ap.add_argument("--replays-dir", default="", help="replays: the folder of the games' uploaded replays (replays.py; empty: no replays)")
+    ap.add_argument("--club-invite-secret", default="", help="a file with the secret (hex) shared with alta.py: members can make invitation links")
     ap.add_argument("--shop-dir", default="", help="SotoCoins shop: catalog.json, items/, thumbs/, wanted.txt (default: shop beside --ladder-db; tools/shop)")
     ap.add_argument("--coins-give", nargs=2, metavar=("NAME", "COINS"), help="SotoCoins: give (negative: take) coins to an account, and exit")
     ap.add_argument("--coins-ledger", metavar="NAME", help="SotoCoins: an account's balance and its last movements, and exit")
@@ -5891,6 +5903,9 @@ def main():
         for sub in ("items", "thumbs"):
             os.makedirs(os.path.join(lobby.shop_dir, sub), exist_ok=True)
         lobby.shop = shop_mod.Shop(ladder.db, lobby.shop_dir, log=lobby.say)
+        if o.club_invite_secret:
+            with open(o.club_invite_secret) as f:
+                lobby.club_secret = bytes.fromhex(f.read().strip())
         lobby.say("shop: SotoCoins on (%s)" % lobby.shop_dir)
     lobby.replays = None
     if o.replays_dir and replays_mod is not None:      # (2026-12-05) every online fight's replay

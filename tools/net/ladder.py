@@ -60,6 +60,8 @@ PLACEMENT_GAMES = 10
 RANK_BASE, RANK_STEP, RANK_HYSTERESIS = 1050.0, 50.0, 25.0
 MAESTRO_AT = 1950.0
 GRAN_MAESTRO_AT = 2100.0
+CLUB_CODE_MIN = 24                 # (2026-12-10) a member's link code (shop.py club_code: 29 base32 letters); the admin's are 8
+CLUB_JOIN_GRACE = 30 * 86400.0     # a link opened in time still links the guest's account this long after it expired (installing)
 T_NONE, T_PLACEMENT, T_FIRST, T_LAST_DIV, T_MAESTRO, T_GRAN_MAESTRO, T_LEYENDA = 0, 1, 2, 19, 20, 21, 22
 RANK_NAMES = ("Hierro", "Bronce", "Plata", "Oro", "Platino", "Diamante")
 VARIETY = ((14, 3), (17, 5), (20, 8), (21, 10))
@@ -248,6 +250,8 @@ CREATE TABLE IF NOT EXISTS players (
     rating REAL NOT NULL, rd REAL NOT NULL, vol REAL NOT NULL,
     wins INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, banned INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS invites (code TEXT PRIMARY KEY, name TEXT NOT NULL, created REAL NOT NULL, used_by BLOB);
+CREATE TABLE IF NOT EXISTS club_invites (code TEXT PRIMARY KEY, inviter BLOB NOT NULL, inviter_name TEXT NOT NULL,
+    created REAL NOT NULL, expires REAL NOT NULL, account BLOB, joined REAL, rewarded REAL, told INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sets (
     id INTEGER PRIMARY KEY, season INTEGER NOT NULL, p1 BLOB NOT NULL, p2 BLOB NOT NULL,
     opened REAL NOT NULL, closed REAL, state TEXT NOT NULL DEFAULT 'open',
@@ -400,22 +404,31 @@ class Ladder:
                 self.db.execute("INSERT OR REPLACE INTO aliases (id, key, account, created) VALUES (?, ?, ?, ?)", (pid, key, mine, self.now()))
                 acc = mine
             else:
-                inv = None
-                if invite:
+                inv = club = None
+                if invite and len(invite) >= CLUB_CODE_MIN:
+                    # (2026-12-10) a member's invitation link (shop.py invite_issue): the new account is linked to the member
+                    # (the reward); an old or unknown one is only ignored (the guest still plays)
+                    row = self.db.execute("SELECT code FROM club_invites WHERE code = ? AND account IS NULL AND expires > ?",
+                                          (invite.upper(), self.now() - CLUB_JOIN_GRACE)).fetchone()
+                    club, invite = (row[0] if row else None), None
+                if club is not None or (invite is None and self.open_signup):
+                    nm = self.free_variant(clean_name(name) or "Player")
+                elif invite:
                     inv = self.db.execute("SELECT name FROM invites WHERE code = ? AND used_by IS NULL", (invite,)).fetchone()
                     if inv is None:
                         return None, "invalid invitation"
                     nm = inv[0]
-                elif not self.open_signup:
-                    return None, "not invited"
                 else:
-                    nm = self.free_variant(clean_name(name) or "Player")
+                    return None, "not invited"
                 if self.db.execute("SELECT 1 FROM players WHERE name = ?", (nm,)).fetchone():
                     return None, "name taken"
                 self.db.execute("INSERT INTO players (id, key, name, rating, rd, vol, created, machine, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                 (pid, key, nm, RATING0, RD0, VOL0, self.now(), machine, T_PLACEMENT))
                 if inv is not None:
                     self.db.execute("UPDATE invites SET used_by = ? WHERE code = ?", (pid, invite))
+                if club is not None:
+                    self.db.execute("UPDATE club_invites SET account = ?, joined = ? WHERE code = ?", (pid, self.now(), club))
+                    self.club_joined = (pid, club)
                 acc = pid
         row = self.db.execute("SELECT name, banned FROM players WHERE id = ?", (acc,)).fetchone()
         if row[1]:

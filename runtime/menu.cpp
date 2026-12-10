@@ -1891,6 +1891,9 @@ static void sec_online(void) {
         ImGui::SameLine();
         if (ImGui::Button("Moneymatch: how it works##gdmm")) { menu_guide_open(1); set_open(0); }
         ImGui::SameLine(); ImGui::TextDisabled("(the moneymatch one shows in the Ranked Room)");
+        if (ImGui::Button("Invite a friend to the club (+500 SotoCoins each)##invite")) { menu_guide_open(3); set_open(0); }      /* (2026-12-10) the invite panel */
+        ImGui::SameLine();
+        if (ImGui::Button("Invitations: how it works##gdinv")) { menu_guide_open(2); set_open(0); }
     }
     if (menu_online_mode_closed()) {      /* (2026-12-06) the Online mode is closed: rivals are found in the Ranked Room */
         ImGui::Separator();
@@ -5606,7 +5609,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     if (g_open) capture_tick(down);
     for (LONG t = InterlockedExchange(&g_toggle_req, 0); t > 0; t--) set_open(!g_open);
     MFS("open_close");
-    int rs_took = !osk_active() && replay_screen_tick(b, down);      /* (2026-12-05) the Replays screen / a replay's bar */
+    int rs_took = !osk_active() && !guide_on() && !guide_asked() && replay_screen_tick(b, down);      /* (a guide / the invite panel over the shop: theirs) */      /* (2026-12-05) the Replays screen / a replay's bar */
     MFS("replay_tick");
     if (!osk_active() && !rs_took) hall_screen_tick(b, down);
     MFS("hall_tick");
@@ -5625,9 +5628,9 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
 #ifdef _WIN32
     /* (2026-12-06, Chino) the full-screen pages draw by themselves: the Tournament screen was skipped here (a black screen) for
      * a player in no Ranked Room, whose hall HUD did not keep the frame on */
-    if (!g_open && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !rr_card_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
+    if (!g_open && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
 #else
-    if (!g_open && !osk_active() && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !rr_card_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
+    if (!g_open && !osk_active() && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
 #endif
     if (!g_im_ready) im_init(height);
     ImGuiIO &io = ImGui::GetIO();
