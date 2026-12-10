@@ -74,14 +74,14 @@ class ClubTest(unittest.TestCase):
         code, why = self.shop.invite_issue(self.a, SECRET)
         self.assertIsNone(why)
         self.assertLessEqual(len(code), 40)                                      # (the game's ladder_invite)
-        self.assertIn("dia", self.shop.invite_issue(self.a, SECRET)[1])          # (one a day)
-        for _ in range(2):
+        for _ in range(S.INV_DAILY - 1):
+            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])
+        self.assertIn("Hoy ya creaste", self.shop.invite_issue(self.a, SECRET)[1])      # (INV_DAILY a day)
+        for _ in range(S.INV_OPEN_MAX - S.INV_DAILY):
             self.clock.t += S.DAY + 1
             self.games(self.a, 1)                                                # (still playing every day)
             self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])
-        self.clock.t += S.DAY + 1
-        self.games(self.a, 1)
-        self.assertIn("sin usar", self.shop.invite_issue(self.a, SECRET)[1])     # (3 open at most)
+        self.assertIn("sin usar", self.shop.invite_issue(self.a, SECRET)[1])     # (INV_OPEN_MAX open at most)
         # alta.py checks the code with the same secret and the inviter's name
         exp = AL.club_check(SECRET, code, "Ana")
         self.assertEqual(exp, int(T0 + S.INV_TTL_DAYS * S.DAY))
@@ -91,7 +91,7 @@ class ClubTest(unittest.TestCase):
         self.assertIsNone(AL.club_check(SECRET, code[:9] + ("A" if code[9] != "A" else "B") + code[10:], "Ana"))
         lines = self.shop.invite_lines(self.a)
         self.assertTrue(lines[0].startswith("ivp 1 "))
-        self.assertEqual(sum(1 for l in lines if l.startswith("ivl 0 ")), 3)
+        self.assertEqual(sum(1 for l in lines if l.startswith("ivl 0 ")), S.INV_OPEN_MAX)
         self.assertIn("unirse/" + code + "?de=Ana", "\n".join(lines))
 
     def test_guest_joins_and_both_get_coins(self):

@@ -66,8 +66,8 @@ CHALLENGE_MAX_S = 2 * 3600.0      # a held moneymatch not finished by then: both
 INV_MIN_GAMES = 10                # who can invite: this many counted ranked games,
 INV_AGE_DAYS = 7                  # the first of them this many days ago,
 INV_ACTIVE_DAYS = 5               # ranked games on this many different days of the last 7 ("1 semana jugando seguido"),
-INV_OPEN_MAX = 3                  # links not used yet at most,
-INV_DAILY = 1                     # new links a day at most
+INV_OPEN_MAX = 5                  # links not used yet at most,
+INV_DAILY = 3                     # new links a day at most
 INV_TTL_DAYS = 7                  # a link opens for this many days
 INV_GUEST_GAMES = 10              # the guest's counted ranked games that pay the reward
 INV_REWARD = 500                  # coins for the member who invited
@@ -800,7 +800,7 @@ class Shop:
             return None, "Ya tienes %d enlaces sin usar: espera a que tus amigos entren." % INV_OPEN_MAX
         n_day = self.db.execute("SELECT COUNT(*) FROM club_invites WHERE inviter = ? AND created > ?", (acc, t - DAY)).fetchone()[0]
         if n_day >= INV_DAILY:
-            return None, "Solo puedes crear %d enlace al dia." % INV_DAILY
+            return None, "Hoy ya creaste %d enlaces: manana puedes crear mas." % INV_DAILY
         name = self.db.execute("SELECT name FROM players WHERE id = ?", (acc,)).fetchone()[0]
         exp = int(t + INV_TTL_DAYS * DAY)
         code = club_code(secret, name, exp)
