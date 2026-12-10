@@ -116,7 +116,10 @@ static volatile LONG g_rs_open;                         /* (2026-12-05) the Repl
 extern "C" int rpl_play_paused(void);                   /* (replay.c) a replay paused: the redraw thread keeps the bar (its keys) alive */
 extern "C" int rpl_play_active(void);                   /* (replay.c) 2: a replay plays */
 static void rs_show(int on, const char *why);
-extern "C" int menu_input_blocked(void) { return g_enabled > 0 && (g_open || g_guard || g_hall_open || g_room_open || g_t_open || g_rs_open); }
+static int guide_on(void);                               /* (2026-12-10) shop_intro.inc: a guide is up */
+extern "C" void menu_guide_open(int g);
+static void set_open(int on);
+extern "C" int menu_input_blocked(void) { return g_enabled > 0 && (g_open || g_guard || g_hall_open || g_room_open || g_t_open || g_rs_open || guide_on()); }
 extern "C" int menu_hall_screen_open(void) { return g_enabled > 0 && g_hall_open; }
 /* (2026-12-08, lobby 3.4, owner: "a chat in the Ranked Room") T (keyboard) asks to write a message; the right stick opens
  * the quick messages (hall_screen_tick) */
@@ -1880,6 +1883,10 @@ static void sec_online(void) {
             printf("menu: skins %s\n", sk ? "on" : "off"); fflush(stdout);
         }
         help("Off = every fighter in its normal colours in your game, yours and your rivals' (they still see their own skins). The shop still works.");
+        if (ImGui::Button("SotoCoins & shop: how it works##gdshop")) { menu_guide_open(0); set_open(0); }
+        ImGui::SameLine();
+        if (ImGui::Button("Moneymatch: how it works##gdmm")) { menu_guide_open(1); set_open(0); }
+        ImGui::SameLine(); ImGui::TextDisabled("(the moneymatch one shows in the Ranked Room)");
     }
     if (menu_online_mode_closed()) {      /* (2026-12-06) the Online mode is closed: rivals are found in the Ranked Room */
         ImGui::Separator();
@@ -3145,7 +3152,9 @@ static void chat_type_start(void) {
     if (t) CloseHandle(t); else InterlockedExchange(&g_chat_osk, 0);
     printf("menu: hall screen: writing a chat message%c", 10); fflush(stdout);
 }
+static int shop_intro_tick(uint64_t down);              /* (2026-12-10) shop_intro.inc: the SotoCoins / moneymatch guides */
 static void hall_screen_tick(uint64_t b, uint64_t down) {
+    if (shop_intro_tick(down)) return;
     NetHall h; net_hall_get(&h);
     room_page_tick(&h, b, down);
     if (g_room_open) return;
@@ -4790,6 +4799,8 @@ static void draw_rr_hint(void) {
     hs_button(dl, f, t2, &x, y, "Y", hold);
 }
 #include "replay_screen.inc"                   /* (2026-12-05) the Replays screen and the bar of a replay playing (every platform) */
+#include "shop_intro.inc"                      /* (2026-12-10) the first-time guides: SotoCoins and the shop, the moneymatch */
+static int guide_on(void) { return g_gd_open >= 0; }
 #ifdef _WIN32
 /* (fork, 2026-11-01) a newer version found while playing: "Play SSBU.bat" (run.py update_watch) asks GitHub every 10 minutes
  * and writes SSBU_UPDATE_FLAG (the new commit's first 7 characters). Here: a message (again every 20 minutes) and, at the top
@@ -5631,6 +5642,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     draw_tourney_screen(); MFS("tourney_screen");
     draw_room_page(); MFS("room_page");
     draw_replay_screen(); MFS("replay_screen");
+    draw_shop_intro(); MFS("guides");
     if (S.stats) draw_stats();
     MFS("stats");
     draw_left_warning(); MFS("left_warning");            /* (2026-12-09) over the screens above */
