@@ -1039,7 +1039,7 @@ function Ensure-Access {
         $f.Text = 'Latam Smash Club - access'; $f.FormBorderStyle = 'FixedDialog'; $f.StartPosition = 'CenterParent'
         $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ClientSize = New-Object System.Drawing.Size((S 420), (S 190))
         $l = New-Object System.Windows.Forms.Label
-        $l.Text = "The game downloads from the group's private server.`nType the user and password the admin gave you (once only)."
+        $l.Text = "The game downloads from the group's private server.`nType the user and password from your invitation page (or the admin's), once only."
         $l.SetBounds((S 12), (S 10), (S 400), (S 40))
         $lu = New-Object System.Windows.Forms.Label; $lu.Text = 'User'; $lu.SetBounds((S 12), (S 60), (S 90), (S 22))
         $tu = New-Object System.Windows.Forms.TextBox; $tu.SetBounds((S 110), (S 58), (S 290), (S 24))
