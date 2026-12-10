@@ -301,7 +301,7 @@ Graphics: Quality profile low, or Resolution scale 0.75, or Console mode handhel
 Controls > Test controllers shows what it sends. A GameCube adapter needs the WinUSB driver and must not be open in another program. In controllers.ini a device can be ignored by its id.
 
 # The game froze or crashed
-The game writes ssbu_native_freeze.txt (a frozen game) or ssbu_native_crash.txt next to the game (Open game folder on the Home page) and its log into the Logs folder. Attach them (check them for your user name first) to a report on the project's Discord or GitHub.
+The game writes ssbu_native_freeze.txt (a frozen game) or ssbu_native_crash.txt next to the game (Open game folder on the Home page) and its log into the Logs folder. Attach them (check them for your user name first) to a report on the project's Discord.
 
 # "Not enough space" while installing
 Choose another Install location in the installer window (another drive). It is remembered.
@@ -1304,7 +1304,7 @@ $bReport.Add_Click({
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 })
 $trRow.Controls.Add($bReport); [void]$repCard.Controls.Add($trRow)
-$repHelp = New-Label 'Makes ssbu_report_<date>.zip on your desktop: the last game logs, freeze and crash reports, your settings and a short system summary (Windows, CPU, RAM, GPU and driver, monitor). Your Windows user name is replaced by <user>. Attach it to a report on the project''s Discord or GitHub.' $null $cDim
+$repHelp = New-Label 'Makes ssbu_report_<date>.zip on your desktop: the last game logs, freeze and crash reports, your settings and a short system summary (Windows, CPU, RAM, GPU and driver, monitor). Your Windows user name is replaced by <user>. Attach it to a report on the project''s Discord.' $null $cDim
 $repHelp.MaximumSize = New-Object System.Drawing.Size((S 620), 0); [void]$repCard.Controls.Add($repHelp)
 $chkHitch = New-Object System.Windows.Forms.CheckBox
 $chkHitch.Text = 'Hitch log: record late frames (over 20 ms) in the next game started with PLAY'; $chkHitch.AutoSize = $true; $chkHitch.ForeColor = $cFg

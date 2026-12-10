@@ -4654,7 +4654,7 @@ static void about_update_ui(void);                         /* (below: Check for 
 #endif
 #ifdef __linux__
 /* (2026-11-08, owner: "pon ese dropdown en linux tambien": a friend on Linux had no way to choose staging) F1 > About >
- * Version to follow on Linux: play.sh (scripts/run.py) passes GitHub's branches (SSBU_BRANCHES, from git ls-remote) and the
+ * Version to follow on Linux: play.sh (scripts/run.py) passes the server's branches (SSBU_BRANCHES, from git ls-remote) and the
  * clone's own (SSBU_UPDATE_BRANCH); a choice is written to <repo>/update_channel.txt and the next ./play.sh switches the
  * clone to it and builds the game program again (run.py linux_update). Choosing the branch it is on again cancels. */
 #include <ctype.h>
@@ -4802,7 +4802,7 @@ static void draw_rr_hint(void) {
 #include "shop_intro.inc"                      /* (2026-12-10) the first-time guides: SotoCoins and the shop, the moneymatch */
 static int guide_on(void) { return g_gd_open >= 0; }
 #ifdef _WIN32
-/* (fork, 2026-11-01) a newer version found while playing: "Play SSBU.bat" (run.py update_watch) asks GitHub every 10 minutes
+/* (fork, 2026-11-01) a newer version found while playing: "Play SSBU.bat" (run.py update_watch) asks the project server every 10 minutes
  * and writes SSBU_UPDATE_FLAG (the new commit's first 7 characters). Here: a message (again every 20 minutes) and, at the top
  * of F1, "Update and restart": the launcher (SSBU_UPDATE_CMD) starts in a new window, waits for this game to close
  * (SSBU_UPDATE_WAIT_PID), installs the update (auto_update) and opens the game again. Nothing without the variables (a git
@@ -4868,7 +4868,7 @@ static void firewall_notice(void) {
 #endif
 }
 static void update_and_restart(void);
-/* (2026-11-02) F1 > About > "Check for updates": GitHub's newest commit of the project (the repository "Play SSBU.bat"
+/* (2026-11-02) F1 > About > "Check for updates": the project server's newest commit of the project (the repository "Play SSBU.bat"
  * updates from) asked NOW, on a thread of its own (winhttp.dll loaded when pressed: no new link library), and compared with
  * this copy's (SSBU_UPDATE_HAVE, run.py: the installed commit, or the git checkout's HEAD). A newer one is written to
  * SSBU_UPDATE_FLAG, so "Update and restart" appears at once (update_check). */
@@ -4883,18 +4883,36 @@ static volatile LONG g_chk_state;                          /* 0 never, 1 asking,
 static char g_chk_latest[16];
 static char g_chk_rt[8], g_chk_rt_have[8];                 /* (2026-11-03) the published game program's commit, this exe's */
 static volatile LONG g_chk_exe_old;                         /* 1: this game program is not the published one */
-/* GET https://<host><path> into buf (at most cap - 1 bytes, NUL-ended); the bytes read */
-static DWORD wh_get(HMODULE w, const wchar_t *host, const wchar_t *path, const wchar_t *hdr, char *buf, DWORD cap) {
+typedef BOOL (WINAPI *WhQuery)(void *, DWORD, LPCWSTR, LPVOID, LPDWORD, LPDWORD);
+/* (2026-12-10, owner) the project moved from GitHub to a private Git server (Gitea on the owner's mini PC): nothing there
+ * answers without this copy's read-only token. run.py passes the server (SSBU_UPDATE_SERVER, host:port) and the token
+ * (SSBU_UPDATE_TOKEN, from <repo>\config\acceso.json: scripts/acceso.py). */
+#define UPD_SERVER_DEFAULT "elvergalarga.tailea9178.ts.net:10000"
+#define UPD_REPO_API L"/api/v1/repos/Rsoto95/latam-smash-club"
+/* GET https://<the project server><path> into buf (at most cap - 1 bytes, NUL-ended); the bytes read, 0 unless HTTP 200 */
+static DWORD wh_get(HMODULE w, const wchar_t *path, char *buf, DWORD cap) {
     WhOpen open_ = (WhOpen)GetProcAddress(w, "WinHttpOpen"); WhConnect conn = (WhConnect)GetProcAddress(w, "WinHttpConnect");
     WhOpenRequest req = (WhOpenRequest)GetProcAddress(w, "WinHttpOpenRequest"); WhSend send_ = (WhSend)GetProcAddress(w, "WinHttpSendRequest");
     WhReceive recv_ = (WhReceive)GetProcAddress(w, "WinHttpReceiveResponse"); WhRead read_ = (WhRead)GetProcAddress(w, "WinHttpReadData");
-    WhClose close_ = (WhClose)GetProcAddress(w, "WinHttpCloseHandle");
+    WhClose close_ = (WhClose)GetProcAddress(w, "WinHttpCloseHandle"); WhQuery query_ = (WhQuery)GetProcAddress(w, "WinHttpQueryHeaders");
     DWORD got = 0;
-    if (!(open_ && conn && req && send_ && recv_ && read_ && close_) || cap < 2) return 0;
+    if (!(open_ && conn && req && send_ && recv_ && read_ && close_ && query_) || cap < 2) return 0;
+    buf[0] = 0;
+    char srv[256]; const char *e = getenv("SSBU_UPDATE_SERVER");
+    snprintf(srv, sizeof srv, "%s", e && *e ? e : UPD_SERVER_DEFAULT);
+    int port = 443; char *colon = strrchr(srv, ':');
+    if (colon) { port = atoi(colon + 1); *colon = 0; if (port <= 0 || port > 65535) port = 443; }
+    wchar_t host[256], hdr[400];
+    swprintf(host, 256, L"%hs", srv);
+    const char *tok = getenv("SSBU_UPDATE_TOKEN");
+    if (tok && *tok && strlen(tok) < 80) swprintf(hdr, 400, L"Accept: application/json\r\nAuthorization: token %hs\r\n", tok);
+    else swprintf(hdr, 400, L"Accept: application/json\r\n");
     void *s = open_(L"ssbu-recomp", 0 /* default proxy */, NULL, NULL, 0);
-    void *c = s ? conn(s, host, 443, 0) : NULL;
+    void *c = s ? conn(s, host, (WORD)port, 0) : NULL;
     void *r = c ? req(c, L"GET", path, NULL, NULL, NULL, 0x00800000 /* WINHTTP_FLAG_SECURE */) : NULL;
-    if (r && send_(r, hdr, hdr ? (DWORD)-1 : 0, NULL, 0, 0, 0) && recv_(r, NULL)) {
+    DWORD status = 0, sl = sizeof status;
+    if (r && send_(r, hdr, (DWORD)-1, NULL, 0, 0, 0) && recv_(r, NULL) &&
+        query_(r, 19 | 0x20000000 /* WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER */, NULL, &status, &sl, NULL) && status == 200) {
         DWORD n = 0;
         while (got < cap - 1 && read_(r, buf + got, cap - 1 - got, &n) && n) got += n;
     }
@@ -4905,7 +4923,7 @@ static DWORD wh_get(HMODULE w, const wchar_t *host, const wchar_t *path, const w
     return got;
 }
 /* (2026-11-03) the update channel: the branch this copy follows (run.py SSBU_UPDATE_BRANCH: main, or staging when
- * <repo>\update_channel.txt says so: test versions for the friends who help test). The check asks GitHub for that branch. */
+ * <repo>\update_channel.txt says so: test versions for the friends who help test). The check asks the server for that branch. */
 static char g_chk_branch[128] = "main";
 static const char *upd_branch(void) { const char *b = getenv("SSBU_UPDATE_BRANCH"); return b && *b ? b : "main"; }
 static int upd_repo_is_git(void) {
@@ -4933,28 +4951,27 @@ static void upd_set_channel(const char *branch) {        /* written for run.py /
     _putenv_s("SSBU_UPDATE_BRANCH", branch);
     printf("menu: update channel: %s%s (%s)\n", branch, test ? " (TEST versions)" : " (normal)", d && *d ? d : "no folder known"); fflush(stdout);
 }
-/* (2026-11-05) the repository's branches, asked from GitHub on a thread when F1 > About first shows the list (or Refresh) */
+/* (2026-11-05) the repository's branches, asked from the server on a thread when F1 > About first shows the list (or Refresh) */
 #define UPD_NB 48
 static char g_br[UPD_NB][128]; static volatile LONG g_br_n, g_br_state;   /* state: 0 never, 1 asking, 2 done, 3 failed */
 static DWORD WINAPI branches_thread(LPVOID unused) {
     (void)unused;
     static char js[96 * 1024];
     HMODULE w = LoadLibraryW(L"winhttp.dll");
-    DWORD n = w ? wh_get(w, L"api.github.com", L"/repos/Rsoto95/latam-smash-club/branches?per_page=100", L"Accept: application/vnd.github+json\r\n", js, sizeof js) : 0;
+    DWORD n = w ? wh_get(w, UPD_REPO_API L"/git/refs/heads", js, sizeof js) : 0;
     int k = 0;
-    if (n) {
+    if (n) {                                    /* [{"ref":"refs/heads/<name>", ...}, ...] */
         const char *q = js;
-        while (k < UPD_NB && (q = strstr(q, "\"name\"")) != NULL) {
-            q += 6; while (*q == ' ' || *q == ':') q++;
-            if (*q != '"') continue;
-            q++; const char *e = strchr(q, '"'); if (!e) break;
+        while (k < UPD_NB && (q = strstr(q, "\"refs/heads/")) != NULL) {
+            q += 12;
+            const char *e = strchr(q, '"'); if (!e) break;
             char b[128]; size_t len = (size_t)(e - q); if (len >= sizeof b) { q = e; continue; }
             memcpy(b, q, len); b[len] = 0; q = e + 1;
             if (upd_branch_ok(b)) snprintf(g_br[k++], sizeof g_br[0], "%s", b);
         }
     }
     InterlockedExchange(&g_br_n, k);
-    printf("menu: branches on GitHub: %d%s\n", k, n ? "" : " (GitHub could not be asked)"); fflush(stdout);
+    printf("menu: branches on the project server: %d%s\n", k, n ? "" : " (the server could not be asked)"); fflush(stdout);
     InterlockedExchange(&g_br_state, k ? 2 : 3);
     return 0;
 }
@@ -4967,16 +4984,20 @@ static DWORD WINAPI update_ask_thread(LPVOID unused) {
     char got[64] = ""; DWORD n = 0;
     HMODULE w = LoadLibraryW(L"winhttp.dll");
     wchar_t path[300], ipath[300];
-    swprintf(path, 300, L"/repos/Rsoto95/latam-smash-club/commits/%hs", g_chk_branch);
-    swprintf(ipath, 300, L"/Rsoto95/latam-smash-club/%hs/scripts/install.py", g_chk_branch);
-    if (w) n = wh_get(w, L"api.github.com", path, L"Accept: application/vnd.github.sha\r\n", got, sizeof got);
+    static char bj[16 * 1024];
+    swprintf(path, 300, UPD_REPO_API L"/branches/%hs", g_chk_branch);
+    swprintf(ipath, 300, UPD_REPO_API L"/raw/scripts/install.py?ref=%hs", g_chk_branch);
+    if (w && wh_get(w, path, bj, sizeof bj)) {   /* {"name":"<branch>","commit":{"id":"<40 hex>",...}...} */
+        const char *q = strstr(bj, "\"commit\""), *id = q ? strstr(q, "\"id\"") : NULL;
+        if (id && (id = strchr(id + 4, '"')) != NULL) { snprintf(got, sizeof got, "%.40s", id + 1); n = (DWORD)strlen(got); }
+    }
     /* (2026-11-03) the game program too: the release the newest install.py names (runtime-<commit>) against this exe's version
      * ("<date>.<time>-<commit>"). A friend's code was the newest while the program was the old one, and this said "latest". */
     InterlockedExchange(&g_chk_exe_old, 0);
     {   static char inst[96 * 1024];
         const char *v = ssbu_version(), *dash = v ? strrchr(v, '-') : NULL;
         snprintf(g_chk_rt_have, sizeof g_chk_rt_have, "%.7s", dash ? dash + 1 : "");
-        DWORD k = w ? wh_get(w, L"raw.githubusercontent.com", ipath, NULL, inst, sizeof inst) : 0;
+        DWORD k = w ? wh_get(w, ipath, inst, sizeof inst) : 0;
         const char *m = k ? strstr(inst, "/releases/download/runtime-") : NULL;
         g_chk_rt[0] = 0;
         if (m) {
@@ -4985,23 +5006,23 @@ static DWORD WINAPI update_ask_thread(LPVOID unused) {
             if (hex) snprintf(g_chk_rt, sizeof g_chk_rt, "%.7s", m);
         }
         if (g_chk_rt[0] && g_chk_rt_have[0] && _strnicmp(g_chk_rt, g_chk_rt_have, 7)) InterlockedExchange(&g_chk_exe_old, 1);
-        if (g_chk_rt[0]) {                                  /* (2026-11-05) the Online button's gate: only from an answer GitHub gave */
+        if (g_chk_rt[0]) {                                  /* (2026-11-05) the Online button's gate: only from an answer the server gave */
             void ver_result(int old); ver_result(g_chk_exe_old != 0);
         }
     }
     int ok = n >= 40; for (int i = 0; i < 40 && ok; i++) ok = isxdigit((unsigned char)got[i]);
-    if (!ok) { printf("menu: check for updates: GitHub could not be asked\n"); fflush(stdout); InterlockedExchange(&g_chk_state, 4); return 0; }
+    if (!ok) { printf("menu: check for updates: the project server could not be asked\n"); fflush(stdout); InterlockedExchange(&g_chk_state, 4); return 0; }
     snprintf(g_chk_latest, sizeof g_chk_latest, "%.7s", got);
     const char *have = getenv("SSBU_UPDATE_HAVE");
     int newer = (have && *have && _strnicmp(have, got, 7) != 0) || g_chk_exe_old;
-    printf("menu: check for updates (branch %s): GitHub has %s, this copy %s; game program published %s, this one %s: %s\n", g_chk_branch, g_chk_latest, have && *have ? have : "(not known)",
+    printf("menu: check for updates (branch %s): the server has %s, this copy %s; game program published %s, this one %s: %s\n", g_chk_branch, g_chk_latest, have && *have ? have : "(not known)",
            g_chk_rt[0] ? g_chk_rt : "?", g_chk_rt_have, newer ? "a NEWER version" : have && *have ? "the newest" : "?"); fflush(stdout);
     if (newer && getenv("SSBU_UPDATE_FLAG")) { FILE *f = fopen(getenv("SSBU_UPDATE_FLAG"), "w"); if (f) { fputs(g_chk_latest, f); fclose(f); } snprintf(g_upd, sizeof g_upd, "%s", g_chk_latest); }
     InterlockedExchange(&g_chk_state, newer ? 3 : 2);
     return 0;
 }
 /* (2026-11-05, owner) the Online button only with the newest game program of the branch this copy follows (the check above,
- * at the start and again at every online login). GitHub not reachable: never blocked. SSBU_VERSION_CHECK=0: no gate. */
+ * at the start and again at every online login). The server not reachable: never blocked. SSBU_VERSION_CHECK=0: no gate. */
 static volatile LONG g_ver_old, g_ver_asked, g_ver_again, g_ver_block, g_ver_logins;   /* block: the gate in use, changed only at a login (never in the middle of an arena) */
 static ULONGLONG g_ver_told;
 void ver_result(int old) {
@@ -5011,7 +5032,7 @@ void ver_result(int old) {
 static int ver_gate_off(void) { static int off = -1; if (off < 0) { const char *e = getenv("SSBU_VERSION_CHECK"); off = e && e[0] == '0';
     if (off) { printf("menu: version check off (SSBU_VERSION_CHECK=0)\n"); fflush(stdout); } } return off; }
 /* (2026-12-06, owner) the Ranked Room opens only with the newest game program of this copy's branch (the same check;
- * GitHub not reachable or not answered yet: open). SSBU_VERSION_CHECK=0: no gate. */
+ * the server not reachable or not answered yet: open). SSBU_VERSION_CHECK=0: no gate. */
 int ver_rr_blocked(void) {
     if (ver_gate_off() || !g_ver_old) return 0;
     popup_for("UPDATE THE GAME TO ENTER THE RANKED ROOM", getenv("SSBU_UPDATE_CMD")
@@ -5041,7 +5062,7 @@ extern "C" int menu_online_blocked(void) {
     }
     return 1;
 }
-extern "C" void menu_online_entered(void) {           /* an online login: the newest answer becomes the gate, and GitHub is asked again */
+extern "C" void menu_online_entered(void) {           /* an online login: the newest answer becomes the gate, and the server is asked again */
     InterlockedIncrement(&g_ver_logins); InterlockedExchange(&g_ver_block, g_ver_old); InterlockedExchange(&g_ver_again, 1);
 }
 static void upd_start_check(const char *branch);
@@ -5080,8 +5101,8 @@ static void about_update_ui(void) {
                 if (!strcmp(g_br[i], "main")) continue;
                 if (ImGui::Selectable(g_br[i], !strcmp(g_br[i], cur)) && strcmp(g_br[i], cur)) snprintf(g_stg_want, sizeof g_stg_want, "%s", g_br[i]);
             }
-            if (g_br_state == 1) ImGui::TextDisabled("asking GitHub for the branches...");
-            else if (g_br_state == 3) ImGui::TextDisabled("GitHub could not be asked");
+            if (g_br_state == 1) ImGui::TextDisabled("asking the server for the branches...");
+            else if (g_br_state == 3) ImGui::TextDisabled("the server could not be asked");
             ImGui::EndCombo();
         }
         if (g_stg_want[0] && !ImGui::IsPopupOpen("TEST VERSION##branch")) ImGui::OpenPopup("TEST VERSION##branch");
@@ -5118,7 +5139,7 @@ static void about_update_ui(void) {
     if (test) ImGui::TextDisabled("After choosing a version: \"Update and restart\" below installs it.");
     const char *have = getenv("SSBU_UPDATE_HAVE");
     if (st == 2 && have && *have) ImGui::TextColored(ImVec4(0.45f, 0.9f, 0.45f, 1), "You have the latest version (%s).", g_chk_latest);
-    else if (st == 2) ImGui::TextDisabled("The newest on GitHub is %s; this copy's is not known: start the game with \"Play SSBU.bat\".", g_chk_latest);
+    else if (st == 2) ImGui::TextDisabled("The newest on the server is %s; this copy's is not known: start the game with \"Play SSBU.bat\".", g_chk_latest);
     else if (st == 3 && getenv("SSBU_UPDATE_CMD")) {
         if (g_chk_exe_old) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1), "A new game program is out (%s; this one is %s).", g_chk_rt, g_chk_rt_have);
         else ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1), "A new version is ready (%s).", g_chk_latest);
@@ -5132,9 +5153,30 @@ static void about_update_ui(void) {
             ImGui::EndPopup();
         }
     }
-    else if (st == 3) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1), "A new version is on GitHub (%s): close the game and open it with \"Play SSBU.bat\".", g_chk_latest);
-    else if (st == 4) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1), "GitHub could not be asked: check your internet and try again.");
-    else ImGui::TextDisabled("Asks GitHub now whether a newer version of the game is out.");
+    else if (st == 3) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1), "A new version is out (%s): close the game and open it with \"Play SSBU.bat\".", g_chk_latest);
+    else if (st == 4) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1), "The project server could not be asked: check your internet and try again.");
+    else ImGui::TextDisabled("Asks the project server now whether a newer version of the game is out.");
+    /* (2026-12-10, owner: "que estas credenciales les salga solamente a ellos desde el menu f1") this copy's own account on
+     * the project's private server (run.py passes it from <repo>\config\acceso.json): to log in on its web page, download
+     * the game on another PC or give it to the admin. Only this player's: it is kept on this PC only. */
+    ImGui::Separator();
+    const char *au = getenv("SSBU_ACCESS_USER"), *ap = getenv("SSBU_ACCESS_PASSWORD");
+    if (au && *au) {
+        static bool show_pw;
+        ImGui::Text("Your account on the project server: %s", au);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Copy user##acc")) ImGui::SetClipboardText(au);
+        if (ap && *ap) {
+            ImGui::Text("Password: %s", show_pw ? ap : "************");
+            ImGui::SameLine();
+            if (ImGui::SmallButton(show_pw ? "Hide##acc" : "Show##acc")) show_pw = !show_pw;
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Copy password##acc")) ImGui::SetClipboardText(ap);
+        }
+        const char *srv = getenv("SSBU_UPDATE_SERVER");
+        ImGui::TextDisabled("Web page: https://%s  (yours only: do not share it or show it on stream)", srv && *srv ? srv : UPD_SERVER_DEFAULT);
+    } else
+        ImGui::TextDisabled("This copy has no account on the project server yet: if it played online it gets one by itself at the next start of \"Play SSBU.bat\"; if not, ask the admin.");
 }
 static void update_and_restart(void) {
     wchar_t pid[16], *cmd = _wcsdup(_wgetenv(L"SSBU_UPDATE_CMD") ? _wgetenv(L"SSBU_UPDATE_CMD") : L"");

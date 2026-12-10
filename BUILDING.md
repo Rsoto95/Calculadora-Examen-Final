@@ -43,7 +43,7 @@ The rest of this page is the same build done by hand, step by step.
 ## By hand
 
 ```
-git clone https://github.com/Rsoto95/latam-smash-club
+git clone https://<your user>@elvergalarga.tailea9178.ts.net:10000/Rsoto95/latam-smash-club.git   (the private server: the admin gives you a user)
 cd latam-smash-club
 python scripts/setup.py --dump <your dump folder> --suyu <folder> [--llvm ... --sdl3 ... --vulkan-headers ... --glslang ...]
 ```

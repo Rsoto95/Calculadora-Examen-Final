@@ -48,7 +48,7 @@ SYSTEM_DLLS = {'kernel32.dll', 'ntdll.dll', 'user32.dll', 'advapi32.dll', 'ucrtb
 # Opus decoders, built by scripts/ffmpeg/build_ffmpeg_win.sh and packed by scripts/ffmpeg/package_ffmpeg.py (bin/ with the
 # five DLLs, include/ with the headers the runtime is compiled against, COPYING.LGPLv2.1, README.txt).
 FFMPEG_ZIP = 'ssbu-ffmpeg-8.1.3-lgpl-win64.zip'
-FFMPEG_URL = 'https://github.com/Rsoto95/latam-smash-club/releases/download/ffmpeg-8.1.3-lgpl/' + FFMPEG_ZIP
+FFMPEG_URL = 'https://elvergalarga.tailea9178.ts.net:10000/Rsoto95/latam-smash-club/releases/download/ffmpeg-8.1.3-lgpl/' + FFMPEG_ZIP   # (2026-12-10) the project's private server (acceso.py)
 FFMPEG_ZIP_SHA256 = '47f0bb9ec3e1d3095625bb3272e7005d203b33e415d475fe051e9fe66ea69171'
 FFMPEG_DLLS = {     # load order: each one imports only the ones before it and Windows' own DLLs
     'avutil-60.dll': '5e492b29140b9cb5801ba2c0c4a5c6b2f29984638ee488c0c520991ad83f34c6',
@@ -291,9 +291,15 @@ def fetch_ffmpeg(deps_dir=None, force=False, url=FFMPEG_URL, zip_sha256=FFMPEG_Z
             say('FFmpeg (movie fallback): already in %s (checked)' % dest)
             return dest
         say('FFmpeg (movie fallback): downloading %s' % url)
-        req = urllib.request.Request(url, headers={'User-Agent': 'ssbu-recomp-fetch-media'})
-        with urlopen_pinned(req, timeout=180) as r:
-            blob = r.read()
+        if url.startswith('https://elvergalarga.tailea9178.ts.net:10000/'):    # (this copy's token, the server's certificate checked)
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import acceso
+            with acceso.urlopen(url, timeout=180) as r:
+                blob = r.read()
+        else:
+            req = urllib.request.Request(url, headers={'User-Agent': 'ssbu-recomp-fetch-media'})
+            with urlopen_pinned(req, timeout=180) as r:
+                blob = r.read()
         got = sha256_bytes(blob)
         if got != zip_sha256:
             say('FFmpeg: the downloaded package does not match its pinned SHA-256 (got %s); NOT used.' % got)

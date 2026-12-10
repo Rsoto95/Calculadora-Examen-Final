@@ -64,6 +64,7 @@ REPO = os.path.dirname(HERE)
 DEPS = os.path.join(REPO, 'deps')
 sys.path.insert(0, HERE)        # the python.org embeddable package does not put the script's folder on sys.path
 import build_location  # noqa: E402
+import acceso  # noqa: E402  (2026-12-10: the project's private server: its address and this copy's token)
 # The install location: the build folder (dump, work, logs, saves, the .nsz decompression cache). --build-dir, else the one
 # remembered in build_location.txt (the installer window's "Install location"), else <repo>\build. set_build() changes it.
 BUILD = build_location.get()
@@ -95,7 +96,7 @@ TOOLS = {   # checked 2026-10-19: SDL3 and glslang equal GitHub's own asset dige
     # LLVM 9 as a plain zip (no installer: no administrator prompt, and nothing to uninstall when another LLVM is on the
     # PC, which made the official installer fail with "uninstall failed"): the files of the official LLVM-9.0.0-win64.exe
     # (SHA-256 71ed99a6...8863, signed) extracted with 7-Zip, unchanged, only what the build uses (README.txt inside)
-    'llvm': ('https://github.com/Rsoto95/latam-smash-club/releases/download/llvm-9.0.0-portable/llvm-9.0.0-win64-portable.zip',
+    'llvm': (acceso.BASE + '/Rsoto95/latam-smash-club/releases/download/llvm-9.0.0-portable/llvm-9.0.0-win64-portable.zip',
              '0e0c34046589a73efef3e2a4c06335815681afbc7c883b665cdbed98669a22e3', 'llvm', os.path.join('bin', 'clang.exe')),
     # Dear ImGui (MIT), optional: GitHub publishes no digest for tag archives, so this hash is the archive checked on
     # 2026-10-19 (2,021,831 bytes)
@@ -106,7 +107,7 @@ TOOLS = {   # checked 2026-10-19: SDL3 and glslang equal GitHub's own asset dige
 # The prebuilt runtime package of the GitHub Release of this version (scripts/make_release.py): (URL, SHA-256 of the zip).
 # (None, None) until the maintainer has uploaded the package made from this commit and written its hash here; the
 # download is refused when the hash does not match, and setup.py uses the package only with the tree it was built from.
-RUNTIME_RELEASE = ('https://github.com/Rsoto95/latam-smash-club/releases/download/runtime-54a380a/ssbu-runtime-54a380a5d4.zip', 'e29cbf51cdb53932d0866d8f5adf90479ebf5f6ed8d13b25a865ffaa6ec2162d')
+RUNTIME_RELEASE = ('https://elvergalarga.tailea9178.ts.net:10000/Rsoto95/latam-smash-club/releases/download/runtime-54a380a/ssbu-runtime-54a380a5d4.zip', 'e29cbf51cdb53932d0866d8f5adf90479ebf5f6ed8d13b25a865ffaa6ec2162d')
 
 SETUP_STEPS = ['deps', 'stage', 'convert', 'modules', 'tables', 'lift', 'sdk', 'compile', 'nro', 'link', 'check']
 # expected seconds, measured 2026-10-19 on a PC with 12 jobs and 32 threads (compile and nro scale with 12 / jobs)
@@ -648,6 +649,14 @@ def fetch_suyu():
     return dst
 
 
+def download(url, dst):
+    """urlretrieve, with this copy's token and the certificate check when the file is on the project server (acceso.py)"""
+    if not url.startswith(acceso.BASE + '/'):
+        return urllib.request.urlretrieve(url, dst)
+    with acceso.urlopen(url, timeout=600) as r, open(dst, 'wb') as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+
+
 def fetch(name):
     url, sha, folder, probe = TOOLS[name]
     dst = os.path.join(DEPS, folder)
@@ -659,7 +668,7 @@ def fetch(name):
     os.makedirs(DEPS, exist_ok=True)
     arc = os.path.join(DEPS, os.path.basename(url))
     say('   downloading %s' % url)
-    urllib.request.urlretrieve(url, arc)
+    download(url, arc)
     h = hashlib.sha256(open(arc, 'rb').read()).hexdigest()
     if h != sha:
         os.remove(arc)
@@ -706,11 +715,12 @@ def find_runtime(a, why=None):
             os.makedirs(DEPS, exist_ok=True)
             say('   downloading the prebuilt runtime %s' % url)
             try:
-                urllib.request.urlretrieve(url, dst + '.part')
+                download(url, dst + '.part')
             except OSError as e:
                 say('   the prebuilt runtime could not be downloaded (%s): everything is built here instead' % e)
-                why.append('the prebuilt runtime could not be downloaded from GitHub (%s): check the internet connection '
-                           '(or a firewall / antivirus blocking github.com) and press Resume' % e)
+                why.append('the prebuilt runtime could not be downloaded from the project server (%s): check the internet connection '
+                           '(or a firewall / antivirus blocking %s) and that this copy has its access (scripts\\acceso.py), then press Resume'
+                           % (e, acceso.HOST))
                 return None
             got = hashlib.sha256(open(dst + '.part', 'rb').read()).hexdigest()
             if got != sha:

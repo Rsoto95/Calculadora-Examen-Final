@@ -291,14 +291,14 @@ def runtime_mismatch(m):
     rel = _relation(m.get('source_commit'))
     if rel == 'newer':
         what = ('your copy of the project is NEWER than the prebuilt runtime (made from %s), and the newer runtime is not '
-                'published yet. Use the copy of that version (GitHub: Releases), or wait for the next runtime package' % made)
+                'published yet. Use the copy of that version (the project server: Releases), or wait for the next runtime package' % made)
     elif rel in ('older', 'other'):
         what = ('your copy of the project is %s the prebuilt runtime (made from %s). Download the latest ZIP of the project '
-                '(GitHub: Code > Download ZIP), unpack it into a new folder and start "Install SSBU.bat" there'
+                '(the project server: Code > Download ZIP), unpack it into a new folder and start "Install SSBU.bat" there'
                 % ('OLDER than' if rel == 'older' else 'a different version from', made))
     else:
         what = ('your copy of the project is older or newer than the prebuilt runtime (made from %s). Download the latest '
-                'ZIP of the project (GitHub: Code > Download ZIP), unpack it into a NEW folder (not over the old one) and '
+                'ZIP of the project (the project server: Code > Download ZIP), unpack it into a NEW folder (not over the old one) and '
                 'start "Install SSBU.bat" there' % made)
     if m.get('game_data_version') != game_data_version():
         return 'runtime package refused: %s (game-data interface %s, this copy has %d)' % (what, m.get('game_data_version'), game_data_version())

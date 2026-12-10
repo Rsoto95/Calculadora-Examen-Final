@@ -100,3 +100,4 @@ tools/net/arena_notify/baileys_auth*/
 
 # fight analyses (tools/fight_analysis/run_analysis.py)
 /analysis/
+!scripts/certs/letsencrypt_roots.pem

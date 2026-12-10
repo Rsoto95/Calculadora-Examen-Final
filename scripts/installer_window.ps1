@@ -1024,9 +1024,47 @@ function Begin-Job([string]$kind, [bool]$dry) {
     Set-Buttons
 }
 
+# (2026-12-10, owner) the code and the updates are on the project's private server: nothing downloads without this copy's
+# access (config\acceso.json, scripts\acceso.py). A copy that played online gets it by itself (its ladder identity); anyone
+# else types, once, the user and password the admin gave. The password goes to acceso.py in its environment only.
+function Ensure-Access {
+    $ac = Join-Path $repo 'scripts\acceso.py'
+    if (-not (Test-Path -LiteralPath $ac)) { return $true }
+    & $script:py -u $ac 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { return $true }
+    & $script:py -u $ac --alta 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { return $true }
+    while ($true) {
+        $f = New-Object System.Windows.Forms.Form
+        $f.Text = 'Latam Smash Club - access'; $f.FormBorderStyle = 'FixedDialog'; $f.StartPosition = 'CenterParent'
+        $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ClientSize = New-Object System.Drawing.Size((S 420), (S 190))
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = "The game downloads from the group's private server.`nType the user and password the admin gave you (once only)."
+        $l.SetBounds((S 12), (S 10), (S 400), (S 40))
+        $lu = New-Object System.Windows.Forms.Label; $lu.Text = 'User'; $lu.SetBounds((S 12), (S 60), (S 90), (S 22))
+        $tu = New-Object System.Windows.Forms.TextBox; $tu.SetBounds((S 110), (S 58), (S 290), (S 24))
+        $lp = New-Object System.Windows.Forms.Label; $lp.Text = 'Password'; $lp.SetBounds((S 12), (S 95), (S 90), (S 22))
+        $tp = New-Object System.Windows.Forms.TextBox; $tp.UseSystemPasswordChar = $true; $tp.SetBounds((S 110), (S 93), (S 290), (S 24))
+        $ok = New-Object System.Windows.Forms.Button; $ok.Text = 'OK'; $ok.DialogResult = 'OK'; $ok.SetBounds((S 220), (S 140), (S 85), (S 30))
+        $no = New-Object System.Windows.Forms.Button; $no.Text = 'Cancel'; $no.DialogResult = 'Cancel'; $no.SetBounds((S 315), (S 140), (S 85), (S 30))
+        $f.Controls.AddRange(@($l, $lu, $tu, $lp, $tp, $ok, $no)); $f.AcceptButton = $ok; $f.CancelButton = $no
+        $r = $f.ShowDialog($form)
+        $user = $tu.Text.Trim(); $pw = $tp.Text; $f.Dispose()
+        if ($r -ne 'OK') { return $false }
+        if (-not $user -or -not $pw) { continue }
+        $env:SSBU_GIT_PASSWORD = $pw
+        $out = (& $script:py -u $ac --login $user 2>&1 | Out-String)
+        $code = $LASTEXITCODE
+        Remove-Item Env:\SSBU_GIT_PASSWORD -ErrorAction SilentlyContinue
+        if ($code -eq 0) { return $true }
+        [void][System.Windows.Forms.MessageBox]::Show(("Could not log in:`n`n" + $out.Trim()), 'SSBU native - installer', 'OK', 'Warning')
+    }
+}
+
 function Start-Job([string]$kind, [bool]$dry) {
     if (-not $script:py) { return }
     if ($script:running) { return }
+    if (-not $dry -and -not (Ensure-Access)) { Log-Add 'No access to the project server: nothing was started.'; return }
     $cmdArgs = ''
     if ($kind -eq 'install') {
         $b = $script:F['base'].Box.Text.Trim().Trim('"')
@@ -1074,7 +1112,7 @@ function Start-Job([string]$kind, [bool]$dry) {
         $dry = $dry -or $script:cbDry.Checked
     }
     Begin-Job $kind $dry
-    if ($kind -eq 'update') { [void](Add-Step 'update' 'Update from GitHub' 15); [void]$null }
+    if ($kind -eq 'update') { [void](Add-Step 'update' 'Update from the project server' 15); [void]$null }
     Log-Add ('=== {0} {1}: {2} {3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $kind, $script:py, $exeArgs) $false
     Log-Add ('Starting ' + $kind + $(if ($dry) { ' (dry run)' } else { '' }) + ' ...')
     $script:job = New-Object SsbuProc($script:q, $false)

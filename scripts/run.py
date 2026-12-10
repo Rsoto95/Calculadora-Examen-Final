@@ -155,10 +155,10 @@ PLAY_DEFAULTS = {
 
 
 def auto_update(gini):
-    """(fork, 2026-10-30) "Play SSBU.bat" brings the game up to date by itself: when GitHub's main branch has a newer commit
+    """(fork, 2026-10-30) "Play SSBU.bat" brings the game up to date by itself: when the project server's branch has a newer commit
     than the one update.py last installed (build\\update_manifest.json), the installer runs as its Resume does (update.py,
     the new prebuilt runtime, the build steps that changed) and run.py starts again with the new code. True when it ran
-    (the caller starts run.py again). One API call of a few hundred ms when nothing is new; no internet or a GitHub error:
+    (the caller starts run.py again). One API call of a few hundred ms when nothing is new; no internet or a server error:
     the installed game is played. Not in a git checkout (a developer's own copy: update.py by hand), not after a restart
     (SSBU_PLAY_UPDATED), and graphics.ini auto_update = off turns it off. Play SSBU.bat itself is never changed by it while it
     runs: cmd.exe reads a .bat at its byte offset, so a rewritten launcher would run broken lines."""
@@ -170,11 +170,18 @@ def auto_update(gini):
     if update.channel_branch() != update.DEFAULT_BRANCH:
         print('Update channel: STAGING (test versions, they may break). F1 > About > "Back to normal updates" leaves it.')
     have = (update.read_manifest() or {}).get('commit')
-    try:
-        want = update.http('https://api.github.com/repos/%s/commits/%s' % (update.DEFAULT_REPO, update.channel_branch()),
-                           'application/vnd.github.sha', timeout=8).decode().strip()
-    except Exception as e:                            # no internet, GitHub down or its rate limit: play what is installed
+    try:                                              # (2026-12-10) the project's private server: this copy's access first
+        import acceso                                 # (the friends who played online get it by themselves: acceso.alta)
+        if not acceso.ensure():
+            print('Update check skipped: this copy has no access to the project server yet (ask the admin for a user, then\n'
+                  '  python scripts\\acceso.py --login YOUR_USER). Playing the installed version.')
+            return False
+        want = update.remote_sha(update.DEFAULT_REPO, update.channel_branch(), timeout=8) or ''
+    except Exception as e:                            # no internet or the server down: play what is installed
         print('Update check skipped (%s): playing the installed version.' % e)
+        return False
+    if not want:
+        print('Update check skipped (the project server did not answer): playing the installed version.')
         return False
     # the code may be new already ("Update only" in the installer window runs update.py alone) while the prebuilt runtime
     # it names was never downloaded and installed: install.py keeps the package in deps\ once it used it
@@ -199,7 +206,7 @@ def auto_update(gini):
         return False
     print('=' * 78)
     if want != have:
-        print('A new version of the game is on GitHub (%s): installing it before the game starts.' % want[:7])
+        print('A new version of the game is on the project server (%s): installing it before the game starts.' % want[:7])
     else:
         print('The new game program (%s) is not installed yet: installing it before the game starts.' % pending)
     print('This usually takes under a minute (longer when the game itself has to be built again). Do not close this window.')
@@ -261,7 +268,7 @@ def git_head():
 
 def dev_update(gini):
     """(2026-11-02) A git checkout (the developer's own copy) is never updated by itself. With graphics.ini auto_update = ask
-    the game still says when GitHub has a newer version (update_watch) and F1 > "Update and restart" brings it in, only when
+    the game still says when the project server has a newer version (update_watch) and F1 > "Update and restart" brings it in, only when
     pressed: `git pull --ff-only` (refused while tracked files have changes not committed: nothing is touched then) and the
     prebuilt runtime it names (runtime_only_update). True when the code changed (run.py starts again with it)."""
     if not (UPDATE_ASKED and ini_get(gini, 'auto_update') == 'ask'):
@@ -287,7 +294,7 @@ def dev_update(gini):
             print('NOT switched: git checkout %s failed; the copy stays on %s.' % (want, cur))
     rc = subprocess.run(['git', '-C', REPO, 'pull', '--ff-only']).returncode
     if rc:
-        print('NOT updated: git pull --ff-only failed (code %d): this copy has commits GitHub does not have.' % rc)
+        print('NOT updated: git pull --ff-only failed (code %d): this copy has commits the server does not have.' % rc)
         print('=' * 78)
         return False
     changed = git_head() != before
@@ -387,7 +394,7 @@ def linux_source_update(gini):
         print('Update check skipped (%s): playing this version.' % e)
         return False
     print('=' * 78)
-    print('A new version of the game is on GitHub (%s, branch %s): updating before the game starts.' % (remote_commit[:7], branch))
+    print('A new version of the game is on the project server (%s, branch %s): updating before the game starts.' % (remote_commit[:7], branch))
     local_changes = git('status', '--porcelain', '--untracked-files=no').stdout.strip()
     if local_changes:
         print('NOT updated: files of the project have changes that are not committed (commit or stash them first):')
@@ -396,7 +403,7 @@ def linux_source_update(gini):
         return False
     exit_code = subprocess.run(['git', '-C', REPO, 'pull', '--ff-only', 'origin', branch]).returncode
     if exit_code:
-        print('NOT updated: git pull --ff-only failed (code %d): this copy has commits GitHub does not have.' % exit_code)
+        print('NOT updated: git pull --ff-only failed (code %d): this copy has commits the server does not have.' % exit_code)
         print('=' * 78, flush=True)
         return False
     print('Code updated (%s -> %s). Building the game program again (a few minutes; do not close this window).' % (local_commit[:7], git('rev-parse', 'HEAD').stdout.strip()[:7]), flush=True)
@@ -468,7 +475,7 @@ def update_watch_wanted(gini):
 
 
 def update_watch(flag):
-    """(fork, 2026-11-01) While the game runs: GitHub's main branch is asked every 10 minutes (one API call); a commit newer
+    """(fork, 2026-11-01) While the game runs: the project server's branch is asked every 10 minutes (one API call); a commit newer
     than the installed one (build\\update_manifest.json) writes `flag` (its first 7 characters). The game reads that file
     (menu.cpp update_check): a message, and F1 > "Update and restart", which starts this launcher again in a new window
     (SSBU_UPDATE_CMD) and closes the game; auto_update then installs it before the game opens again."""
@@ -480,15 +487,14 @@ def update_watch(flag):
         while True:
             time.sleep(600)
             try:
-                want = update.http('https://api.github.com/repos/%s/commits/%s' % (update.DEFAULT_REPO, update.channel_branch()),
-                                   'application/vnd.github.sha', timeout=8).decode().strip()
-            except Exception:                         # no internet, GitHub down or its rate limit: next time
+                want = update.remote_sha(update.DEFAULT_REPO, update.channel_branch(), timeout=8) or ''
+            except Exception:                         # no internet or the server down: next time
                 continue
             if re.fullmatch(r'[0-9a-f]{40}', want) and want != have:
                 try:
                     with open(flag, 'w') as f:
                         f.write(want[:7])
-                    print('A new version of the game is on GitHub (%s): F1 > "Update and restart" installs it.' % want[:7], flush=True)
+                    print('A new version of the game is on the project server (%s): F1 > "Update and restart" installs it.' % want[:7], flush=True)
                 except OSError:
                     pass
                 return
@@ -920,7 +926,7 @@ def main():
             env['VK_DRIVER_FILES'] = icd
     if a.play and a.linux and os.path.exists(os.path.join(REPO, '.git')):
         # (2026-11-08, owner: "pon ese dropdown en linux tambien") F1 > About > Version to follow on Linux: the branches of
-        # GitHub (git ls-remote, here, so the game needs no web code) and the one this clone is on; a choice is written to
+        # the server (git ls-remote, here, so the game needs no web code) and the one this clone is on; a choice is written to
         # update_channel.txt and linux_update switches to it at the next ./play.sh
         env['SSBU_UPDATE_DIR'] = REPO
         try:
@@ -938,10 +944,20 @@ def main():
         env['SSBU_UPDATE_FLAG'] = flag
         env['SSBU_UPDATE_CMD'] = subprocess.list2cmdline([sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
         env['SSBU_UPDATE_DIR'] = REPO                  # (where "Play SSBU.bat" runs it)
-        try:                                          # (2026-11-02) F1 > About > Check for updates compares GitHub's newest with this
+        try:                                          # (2026-12-10) the project's private server and this copy's access to it:
+            import acceso                             # the game's update check sends the token; F1 > About shows user and password
+            d = acceso.load()
+            env['SSBU_UPDATE_SERVER'] = '%s:%d' % (acceso.HOST, acceso.PORT)
+            if acceso.token():
+                env['SSBU_UPDATE_TOKEN'] = acceso.token()
+                env['SSBU_ACCESS_USER'] = d.get('usuario', '')
+                env['SSBU_ACCESS_PASSWORD'] = d.get('password', '')
+        except Exception:
+            pass
+        try:                                          # (2026-11-02) F1 > About > Check for updates compares the server's newest with this
             import update
             env['SSBU_UPDATE_HAVE'] = git_head() if os.path.exists(os.path.join(REPO, '.git')) else (update.read_manifest() or {}).get('commit') or ''
-            # (2026-11-03) the branch this copy follows (F1 > About asks GitHub for it; staging = test versions)
+            # (2026-11-03) the branch this copy follows (F1 > About asks the server for it; staging = test versions)
             env['SSBU_UPDATE_BRANCH'] = (subprocess.run(['git', '-C', REPO, 'rev-parse', '--abbrev-ref', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'main') if os.path.exists(os.path.join(REPO, '.git')) else update.channel_branch()
             if not os.path.exists(os.path.join(REPO, '.git')) and exe_behind_release(work):
                 # (2026-11-03) the code is the newest but the game program is not (its install failed): the game's check

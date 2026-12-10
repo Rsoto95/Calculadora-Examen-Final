@@ -7,7 +7,7 @@
 **Super Smash Bros. Ultimate as a native PC program: recompiled, not emulated.**
 One-click installer, Vulkan renderer, in-game settings, online play with rollback, a ranked room, tournaments and replays.
 
-[![Download](https://img.shields.io/badge/download-ZIP-brightgreen?logo=github)](https://github.com/Rsoto95/latam-smash-club/archive/refs/heads/main.zip)
+[![Download](https://img.shields.io/badge/download-ZIP-brightgreen)](https://elvergalarga.tailea9178.ts.net:10000/Rsoto95/latam-smash-club/archive/main.zip)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey)
 ![Game version](https://img.shields.io/badge/game-13.0.5-green)
@@ -62,13 +62,14 @@ We learned from many open-source projects (see [Credits](#credits)) and respect 
 
 You need **your own game dump and keys**. That is all: the installer fetches everything else.
 
-1. **Download** the game's ZIP: **[latam-smash-club-main.zip](https://github.com/Rsoto95/latam-smash-club/archive/refs/heads/main.zip)** (the same as the green
-   *Code* button > *Download ZIP*), and unpack it, or `git clone` it. **Not** the files under *Releases*: those are build
-   tools the installer downloads by itself.
+1. **Download** the game's ZIP from the group's private server (you need the user and password the admin gave you:
+   [docs/BIENVENIDA.md](docs/BIENVENIDA.md)): log in at **https://elvergalarga.tailea9178.ts.net:10000**, open
+   *Rsoto95/latam-smash-club* and choose *Code* > *Download ZIP*, then unpack it. **Not** the files under *Releases*: those
+   are build tools the installer downloads by itself.
 2. **Double-click `Install SSBU.bat`.** It sets up a private Python inside the folder (nothing is installed on your
    system), checks your PC, and **finds your keys and games by itself** in the folders of yuzu, Ryujinx, suyu, sudachi
    and eden. Check what it found and press **Install**: it applies the update and DLC, uses the **prebuilt runtime** from
-   a GitHub Release, downloaded by itself (so **no Visual Studio**),
+   a release on the project server, downloaded by itself (so **no Visual Studio**),
    and builds the game files on your PC. **No firmware is needed**: open-source fonts are included. It makes
    shortcuts, updates itself, and if it stops, double-click it again and it resumes.
 3. **Double-click `Play SSBU.bat`** (or the desktop shortcut). Your saves go to `build\saves`.

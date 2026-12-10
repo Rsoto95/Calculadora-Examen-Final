@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bring this folder to the newest commit of its GitHub repository and branch.
+"""Bring this folder to the newest commit of the project repository and branch (the private Git server: acceso.py).
 
     python scripts/update.py [--dry-run] [--repo owner/name] [--branch main] [--force]
 
@@ -8,14 +8,17 @@ branch); any other copy uses DEFAULT_REPO / DEFAULT_BRANCH below. --repo / --bra
 
 * A git checkout: `git fetch` (from the remote that points at the repository, else from its URL) and a fast-forward
   merge only. Nothing is merged if your own uncommitted changes touch a file the update changes, or if your branch has
-  commits GitHub's lacks (the update stops and says why).
-* Any other copy (GitHub's "Download ZIP"): the repository's ZIP of the newest commit is downloaded, unpacked in a
+  commits the server lacks (the update stops and says why).
+* Any other copy (a "Download ZIP" copy): the repository's ZIP of the newest commit is downloaded, unpacked in a
   temporary folder and its files replace the ones here, only those whose content differs. build\\, deps\\, config\\,
   userdata*\\, saves\\ and .git\\ are never written or deleted, nor is any file the repository does not have. The files
   the update wrote are listed in build\\update_manifest.json (with the commit): the next update uses it to delete files
   the repository dropped, and to leave alone files you edited yourself (--force overwrites those; the old copy goes to
   build\\update_backup\\).
-* --dry-run: says what would change and writes nothing (git mode asks GitHub's API what differs).
+* --dry-run: says what would change and writes nothing (git mode asks the server's API what differs).
+* (2026-12-10) The repository moved from GitHub to a private Gitea on the owner's mini PC (acceso.BASE): every request
+  carries this copy's read-only token (config\\acceso.json, scripts/acceso.py), got by itself from the game's ladder
+  identity or from a user and password the admin gave. A git checkout whose remote still points at GitHub is pointed at it.
 
 When it ends it says whether a rebuild is needed. scripts/setup.py is resumable: `deps` and `stage` run on every start
 (stage copies only the changed files into build\\work, with a new time stamp), but a step that finished earlier is skipped
@@ -40,9 +43,12 @@ import urllib.error
 import urllib.request
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import acceso  # noqa: E402  (the private server: address, this copy's token)
+
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_REPO = 'Rsoto95/latam-smash-club'      # (2026-12-09: the project's own repository, Latam Smash Club)
-MOVED_FROM = ('rsoto95/ssbu-recomp',)          # (2026-12-09) the repository's old names: a checkout cloned from one follows the new one (migrate_remote)
+MOVED_FROM = ('rsoto95/ssbu-recomp', 'rsoto95/latam-smash-club')   # the repository's old places ON GITHUB (2026-12-09 ssbu-recomp, 2026-12-10 GitHub itself): a checkout cloned from one follows the private server (migrate_remote)
 DEFAULT_BRANCH = 'main'
 MANIFEST = os.path.join('build', 'update_manifest.json')
 BACKUP = os.path.join('build', 'update_backup')
@@ -74,30 +80,32 @@ def http(url, accept=None, timeout=60):
     h = dict(UA)
     if accept:
         h['Accept'] = accept
-    tok = os.environ.get('GITHUB_TOKEN')
-    if tok and url.startswith('https://api.github.com/'):
-        h['Authorization'] = 'Bearer ' + tok
-    req = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with acceso.urlopen(url, headers=h, timeout=timeout) as r:      # (the token and the certificate check when it is the project server)
         return r.read()
 
 
 def api_json(url):
-    return json.loads(http(url, 'application/vnd.github+json').decode('utf-8'))
+    return json.loads(http(url, 'application/json').decode('utf-8'))
 
 
-def remote_sha(repo, branch):
-    """The commit at the tip of the branch: GitHub's API, else `git ls-remote`."""
+def api_url(repo, rest):
+    """the private server's API: /api/v1/repos/<repo>/<rest>"""
+    return '%s/api/v1/repos/%s/%s' % (acceso.BASE, repo, rest)
+
+
+def remote_sha(repo, branch, timeout=60):
+    """The commit at the tip of the branch: the server's API, else `git ls-remote`."""
     try:
-        s = http('https://api.github.com/repos/%s/commits/%s' % (repo, branch), 'application/vnd.github.sha').decode().strip()
-        if re.fullmatch(r'[0-9a-f]{40}', s):
+        s = json.loads(http(api_url(repo, 'branches/' + urllib.request.quote(branch, safe='/')), 'application/json', timeout=timeout))['commit']['id']
+        if re.fullmatch(r'[0-9a-f]{40}', s or ''):
             return s
-    except (urllib.error.URLError, OSError):
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
         pass
-    if shutil.which('git'):
+    url = acceso.git_url(repo)
+    if url and shutil.which('git'):
         try:                                     # no prompt for a password (it would hang), no endless wait
-            r = subprocess.run(['git', 'ls-remote', 'https://github.com/%s.git' % repo, 'refs/heads/' + branch], capture_output=True,
-                               text=True, timeout=60, stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT='0'))
+            r = subprocess.run(['git', 'ls-remote', url, 'refs/heads/' + branch], capture_output=True,
+                               text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT='0'))
         except (OSError, subprocess.TimeoutExpired):
             return None
         m = re.match(r'([0-9a-f]{40})\s', r.stdout or '')
@@ -148,29 +156,38 @@ def git(*args, check=False):
 
 
 def norm_url(u):
-    m = re.search(r'github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$', u.strip(), re.I)
+    """owner/name (lower case) of a repository URL on GitHub or on the private server; None for any other"""
+    m = re.search(r'(?:github\.com|%s(?::\d+)?)[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$' % re.escape(acceso.HOST), u.strip(), re.I)
     return (m.group(1) + '/' + m.group(2)).lower() if m else None
+
+
+def on_github(u):
+    return re.search(r'github\.com[:/]', u, re.I) is not None
 
 
 def migrate_remote():
     """(2026-12-09) The project moved from Rsoto95/ssbu-recomp (a fork of OpenSmash-Ultimate) to its own repository,
-    Rsoto95/latam-smash-club. A git checkout whose remote still points at the old one is pointed at the new one, so
-    its updates keep coming (the old repository stays, archived, with the same commits). run.py calls this at every
-    start; nothing happens when there is no git, no .git folder or no such remote. Never raises."""
+    Rsoto95/latam-smash-club; (2026-12-10) and from GitHub to the private server. A git checkout whose remote still points
+    at GitHub is pointed at the private server (with this copy's token: acceso.git_url), so its updates keep coming. run.py
+    calls this at every start; nothing happens when there is no git, no .git folder, no such remote or no access yet
+    (acceso.ensure gets it from the ladder identity when it can). Never raises."""
     try:
         if not (os.path.exists(os.path.join(REPO_DIR, '.git')) and shutil.which('git')):
             return
         for line in git('remote', '-v').stdout.splitlines():
             parts = line.split()
-            if len(parts) >= 2 and parts[-1] == '(fetch)' and norm_url(parts[1]) in MOVED_FROM:
-                r = git('remote', 'set-url', parts[0], 'https://github.com/%s.git' % DEFAULT_REPO)
-                say('The project moved to github.com/%s: remote "%s" now points there%s.' % (DEFAULT_REPO, parts[0], '' if r.returncode == 0 else ' (FAILED: %s)' % r.stderr.strip()))
+            if len(parts) >= 2 and parts[-1] == '(fetch)' and on_github(parts[1]) and norm_url(parts[1]) in MOVED_FROM:
+                if not acceso.ensure(quiet=True):
+                    say('The project moved to its private server; this copy has no access yet (python scripts/acceso.py --alta, or --login USER).')
+                    return
+                r = git('remote', 'set-url', parts[0], acceso.git_url(DEFAULT_REPO))
+                say('The project moved to its private server: remote "%s" now points there%s.' % (parts[0], '' if r.returncode == 0 else ' (FAILED: %s)' % r.stderr.strip()))
     except Exception as e:                      # (an update must never fail because of this)
         say('Note: the remote could not be checked (%s).' % e)
 
 
 def tracked_source():
-    """A git checkout follows the GitHub repository and branch its current branch tracks (a clone of a fork updates from
+    """A git checkout follows the repository and branch its current branch tracks (a clone of a fork updates from
     that fork, on the branch it was cloned with); None when there is no such upstream."""
     up = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}').stdout.strip()      # e.g. origin/main
     if up.count('/') < 1 or up.startswith('@'):
@@ -192,30 +209,33 @@ def update_git(a):
         if len(parts) >= 2 and norm_url(parts[1]) == repo.lower():
             remote = parts[0]
             break
-    src = remote or 'https://github.com/%s.git' % repo
-    say('git checkout at %s on %s; source: %s' % (head[:10], cur, remote and ('remote "%s"' % remote) or src))
+    src = remote or acceso.git_url(repo)
+    if not src:
+        die('this copy has no access to the project server yet (python scripts/acceso.py --alta, or --login USER).')
+    say('git checkout at %s on %s; source: %s' % (head[:10], cur, remote and ('remote "%s"' % remote) or 'the project server'))
     dirty = [l[3:].strip().strip('"') for l in git('status', '--porcelain', '--untracked-files=no').stdout.splitlines()]
     sha = remote_sha(repo, branch)
     if a.dry_run:
         if not sha:
-            die('cannot reach GitHub (API and git both failed); nothing to compare.')
-        say('GitHub %s/%s is at %s' % (repo, branch, sha[:10]))
+            die('cannot reach the project server (API and git both failed); nothing to compare.')
+        say('The server\'s %s/%s is at %s' % (repo, branch, sha[:10]))
         if sha == head:
             say('Already up to date.')
             return
-        try:
-            cmp = api_json('https://api.github.com/repos/%s/compare/%s...%s' % (repo, head, sha))
-        except (urllib.error.URLError, OSError) as e:
-            say('dry run: GitHub is at another commit; the list of files is not available (%s).' % e)
+        if git('cat-file', '-e', sha + '^{commit}').returncode == 0 and git('merge-base', '--is-ancestor', sha, head).returncode == 0:
+            say('This checkout is AHEAD of the server (your commits are not there): an update would do nothing.')
+            say('(dry run: nothing was written)')
             return
-        st = cmp.get('status')
-        files = [f['filename'] for f in cmp.get('files', [])]
-        if st == 'behind':
-            say('This checkout is AHEAD of GitHub (your commits are not there): an update would do nothing.')
-        elif st == 'diverged':
-            say('This checkout and GitHub have diverged: an update would stop (fast-forward only). Merge or rebase with git.')
+        try:
+            cmp = api_json(api_url(repo, 'compare/%s...%s' % (head, sha)))
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            say('dry run: the server is at another commit; the list of files is not available (%s: are there commits of yours it lacks?).' % e)
+            return
+        files = sorted({f.get('filename') for c in cmp.get('commits') or [] for f in c.get('files') or [] if f.get('filename')})
+        if git('cat-file', '-e', sha + '^{commit}').returncode == 0 and git('merge-base', '--is-ancestor', head, sha).returncode != 0:
+            say('This checkout and the server have diverged: an update would stop (fast-forward only). Merge or rebase with git.')
         else:
-            say('Would fast-forward by %s commit(s), %d file(s) change%s:' % (cmp.get('ahead_by'), len(files), ' (list cut at 300)' if len(files) >= 300 else ''))
+            say('Would fast-forward by %s commit(s), %d file(s) change:' % (cmp.get('total_commits'), len(files)))
             for f in files[:40]:
                 say('   ' + f)
             if len(files) > 40:
@@ -232,14 +252,14 @@ def update_git(a):
         die('git fetch failed: ' + (r.stderr or r.stdout).strip())
     target = git('rev-parse', 'FETCH_HEAD', check=True).stdout.strip()
     if target == head or git('merge-base', '--is-ancestor', target, head).returncode == 0:
-        say('Already up to date (%s)%s.' % (head[:10], '' if target == head else ': this checkout has GitHub\'s commit %s and more of its own' % target[:10]))
+        say('Already up to date (%s)%s.' % (head[:10], '' if target == head else ': this checkout has the server\'s commit %s and more of its own' % target[:10]))
         return
     if git('merge-base', '--is-ancestor', head, target).returncode != 0:
-        die('this checkout and GitHub\'s %s have diverged (commits on both sides): nothing changed. Merge or rebase with git yourself.' % branch)
+        die('this checkout and the server\'s %s have diverged (commits on both sides): nothing changed. Merge or rebase with git yourself.' % branch)
     names = [l for l in git('diff', '--name-only', head, target).stdout.splitlines() if l]
     clash = sorted(set(names) & set(dirty))
     # a "change" that is only a file copied from a newer version of this repository (a fix handed out by hand) is not the
-    # user's own work: its content equals the file in one of GitHub's commits, so it is put back and the update goes on
+    # user's own work: its content equals the file in one of the server's commits, so it is put back and the update goes on
     published = []
     for f in clash:
         local = git('hash-object', '--', f).stdout.strip()
@@ -248,7 +268,7 @@ def update_git(a):
             published.append(f)
     if published:
         git('checkout', '--', *published)
-        say('these files held a version GitHub already has (no change of yours): put back before the update: ' + ', '.join(published))
+        say('these files held a version the server already has (no change of yours): put back before the update: ' + ', '.join(published))
         clash = [f for f in clash if f not in published]
     if clash:
         die('refused: you have uncommitted changes in files the update changes, they would be overwritten:\n    %s\n'
@@ -340,12 +360,12 @@ def update_zip(a):
     if old_commit and sha and old_commit == sha:
         say('Already up to date (%s, recorded in %s).' % (sha[:10], MANIFEST))
         return
-    say('Not a git checkout: using GitHub\'s ZIP. Recorded commit: %s; GitHub %s/%s: %s'
+    say('Not a git checkout: using the server\'s ZIP. Recorded commit: %s; server %s/%s: %s'
         % ((old_commit or 'none (first update)')[:10], repo, branch, (sha or 'unknown')[:10]))
     work = tempfile.mkdtemp(prefix='ssbu_update_')
     try:
         zp = os.path.join(work, 'src.zip')
-        url = 'https://codeload.github.com/%s/zip/%s' % (repo, ref if sha else 'refs/heads/' + branch)
+        url = api_url(repo, 'archive/%s.zip' % (ref if sha else urllib.request.quote(branch, safe='')))
         say('Downloading ' + url)
         try:
             data = http(url, timeout=300)
@@ -460,7 +480,7 @@ def update_zip(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dry-run', action='store_true', help='show what would change, write nothing')
-    ap.add_argument('--repo', help='owner/name on GitHub (default: a git checkout\'s tracked repository, else %s)' % DEFAULT_REPO)
+    ap.add_argument('--repo', help='owner/name on the project server (default: a git checkout\'s tracked repository, else %s)' % DEFAULT_REPO)
     ap.add_argument('--branch', help='default: a git checkout\'s tracked branch, else %s' % DEFAULT_BRANCH)
     ap.add_argument('--force', action='store_true', help='ZIP mode: also overwrite/delete files you edited yourself (backed up first)')
     a = ap.parse_args()
@@ -474,6 +494,9 @@ def main():
     if is_git:
         update_git(a)
     else:
+        if not acceso.ensure():
+            die('this copy has no access to the project server yet: nothing was changed.\n'
+                'Ask the admin for a user and a password, then run: python scripts/acceso.py --login YOUR_USER')
         update_zip(a)
     return 0
 

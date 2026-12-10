@@ -35,19 +35,24 @@ espejo() {   # espejo <url> <carpeta>
         git clone --quiet --mirror "$1" "$2"
     fi
 }
-espejo https://github.com/Rsoto95/latam-smash-club.git "$B/codigo/ssbu-recomp.git" || fallos="$fallos codigo"
+# (2026-12-10) el código se mudó de GitHub al Gitea privado de esta misma mini PC (~/Proyectos/gitea): el espejo se saca de
+# ahí con el token de admin (admin.secret, nunca sale de la mini PC). GitHub queda privado como copia fuera de casa (el
+# dueño empuja a los dos).
+GT_TOK=$(grep '^token=' "$HOME/Proyectos/gitea/admin.secret" 2>/dev/null | cut -d= -f2)
+espejo "http://Rsoto95:$GT_TOK@127.0.0.1:3300/Rsoto95/latam-smash-club.git" "$B/codigo/ssbu-recomp.git" || fallos="$fallos codigo"
 espejo https://github.com/OpenSmash-Ultimate/ssbu-recomp.git "$B/codigo/opensmash-original.git" || fallos="$fallos original"
 case "$fallos" in *codigo*) ;; *) echo "código ok: $(git -C "$B/codigo/ssbu-recomp.git" log -1 --format='%h %cd' --date=short main 2>/dev/null)" ;; esac
 
 # 3) versiones publicadas (los zip del runtime): baja solo las que falten
-python3 - "$B/codigo/versiones" <<'PY' || fallos="$fallos versiones"
+GT_TOK="$GT_TOK" python3 - "$B/codigo/versiones" <<'PY' || fallos="$fallos versiones"
 import json, os, sys, urllib.request
 dst = sys.argv[1]
 nuevas = 0
 page = 1
 while True:
-    req = urllib.request.Request("https://api.github.com/repos/Rsoto95/latam-smash-club/releases?per_page=100&page=%d" % page,
-                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "respaldo"})
+    H = {"Accept": "application/json", "User-Agent": "respaldo", "Authorization": "token " + os.environ.get("GT_TOK", "")}
+    req = urllib.request.Request("http://127.0.0.1:3300/api/v1/repos/Rsoto95/latam-smash-club/releases?limit=50&page=%d" % page,
+                                 headers=H)
     rels = json.load(urllib.request.urlopen(req, timeout=60))
     if not rels:
         break
@@ -63,7 +68,8 @@ while True:
             if os.path.exists(p) and os.path.getsize(p) == a["size"]:
                 continue
             tmp = p + ".part"
-            with urllib.request.urlopen(urllib.request.Request(a["browser_download_url"], headers={"User-Agent": "respaldo"}), timeout=300) as f, open(tmp, "wb") as o:
+            url = a["browser_download_url"].replace("https://elvergalarga.tailea9178.ts.net:10000", "http://127.0.0.1:3300")
+            with urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=300) as f, open(tmp, "wb") as o:
                 while True:
                     chunk = f.read(1 << 20)
                     if not chunk:
