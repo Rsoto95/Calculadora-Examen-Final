@@ -883,7 +883,7 @@ class TourneyMixin:
         at = self.t_go_at.get(key) if at is None else at
         if at is None:
             return 0, 0
-        left = int(t.rules.get("watch_wait", 60) - (now - at))
+        left = int(t.rules.get("watch_wait", 0) - (now - at))
         waiting = sum(1 for x in self.t_watchers(t, sid)[:T_WATCH_SEATS] if not x.t_watch_ready)
         return (waiting, left) if waiting and left > 0 else (0, 0)
 

@@ -88,7 +88,7 @@ RULES = {"bo": 3, "bo_top8": 5, "bo_finals": 5,      # (2026-12-05, owner: best 
          "dc_back": 300,        # s: (2026-12-05) a player whose game lost the connection mid-game and is not back by then: that game is the other's
          "cut_for": 300,        # s: (2026-12-06, owner: 5 min) a game cut (disconnection, desync, a player left): the players choose
                                 #    Play again / Dispute, the organizer or a mod decides a dispute; nobody by then: the lobby (cut_rule)
-         "watch_wait": 60,      # s: (2026-12-06, owner: 1 min) both players ready: the game waits this long at most for the set's spectators
+         "watch_wait": 0,       # s: (2026-12-06, owner: 1 min) both players ready: the game waits this long at most for the set's spectators  (2026-12-10, owner: as in the Ranked Room, nobody waits for spectators: they join the game in progress)
          "mods": []}            # (2026-12-06) account ids that may decide disputes and hold sets, as the organizer
 MAX_ENTRANTS = 256
 BYE = -1                          # a side with no player

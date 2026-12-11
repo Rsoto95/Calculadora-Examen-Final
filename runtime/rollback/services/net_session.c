@@ -2206,7 +2206,9 @@ static void spec_nack(int force) {                      /* force: the controller
 static int spec_buf(void) {
     static int env = -2;
     if (env == -2) { const char *e = getenv("SSBU_RB_NET_SPEC_BUF"); env = e && *e ? atoi(e) : -1; if (env > RB_RING - 80) env = RB_RING - 80; }
-    return env > 0 ? env : g_spec_tq ? 160 : RBS_B;     /* (the input ring holds RB_RING frames: pads further ahead wait for a NACK) */
+    return env > 0 ? env : RBS_B;                       /* (the input ring holds RB_RING frames: pads further ahead wait for a NACK) (2026-12-10, owner: "ranked y torneos
+                                                          * deberia de ser la misma logica": a tournament view's 160 frames slowed it down to fill them, ~37 fps after every
+                                                          * late packet; now the Ranked Room's buffer) */
 }
 /* the jitter buffer: under spec_buf() frames of both fighters' pads ahead, a little slower (well under half of it, at a
  * tournament view's start: slower still, so the 3 s are there within seconds); over 3 x, faster (catching up) */
