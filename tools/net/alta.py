@@ -335,6 +335,8 @@ class Alta:
         return None
 
 
+GEO = None                               # geo.Geo (main): who may open an invitation
+
 PAGE = """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Fight Club</title><style>
 body{margin:0;background:#0d1016;color:#e8e6e0;font:17px/1.5 system-ui,sans-serif;display:flex;justify-content:center}
@@ -432,6 +434,23 @@ def handler_for(alta):
             seg = [x for x in path.split('/') if x]
             return seg[-2:] if len(seg) >= 2 else ['', ''], urllib.parse.parse_qs(q)
 
+        def geo_refused(self, kind):
+            """(2026-12-10, owner: only Latin America may open an invitation; no VPNs) the page that says so, or None"""
+            if kind not in ('unirse', 'descargar', 'guia') or GEO is None:
+                return None
+            ok, c, why = GEO.check(self.addr())
+            if ok:
+                return None
+            say('alta: %s refused (%s, %s) from %s' % (kind, c, why, self.addr()))
+            if why == 'vpn':
+                body = ('<h1>Apaga tu VPN</h1><p>Esta invitación no se abre con VPN, proxy ni servidores. Apágalo y abre el enlace '
+                        'otra vez desde tu internet de casa o del celular.</p>')
+            else:
+                body = ('<h1>Solo en Latinoamérica</h1><p>Esta invitación solo se puede abrir desde un país de Latinoamérica.</p>'
+                        '<p class="muted">Si estás en Latinoamérica y ves esto, avísale a quien te invitó.</p>')
+            self.html(403, (PAGE % body).encode())
+            return True
+
         def do_GET(self):
             if alta.limited(self.addr()):
                 return self.reply(429, {'error': 'demasiados intentos, espera unos minutos'})
@@ -441,6 +460,8 @@ def handler_for(alta):
                 code = alta.my_invitation((self.headers.get('Authorization') or '').strip())
                 return self.reply(200, {'code': code}) if code else self.reply(404, {'error': 'sin invitacion'})
             (kind, code), q = self.parts()
+            if self.geo_refused(kind):
+                return
             if kind == 'unirse':
                 de = (q.get('de') or [''])[0][:40]
                 return self.html(200, page_invite(de, code, alta.invitation(code, de)[0]))
@@ -499,6 +520,8 @@ def handler_for(alta):
             if alta.limited(a):
                 return self.reply(429, {'error': 'demasiados intentos, espera unos minutos'})
             (kind, code), q = self.parts()
+            if self.geo_refused(kind):
+                return
             if kind == 'unirse':
                 de = (q.get('de') or [''])[0][:40]
                 st, got = alta.join(code, de, a)
@@ -529,6 +552,7 @@ def main():
     ap.add_argument('--admin-token-file', required=True, help='a file with a line token=<admin token>')
     ap.add_argument('--repo', default='Rsoto95/latam-smash-club')
     ap.add_argument('--club-invite-secret', help="a file with the secret (hex) shared with the lobby: members' invitation links")
+    ap.add_argument('--geo-dir', default='geo', help='geo.py data (geo_update.sh): only Latin America opens an invitation; "off": no check')
     ap.add_argument('--host', default='127.0.0.1')
     ap.add_argument('--port', type=int, default=3310)
     a = ap.parse_args()
@@ -541,6 +565,10 @@ def main():
     pend = a.pendientes or os.path.join(os.path.dirname(os.path.abspath(a.cuentas)), 'pendientes.json')
     club = bytes.fromhex(open(a.club_invite_secret).read().strip()) if a.club_invite_secret else None
     alta = Alta(conf, a.cuentas, pend, Gitea(a.gitea, tok[0], a.repo), club_secret=club)
+    global GEO
+    if a.geo_dir != 'off':
+        import geo
+        GEO = geo.Geo(a.geo_dir, log=say)
     say('alta: %d accounts (%d ids) trusted, %d already have a user; listening on %s:%d'
         % (len(conf['accounts']), len(conf['ids']), len(alta.cuentas), a.host, a.port))
     ThreadingHTTPServer((a.host, a.port), handler_for(alta)).serve_forever()
