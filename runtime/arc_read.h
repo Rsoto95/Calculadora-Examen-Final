@@ -12,6 +12,11 @@ extern "C" {
 /* 1 = *out holds the file (malloc'd, free() it), *n its size; 0 = not in the archive / unreadable (reason in the log once) */
 int arc_read(const char *path, uint8_t **out, size_t *n);
 int arc_has(const char *path);                  /* 1 = the archive has that path */
+/* (2026-12-11, report only) a background thread logs "[integrity] data.arc: ...": the file's size and an FNV-1a 64 of its
+ * header and compressed file table. A data.arc a mod tool repacked (files replaced inside it) gets other offsets and
+ * sizes in that table, so a fingerprint unlike every other player's of the same game version = a modified data.arc.
+ * Nothing is refused or sent: the line reaches the server with the uploaded log. Once per run. */
+void arc_fingerprint_start(void);
 #ifdef __cplusplus
 }
 #endif

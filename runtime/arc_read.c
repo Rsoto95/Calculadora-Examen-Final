@@ -180,3 +180,49 @@ int arc_read(const char *path, uint8_t **out, size_t *n) {
     LeaveCriticalSection(&g_ar_lock);
     return ok;
 }
+
+/* ---------------------------------------------------------------- data.arc fingerprint (arc_read.h; report only) */
+static DWORD WINAPI ar_fp_thread(void *unused) {
+    (void)unused;
+    char arc[420];
+    const char *rom = getenv("SSBU_ROMFS");
+    snprintf(arc, sizeof arc, "%s\\data.arc", rom && rom[0] ? rom : "..\\romfs");
+    HANDLE f = CreateFileA(arc, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) { printf("[integrity] data.arc: cannot be opened\n"); fflush(stdout); return 0; }
+    LARGE_INTEGER size, zero;
+    size.QuadPart = 0; zero.QuadPart = 0;
+    SetFilePointerEx(f, zero, &size, FILE_END);          /* (plat/windows.h has no GetFileSizeEx) */
+    uint8_t hdr[0x38], fsh[16];
+    uint64_t h = 0xcbf29ce484222325ull;
+    DWORD got = 0;
+    OVERLAPPED ov;
+    int ok = 0;
+    memset(&ov, 0, sizeof ov);
+    if (ReadFile(f, hdr, sizeof hdr, &got, &ov) && got == sizeof hdr) {
+        for (size_t i = 0; i < sizeof hdr; i++) { h ^= hdr[i]; h *= 0x100000001b3ull; }
+        uint64_t fs_off = u64at(hdr + 32);
+        memset(&ov, 0, sizeof ov); ov.Offset = (DWORD)fs_off; ov.OffsetHigh = (DWORD)(fs_off >> 32);
+        if (ReadFile(f, fsh, sizeof fsh, &got, &ov) && got == sizeof fsh) {
+            uint32_t comp = u32at(fsh + 8);
+            uint8_t *cz = comp && comp < (256u << 20) ? malloc(comp) : NULL;
+            memset(&ov, 0, sizeof ov); ov.Offset = (DWORD)(fs_off + 16); ov.OffsetHigh = (DWORD)((fs_off + 16) >> 32);
+            if (cz && ReadFile(f, cz, comp, &got, &ov) && got == comp) {
+                for (size_t i = 0; i < sizeof fsh; i++) { h ^= fsh[i]; h *= 0x100000001b3ull; }
+                for (uint32_t i = 0; i < comp; i++) { h ^= cz[i]; h *= 0x100000001b3ull; }
+                ok = 1;
+            }
+            free(cz);
+        }
+    }
+    CloseHandle(f);
+    if (ok) printf("[integrity] data.arc: size %lld, table %016llx\n", (long long)size.QuadPart, (unsigned long long)h);
+    else printf("[integrity] data.arc: size %lld, the file table cannot be read\n", (long long)size.QuadPart);
+    fflush(stdout);
+    return 0;
+}
+void arc_fingerprint_start(void) {
+    static volatile LONG once;
+    if (InterlockedExchange(&once, 1)) return;
+    HANDLE t = CreateThread(NULL, 0, ar_fp_thread, NULL, 0, NULL);
+    if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); }
+}

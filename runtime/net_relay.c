@@ -74,6 +74,7 @@ static void net_set_rcvtimeo(SOCKET s, DWORD ms) {
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include "arc_read.h"
 #include "net_relay.h"
 #include "net_stats.h"
 #include "gfx_options.h"
@@ -604,6 +605,7 @@ static void configure(void) {
     if (g_rbf_fixed && g_rbf_fixed == g_local_port) { printf("[online] online_port2 = %u is the game's own port: ignored (forward another one)\n", g_rbf_fixed); fflush(stdout); g_rbf_fixed = 0; }
     if ((e = getenv("SSBU_ONLINE_LOG"))) g_log = atoi(e);
     mods_scan();                       /* O1: the mods this game loads (their names and hashes go to the lobby) */
+    arc_fingerprint_start();           /* (2026-12-11, report only) [integrity] data.arc line in the log (arc_read.h) */
     if ((e = getenv("SSBU_ONLINE_BUILD")) && *e) snprintf(g_build, sizeof g_build, "%s", e);
     else {
         size_t l = strlen(g_build);
