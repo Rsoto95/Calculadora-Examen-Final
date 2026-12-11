@@ -1099,6 +1099,7 @@ class TourneyMixin:
         """save t, and send the new state to its players (and to whoever looks at it)"""
         self.t_rate(t)
         self.t_pay(t)
+        self.t_pay_coins(t)
         self.t_money(t)
         self.tourneys.save(t)
         for x in list(self.by_at.values()):
@@ -1132,6 +1133,26 @@ class TourneyMixin:
                 paid.append({"name": en["name"], "place": place, "points": pz[place - 1], "before": round(r[0]), "after": round(r[1])})
                 self.say("tournament %d \"%s\": prize of place %d: %s +%d points (%d -> %d)" % (t.id, t.name, place, en["name"], pz[place - 1], r[0], r[1]))
         t.rules["prizes_paid"] = {"at": int(time.time()), "who": paid}
+
+    def t_pay_coins(self, t):
+        """(2026-12-10, owner: "que sean soto coins tambien 500 1ro 300 2do y 200 3ro") rules["coin_prizes"]: SotoCoins of the
+        1st, 2nd and 3rd places, given once the tournament is over (once: rules["coin_prizes_paid"])"""
+        pz = t.rules.get("coin_prizes") or []
+        if self.shop is None or t.state != "done" or not pz or t.rules.get("coin_prizes_paid"):
+            return
+        paid = []
+        for place, e in t.standings():
+            if not 1 <= place <= len(pz) or not pz[place - 1] or e in (None, tournament_mod.BYE) or t.entrants[e]["dq"]:
+                continue
+            en = t.entrants[e]
+            try:
+                after = self.shop.give(bytes.fromhex(en["pid"]), int(pz[place - 1]), "torneo %d: lugar %d" % (t.id, place))
+            except (ValueError, sqlite3.Error) as ex:
+                self.say("tournament %d: SotoCoins of place %d to %s failed: %s" % (t.id, place, en["name"], ex))
+                continue
+            paid.append({"name": en["name"], "place": place, "coins": int(pz[place - 1])})
+            self.say("tournament %d \"%s\": SotoCoins of place %d: %s +%d (now %d)" % (t.id, t.name, place, en["name"], pz[place - 1], after))
+        t.rules["coin_prizes_paid"] = {"at": int(time.time()), "who": paid}
 
     def t_doc(self, t):
         """the bracket as text lines (the game parses them, net_relay.c tourney_doc)"""
