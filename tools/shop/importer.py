@@ -149,7 +149,18 @@ def classify(paths):
     slots = {s: v for s, v in slots.items() if any("/model/" in g for _, g in v)}
     if not slots:
         return "solo imagenes de menu"
+    # (2026-12-11, Hitboy paid for "Blue Falcon Alts": only the Final Smash car) a slot must change the fighter itself:
+    # model/body, a Mii outfit (model/b_*) or the trainer (model/ptrainer); a weapon, vehicle, Kirby hat, ... alone is no skin
+    slots = {s: v for s, v in slots.items() if any(main_model(f, g) for _, g in v)}
+    if not slots:
+        return "solo accesorios (no cambia al personaje)"
     return f, slots
+
+
+def main_model(fighter, gp):
+    """gp is a file of the fighter's own model (what a player sees as the character), not of one of its props"""
+    part = gp.split("/")[3] if gp.startswith("fighter/") and gp.count("/") >= 4 else ""
+    return part == "body" or part.startswith("b_") or part == fighter == "ptrainer"
 
 
 def valid_file(gp, data):

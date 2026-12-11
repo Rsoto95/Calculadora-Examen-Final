@@ -39,6 +39,12 @@ class ImporterTest(unittest.TestCase):
         self.assertEqual(I.classify(["fighter/mario/model/body/c00/x.nutexb", "fighter/luigi/model/body/c00/x.nutexb"]), "mas de un personaje")
         self.assertEqual(I.classify(["ui/replace/chara/chara_0/chara_0_mario_00.bntx"]), "solo imagenes de menu")
         self.assertIn("opciones", I.classify(["A/fighter/mario/model/body/c00/x.nutexb", "B/fighter/mario/model/body/c00/x.nutexb"]))
+        # (2026-12-11) a prop alone is no skin; a prop with the body is; Mii outfits and the trainer are the fighter
+        self.assertEqual(I.classify(["fighter/captain/model/bluefalcon/c05/def_bluefalcon_001_col.nutexb"]), "solo accesorios (no cambia al personaje)")
+        self.assertEqual(I.classify(["fighter/kirby/model/copy_zelda_cap/c00/a.nutexb", "ui/replace/chara/chara_0/chara_0_kirby_00.bntx"]), "solo accesorios (no cambia al personaje)")
+        self.assertEqual(sorted(I.classify(["fighter/fox/model/body/c01/a.nutexb", "fighter/fox/model/blaster/c01/b.nutexb", "fighter/fox/model/blaster/c02/b.nutexb"])[1]), [1])
+        self.assertEqual(I.classify(["fighter/miigunner/model/b_sans_m/c00/a.nutexb"])[0], "miigunner")
+        self.assertEqual(I.classify(["fighter/ptrainer/model/ptrainer/c03/a.nutexb"])[0], "ptrainer")
 
     def test_license(self):
         cc = '<a href="http://creativecommons.org/licenses/by-nc-nd/4.0/">'
