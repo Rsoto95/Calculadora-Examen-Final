@@ -2534,10 +2534,6 @@ void net_hall_parked(uint64_t chara, int by_pilot) {
     if (!by_pilot) InterlockedExchange64(&g_hall_own_chara, (LONG64)chara);
 }
 
-int net_tourney_my_set_on(char *opp, int n) {           /* (2026-12-10) this player's own set is there to play now (1); opp: the rival */
-    AcquireSRWLockShared(&g_t_lock); int on = g_t.known && g_t.set >= 0; if (on && opp) snprintf(opp, (size_t)n, "%s", g_t.opp); ReleaseSRWLockShared(&g_t_lock);
-    return on;
-}
 static int tourney_match_over(void);
 void net_hall_match_over(void) {                        /* a rollback match ended: in a hall the game goes back to waiting by itself */
     if (!hall_raw() && tourney_match_over()) return;    /* (2026-12-05) a tournament game: back to the main menu (its Tournament screen) */
@@ -3507,6 +3503,10 @@ int net_tourney_spec(uint32_t *gid, int *n) {
     if (ok) { *gid = g_t.sp_gid; *n = g_t.sp_n; }
     ReleaseSRWLockShared(&g_t_lock);
     return ok;
+}
+int net_tourney_my_set_on(char *opp, int n) {           /* (2026-12-10) this player's own set is there to play now (1); opp: the rival */
+    AcquireSRWLockShared(&g_t_lock); int on = g_t.known && g_t.set >= 0; if (on && opp) snprintf(opp, (size_t)n, "%s", g_t.opp); ReleaseSRWLockShared(&g_t_lock);
+    return on;
 }
 long long net_tourney_over_ms(void) { return g_t_over_at ? (long long)(ms_now() - (uint64_t)g_t_over_at) : -1; }
 static int tourney_match_over(void) {
