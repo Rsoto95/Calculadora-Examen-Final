@@ -36,6 +36,8 @@ static float g_tb_cx, g_tb_cy, g_tb_zoom = 1.0f; static int g_tb_cam_ok, g_tb_fr
 static volatile LONG g_tt_req, g_tt_create_busy, g_tt_create_done;      /* (g_tt_toggle: menu.cpp, F3 / Capture) */
 static char g_tt_create_name[40];
 static int g_tt_seen_set = -2, g_tt_seen_game = -1, g_tt_after_game;
+/* (2026-12-11, Lenzzz) a new rival straight after a set: a gold line on the set's screen for 15 s from when it is first seen */
+static int g_tt_new_set = -1, g_tt_last_set = -2; static ULONGLONG g_tt_new_until; static char g_tt_prev_opp[33], g_tt_last_opp[33];
 static char g_tt_toast[160]; static double g_tt_toast_t;
 
 static void tt_toast(const char *t) { snprintf(g_tt_toast, sizeof g_tt_toast, "%s", t); g_tt_toast_t = ImGui::GetTime(); }
@@ -290,7 +292,13 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
     if (t.w_tid && (t.w_go || t.w_on) && t.set < 0 && !fight && !g_open && !g_hall_open && !rbn_hs_waiting() && !net_tourney_in_match() && match_start_on_main_menu()) {      /* (lobby 2.7) the watched set's game starts: off to watch it */
         if (net_tourney_watch_start()) { if (g_t_open) tourney_screen_show(0, "the watched set's game starts: off to watch it"); return; }
     }
+    if (t.known && t.set >= 0 && t.set != g_tt_last_set) {
+        if (g_tt_last_set >= 0) { g_tt_new_set = t.set; g_tt_new_until = 0; snprintf(g_tt_prev_opp, sizeof g_tt_prev_opp, "%s", g_tt_last_opp); }
+        g_tt_last_set = t.set;
+    }
+    if (t.set >= 0) snprintf(g_tt_last_opp, sizeof g_tt_last_opp, "%s", t.opp);
     if (!g_t_open) return;
+    if (g_tt_new_set >= 0 && g_tt_new_set == t.set && !g_tt_new_until) g_tt_new_until = GetTickCount64() + 15000;
     if (t.set >= 0) { g_tt_seen_set = t.set; g_tt_seen_game = t.game; }
     if (t.set >= 0 && t.go && !net_tourney_in_match()) {      /* both ready: the fight */
         if (rbn_hs_waiting()) { tourney_screen_show(0, "both ready: the game finds the rival now"); return; }
@@ -823,8 +831,10 @@ static void draw_tourney_screen(void) {
             int oe = tt_find_ent(&t, t.opp), orat = tt_erating(&t, oe), me_rat = tt_erating(&t, t.me);
             /* the top: round, me vs them, score */
             {   float y = v0.y, s = H * 0.03f;
-                snprintf(tx, sizeof tx, "%s  -  best of %d  -  game %d", rn, t.set_bo ? t.set_bo : 3, t.game);
-                hs_text(dl, F, s, ImVec2(v0.x, y), t.br == 'L' ? IM_COL32(140, 190, 255, 255) : t.br == 'G' ? gold : IM_COL32(255, 140, 140, 255), tx);
+                int fresh = g_tt_new_set == t.set && g_tt_new_until && GetTickCount64() < g_tt_new_until;
+                if (fresh) snprintf(tx, sizeof tx, "NEW RIVAL: %s  -  %s, best of %d  (your set against %s is over)", t.opp, rn, t.set_bo ? t.set_bo : 3, g_tt_prev_opp);
+                else snprintf(tx, sizeof tx, "%s  -  best of %d  -  game %d", rn, t.set_bo ? t.set_bo : 3, t.game);
+                hs_text(dl, F, s, ImVec2(v0.x, y), fresh ? (((GetTickCount64() / 400) & 1) ? gold : white) : t.br == 'L' ? IM_COL32(140, 190, 255, 255) : t.br == 'G' ? gold : IM_COL32(255, 140, 140, 255), tx);
                 float cy = y + H * 0.055f, ch = H * 0.1f;
                 ImVec2 a0(v0.x, cy), a1(W * 0.42f, cy + ch), b0(W * 0.58f, cy), b1(v1.x, cy + ch);
                 tt_card_bg(dl, a0, a1, ch * 0.25f, IM_COL32(110, 40, 60, 245), IM_COL32(30, 10, 20, 245), gold, H * 0.003f);

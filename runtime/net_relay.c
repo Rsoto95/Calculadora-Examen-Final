@@ -3265,6 +3265,13 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
         snprintf(m, sizeof m, "Your tournament match against %s is ready.\nOpen the Tournament screen to play it.\nUntil it is over you cannot play in the Ranked Room (watching is fine).", now.opp);
         menu_popup("TOURNAMENT: YOUR TURN", m);
     }
+    /* (2026-12-11, Lenzzz: "when your next tournament match comes you sometimes don't find out") a set over while the
+     * next rival is already waiting goes straight from one set to the other: no "no set" in between, so no popup above,
+     * and the Tournament screen just showed another name (the owner: "I thought I was still against one, it was Chino") */
+    if (now.set >= 0 && old.set >= 0 && now.set != old.set && old.known && now.me >= 0) {
+        snprintf(m, sizeof m, "Your set against %s is over.\nYOUR NEXT MATCH IS READY NOW: against %s.\nOpen the Tournament screen to play it.", old.opp, now.opp);
+        menu_popup("TOURNAMENT: YOUR TURN", m);
+    }
     if (!now.w_go) g_t_watched_gid = 0;                 /* (lobby 2.7) the watched game's start is over: its next start may be watched */
     if (now.w_tid && (old.w_tid != now.w_tid || old.w_set != now.w_set)) {      /* (lobby 2.7) watching a set now: the steps */
         say("tournament: watching set %d of tournament %d (%s; seat %d)", now.w_set, now.w_tid, now.w_names, now.w_seat);
