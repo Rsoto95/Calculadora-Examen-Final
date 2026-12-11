@@ -4744,8 +4744,7 @@ static void sec_about(void) {
 }
 
 /* (2026-12-10, owner: no streaming outside the club; "y tambien anade la marca de agua") the player's name, faint, over the
- * picture all the time: a capture card or a phone cannot be stopped, but whoever posts it is known. It moves to another place
- * every 90 s so it cannot be cropped or covered once. And the capture guard (display.c): a note when a capture program is
+ * picture all the time (the bottom right corner): a capture card or a phone cannot be stopped, but whoever posts it is known. And the capture guard (display.c): a note when a capture program is
  * found (the capture is black, the game is not), and a black picture while OBS's game capture is hooked inside the game. */
 static void draw_watermark(void) {
     ImGuiIO &io = ImGui::GetIO();
@@ -4770,10 +4769,9 @@ static void draw_watermark(void) {
     }
     const char *name = net_my_name();
     if (!name || !name[0]) return;
-    static const float spots[][2] = {{0.12f, 0.30f}, {0.62f, 0.72f}, {0.38f, 0.16f}, {0.70f, 0.40f}, {0.20f, 0.80f}, {0.50f, 0.55f}};
-    int k = (int)((GetTickCount64() / 90000) % (sizeof spots / sizeof spots[0]));
-    float size = H * 0.034f, o = H > 900 ? 2.0f : 1.0f;     /* (owner: "donde esta la marca de agua?": 15 % was not seen) */
-    ImVec2 p(W * spots[k][0], H * spots[k][1]);
+    float size = H * 0.030f, o = H > 900 ? 2.0f : 1.0f;     /* (owner: "ponela en una esquina, no en medio de la pantalla"): bottom right */
+    ImVec2 ts = f->CalcTextSizeA(size, FLT_MAX, 0, name);
+    ImVec2 p(W - ts.x - W * 0.012f, H - ts.y - H * 0.012f);
     for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if (dx || dy)
         dl->AddText(f, size, ImVec2(p.x + dx * o, p.y + dy * o), IM_COL32(0, 0, 0, 70), name);
     dl->AddText(f, size, p, IM_COL32(255, 255, 255, 105), name);
