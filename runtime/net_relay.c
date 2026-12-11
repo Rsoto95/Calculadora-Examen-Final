@@ -3447,7 +3447,7 @@ int net_tourney_in_match(void) { return g_t_in_match != 0; }
 static volatile LONG g_t_wready = 1;                   /* (lobby 2.9) this game can go to the watched fight now (the lobby was told) */
 void net_tourney_watch(int tid, int set) {
     uint8_t a[4] = {20, 0, 0, (uint8_t)g_t_wready}; s16(a + 1, (uint16_t)(set < 0 ? 0xFFFF : set));
-    if (set < 0) { AcquireSRWLockShared(&g_t_lock); tid = g_t.w_tid ? g_t.w_tid : tid; ReleaseSRWLockShared(&g_t_lock); InterlockedExchange(&g_t_watch_stop, 1); }
+    if (set < 0) { AcquireSRWLockExclusive(&g_t_lock); tid = g_t.w_tid ? g_t.w_tid : tid; g_t.w_go = g_t.w_on = 0; ReleaseSRWLockExclusive(&g_t_lock); InterlockedExchange(&g_t_watch_stop, 1); }      /* (2026-12-10: go / on cleared here, so the main menu does not take this game back to the set's game before the lobby answers) */
     say("tournament: %s", set < 0 ? "stop watching" : "watch a set");
     t_request(tid, a, sizeof a);
 }

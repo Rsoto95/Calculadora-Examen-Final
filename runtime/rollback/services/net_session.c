@@ -394,6 +394,7 @@ static volatile LONG g_spec_tq;                         /* (2026-12-05, lobby 2.
 static volatile LONG g_rbs_loose;                       /* (2.2) a hall's group: a spectator's HELLO is not compared with the match (it knows only its line) */
 static uint32_t g_hall_watched;                         /* (2.2) the last hall match this game watched (its id) */
 int rbn_hall_spectating(void) { return g_spec && g_spec_hall; }
+int rbn_tq_spectating(void) { return g_spec && g_spec_tq; }      /* (2026-12-10) a tournament set's view (rollback_controller.c: B held, where to go) */
 static int g_spec_saved_local;                          /* (g_local is -1 while watching: both players are remote) */
 static uint16_t g_spec_lay[2][11]; static uint8_t g_spec_ctl[2][RBS_LCTL]; static int g_spec_ctl_ok;
 static volatile LONG64 g_rbs_tx, g_rbs_rx;
@@ -2028,7 +2029,7 @@ static uint64_t g_spec_nack_ms[2];
 static int g_spec_ck_f[2][RBS_CK]; static uint32_t g_spec_ck[2][RBS_CK];
 static void spec_start(void) {
     g_spec_leave_t0 = GetTickCount64(); InterlockedExchange(&g_spec_left_by_player, 0);
-    if (g_spec_hall && !g_spec_tq && rpl_play_active() != 2) { void menu_toast(const char *text, int ms); menu_toast("Watching. Hold B (or Esc) to stop watching.", 4000); }     /* (2026-12-08) */
+    if (g_spec_hall && rpl_play_active() != 2) { void menu_toast(const char *text, int ms); menu_toast(g_spec_tq ? "Watching this set. Hold B (or Esc) to stop watching." : "Watching. Hold B (or Esc) to stop watching.", 4000); }     /* (2026-12-08; a tournament set 2026-12-10) */
     memset(g_spec_newest, 0, sizeof g_spec_newest); g_spec_pkts = g_spec_nack_tx = g_spec_waits = g_spec_long_waits = g_spec_slow = g_spec_fast = g_spec_lead_n = g_spec_lead_sum = 0;
     g_spec_lead_min = -1; g_spec_lead_max = 0; g_spec_ck_ok = g_spec_ck_bad = g_spec_ck_lost = g_spec_far = 0; g_spec_ck_first = -1; g_spec_wait_ms = g_spec_wait_max = 0;
     g_spec_seen = g_spec_noticed = g_spec_said = 0; memset(g_spec_nack_ms, 0, sizeof g_spec_nack_ms); memset(g_spec_ck_f, 0, sizeof g_spec_ck_f);
@@ -2131,10 +2132,11 @@ static long long spec_confirmed(void) {
 /* (2026-12-08, owner: "it should be possible to leave while watching a fight; now you cannot until it ends") a hall's
  * spectator holds B (or Esc, this window in front) for 1 s: its view is left at once the way a desynced view is (player 1
  * walks off, the hall's screen opens); it stays in its line (the hall's screen: B / Y to leave the line). The fighters
- * never wait for a spectator: nothing changes for them. Not for a replay (its own bar) nor a tournament set's view. */
+ * never wait for a spectator: nothing changes for them. Not for a replay (its own bar). (2026-12-10, owner: "en torneo no se
+ * puede dejar de espectar como en ranked") a tournament set's view too: it stops watching the set, back to the main menu. */
 static ULONGLONG g_spec_leave_t0;
 static int spec_leave_held(void) {
-    if (!g_spec || !g_spec_hall || g_spec_tq || rpl_play_active() == 2) return 0;
+    if (!g_spec || !g_spec_hall || rpl_play_active() == 2) return 0;
     ULONGLONG now = GetTickCount64();
     if (!g_spec_leave_t0 || now - g_spec_leave_t0 < 2000) return 0;     /* (a B still held from the hall's screen) */
     static ULONGLONG since;
@@ -2151,7 +2153,7 @@ static volatile LONG g_spec_left_by_player;
 int rbn_spec_quit_wanted(void) {
     if (g_spec && !g_spec_quit && spec_leave_held()) {
         InterlockedExchange(&g_spec_left_by_player, 1); InterlockedExchange(&g_spec_quit, 1);
-        printf("[rbnet] spectator: hall: B / Esc held at frame %lld: this player stops watching the match, back to the hall\n", (long long)g_cur); fflush(stdout);
+        printf("[rbnet] spectator: %s: B / Esc held at frame %lld: this player stops watching the match, back to the %s\n", g_spec_tq ? "tournament" : "hall", (long long)g_cur, g_spec_tq ? "main menu" : "hall"); fflush(stdout);
     }
     return g_spec && g_spec_quit;
 }

@@ -648,9 +648,14 @@ static void rbg_step_body(Ctx *c) {
                 void menu_hall_screen_open_now(void);
                 if (stalled) { g_rbg_stall_ms += now_ms() - ts; stalled = 0; }
                 int rbn_spec_left_by_player(void); int byp = rbn_spec_left_by_player();
+                int rbn_tq_spectating(void); int tq = rbn_tq_spectating();
                 rbn_spec_give_up(byp ? "the player stopped watching (B / Esc held)" : "this view differs from the fight (desync)");
-                LOG("r1: RB NET: spectator: %s at frame %lld: this view is left at once (player 1 walks off), the hall's screen opens\n", byp ? "B / Esc held" : "desync", i);
-                menu_hall_screen_open_now();
+                LOG("r1: RB NET: spectator: %s at frame %lld: this view is left at once (player 1 walks off), %s\n", byp ? "B / Esc held" : "desync", i,
+                    tq ? (byp ? "no more watching this set: the main menu" : "the main menu (the set is still watched)") : "the hall's screen opens");
+                if (tq) {                                /* (2026-12-10) a tournament set's view: the main menu (the Tournament screen), as B before its start */
+                    void net_tourney_watch(int tid, int set); void menu_toast(const char *text, int ms);
+                    if (byp) { net_tourney_watch(0, -1); menu_toast("You stopped watching this set. Back to the main menu.", 4000); }
+                } else menu_hall_screen_open_now();
                 g_rbg_in_match = 2; g_rbg_quit_t0 = now_ms();
                 break;
             } }
