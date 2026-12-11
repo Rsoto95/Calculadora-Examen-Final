@@ -26,6 +26,7 @@
 static NetTourney g_ts;                                 /* (big: static) the lobby's last word */
 enum { TT_SET = 0, TT_BRACKET, TT_PLAYERS, TT_ORG };
 enum { TA_NONE = 0, TA_WITHDRAW, TA_START, TA_CANCEL, TA_DQ, TA_CHECKIN_OPEN };
+static int g_tt_arm = -1, g_tt_arm_n = -1;              /* (2026-12-10, owner: a stage struck by mistake) a strike / ban waits for a second A: the stage armed, at this count of struck */
 static int g_tt_tab, g_tt_row, g_tt_stage_at, g_tt_pick_open, g_tt_pick_at, g_tt_prob_open, g_tt_prob_at, g_tt_dec = -1, g_tt_dec_at, g_tt_ask, g_tt_ask_arg;
 static int g_tt_prow, g_tt_orow;                        /* the players' and the organizer's rows */
 static char g_tt_fighter[24];                           /* the fighter chosen here (a k_hall_fighters id; "" none) */
@@ -417,10 +418,16 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
                 if (nf) {
                     if (down & (BIT(B_LEFT) | BIT(B_UP))) at = (at + nf - 1) % nf;
                     if (down & (BIT(B_RIGHT) | BIT(B_DOWN))) at = (at + 1) % nf;
+                    if (free_[at] != g_tt_stage_at || g_tt_arm_n != t.nstruck) g_tt_arm = -1;      /* (moved, or a stage went: ask again) */
                     g_tt_stage_at = free_[at];
-                    if (down & BIT(B_A)) { net_tourney_stage(t.focus, t.set, t.pool[g_tt_stage_at]); printf("menu: tournament screen: %s %s\n", t.phase, t.pool[g_tt_stage_at]); fflush(stdout); }
+                    int removes = strcmp(t.phase, "pick") != 0;  /* (2026-12-10) a strike / ban takes the stage OUT: A arms it, A again removes it, B cancels */
+                    if ((down & BIT(B_B)) && removes && g_tt_arm >= 0) { g_tt_arm = -1; down &= ~BIT(B_B); }
+                    if (down & BIT(B_A)) {
+                        if (removes && g_tt_arm != g_tt_stage_at) { g_tt_arm = g_tt_stage_at; g_tt_arm_n = t.nstruck; printf("menu: tournament screen: %s %s? (A again to confirm)\n", t.phase, t.pool[g_tt_stage_at]); fflush(stdout); }
+                        else { g_tt_arm = -1; net_tourney_stage(t.focus, t.set, t.pool[g_tt_stage_at]); printf("menu: tournament screen: %s %s\n", t.phase, t.pool[g_tt_stage_at]); fflush(stdout); }
+                    }
                 }
-            }
+            } else g_tt_arm = -1;
             int chars = !strcmp(t.phase, "chars") || !strcmp(t.phase, "go");
             if (!g_tt_fighter[0] && net_hall_pick()[0]) snprintf(g_tt_fighter, sizeof g_tt_fighter, "%s", net_hall_pick());
             if (down & BIT(B_X)) { g_tt_pick_open = 1; for (int i = 0; g_tt_fighter[0] && i < HALL_FIGHTERS; i++) if (!strcmp(k_hall_fighters[i].id, g_tt_fighter)) g_tt_pick_at = i; }
@@ -624,7 +631,7 @@ static void tt_draw_bracket(ImDrawList *dl, ImFont *f, ImFont *F, const NetTourn
         dl->AddText(f, s_, ImVec2(v0.x + s_ * 0.5f, v1.y - s_ * 1.35f), hl >= 0 ? IM_COL32(255, 205, 80, 255) : IM_COL32(190, 195, 220, 255), tt_);
     }
 }
-static void tt_stage_card(ImDrawList *dl, ImFont *f, const char *id, ImVec2 a, ImVec2 b, int on, int struck, int chosen, float H) {
+static void tt_stage_card(ImDrawList *dl, ImFont *f, const char *id, ImVec2 a, ImVec2 b, int on, int struck, int chosen, float H, int removing = 0) {
     float k = (b.y - a.y) * 0.14f;
     hs_slant(dl, a, b, k, IM_COL32(50, 56, 110, 255), IM_COL32(18, 20, 46, 255));
     if (!hs_slant_image(dl, ART_STAGE, id, a, b, k, struck ? IM_COL32(110, 110, 120, 200) : IM_COL32(255, 255, 255, 255)))
@@ -637,7 +644,15 @@ static void tt_stage_card(ImDrawList *dl, ImFont *f, const char *id, ImVec2 a, I
         dl->AddLine(ImVec2(a.x + m * 1.6f, a.y + m), ImVec2(b.x - m * 1.6f, b.y - m * 1.6f), IM_COL32(235, 50, 60, 230), H * 0.006f);
         dl->AddLine(ImVec2(b.x - m * 1.6f, a.y + m), ImVec2(a.x + m * 1.6f, b.y - m * 1.6f), IM_COL32(235, 50, 60, 230), H * 0.006f);
     }
-    hs_slant_edge(dl, a, b, k, on ? hs_alpha(IM_COL32(255, 255, 255, 255), 0.7f + 0.3f * hs_pulse(6)) : chosen ? IM_COL32(255, 196, 60, 255) : IM_COL32(255, 255, 255, 60), on ? H * 0.005f : chosen ? H * 0.004f : H * 0.0015f);
+    if (removing && !struck) {                          /* (2026-12-10) the stage A takes out: red (1: under the cursor, 2: armed, A again removes it) */
+        dl->AddRectFilled(a, b, removing == 2 ? hs_alpha(IM_COL32(200, 20, 30, 255), 0.45f + 0.2f * hs_pulse(6)) : IM_COL32(170, 20, 30, 70));
+        if (removing == 2) { float m = (b.y - a.y) * 0.18f;
+            dl->AddLine(ImVec2(a.x + m * 1.6f, a.y + m), ImVec2(b.x - m * 1.6f, b.y - m * 1.6f), IM_COL32(255, 90, 90, 200), H * 0.004f);
+            dl->AddLine(ImVec2(b.x - m * 1.6f, a.y + m), ImVec2(a.x + m * 1.6f, b.y - m * 1.6f), IM_COL32(255, 90, 90, 200), H * 0.004f); }
+        const char *rt = removing == 2 ? "A AGAIN: REMOVE" : "REMOVE?"; float rs = (b.y - a.y) * 0.13f;
+        hs_text(dl, f, rs, ImVec2((a.x + b.x - hs_w(f, rs, rt)) * 0.5f, a.y + (b.y - a.y) * 0.1f), IM_COL32(255, 235, 235, 255), rt);
+    }
+    hs_slant_edge(dl, a, b, k, removing && on ? hs_alpha(IM_COL32(255, 70, 80, 255), 0.7f + 0.3f * hs_pulse(6)) : on ? hs_alpha(IM_COL32(255, 255, 255, 255), 0.7f + 0.3f * hs_pulse(6)) : chosen ? IM_COL32(255, 196, 60, 255) : IM_COL32(255, 255, 255, 60), on ? H * 0.005f : chosen ? H * 0.004f : H * 0.0015f);
     float fs = (b.y - n0.y) * 0.62f; char cut[64];
     hs_fit(cut, sizeof cut, f, fs, (b.x - a.x) * 0.9f, net_tourney_stage_name(id));
     hs_text(dl, f, fs, ImVec2((a.x + b.x - hs_w(f, fs, cut)) * 0.5f, n0.y + (b.y - n0.y - fs) * 0.5f), struck ? IM_COL32(150, 150, 160, 255) : chosen ? IM_COL32(255, 205, 80, 255) : IM_COL32(255, 255, 255, 255), cut);
@@ -857,7 +872,8 @@ static void draw_tourney_screen(void) {
                 const char *how = !strcmp(ph, "strike") ? "Take turns removing stages (1, then 2, then 1): the stage left is game 1's." :
                                   !strcmp(ph, "ban") ? "The winner of the last game bans stages the loser may not pick." : "The loser of the last game picks the stage of this one.";
                 dl->AddText(f, H * 0.022f, ImVec2(v0.x + hs_w(F, H * 0.04f, title) + W * 0.02f, py + H * 0.012f), dim, how);
-                if (t.my_turn) snprintf(tx, sizeof tx, "YOUR TURN: %s %d stage%s%s", !strcmp(ph, "pick") ? "pick" : !strcmp(ph, "ban") ? "ban" : "strike", t.left > 0 ? t.left : 1, t.left == 1 || t.left <= 0 ? "" : "s", "  (A)");
+                if (t.my_turn && !strcmp(ph, "pick")) snprintf(tx, sizeof tx, "YOUR TURN: pick the stage to play  (A)");
+                else if (t.my_turn) snprintf(tx, sizeof tx, "YOUR TURN: REMOVE %d stage%s  (A, then A again)", t.left > 0 ? t.left : 1, t.left == 1 || t.left <= 0 ? "" : "s");
                 else snprintf(tx, sizeof tx, "%s %s...", t.opp, !strcmp(ph, "pick") ? "picks the stage" : !strcmp(ph, "ban") ? "bans" : "strikes");
                 float ts_ = H * 0.03f;
                 hs_text(dl, F, ts_, ImVec2(v0.x, py + H * 0.055f), t.my_turn ? hs_alpha(gold, 0.75f + 0.25f * hs_pulse(5)) : dim, tx);
@@ -870,9 +886,12 @@ static void draw_tourney_screen(void) {
                     float cx = v0.x + gw * (i % cols), cy = gy + gh * (i / cols);
                     int on = t.my_turn && i == g_tt_stage_at && !struck;
                     float g_ = on ? gw * 0.01f * (0.6f + 0.4f * hs_pulse(6)) : 0;
-                    tt_stage_card(dl, f, t.pool[i], ImVec2(cx + gw * 0.03f - g_, cy + gh * 0.05f - g_), ImVec2(cx + gw * 0.97f + g_, cy + gh * 0.95f + g_), on, struck, 0, H);
+                    int rm = on && strcmp(ph, "pick") ? (g_tt_arm == i ? 2 : 1) : 0;
+                    tt_stage_card(dl, f, t.pool[i], ImVec2(cx + gw * 0.03f - g_, cy + gh * 0.05f - g_), ImVec2(cx + gw * 0.97f + g_, cy + gh * 0.95f + g_), on, struck, 0, H, rm);
                 }
-                if (t.my_turn) hs_button(dl, f, bs, &bx, by, "A", !strcmp(ph, "pick") ? "Pick" : !strcmp(ph, "ban") ? "Ban" : "Strike");
+                if (t.my_turn && !strcmp(ph, "pick")) hs_button(dl, f, bs, &bx, by, "A", "Pick");
+                else if (t.my_turn && g_tt_arm >= 0 && g_tt_arm < t.npool) { char cl[96]; snprintf(cl, sizeof cl, "Confirm: remove %s", net_tourney_stage_name(t.pool[g_tt_arm])); hs_button(dl, f, bs, &bx, by, "A", cl); hs_button(dl, f, bs, &bx, by, "B", "Cancel"); }
+                else if (t.my_turn) hs_button(dl, f, bs, &bx, by, "A", "Remove");
             } else if (!strcmp(ph, "chars") || !strcmp(ph, "go")) {      /* ---- the fighters, ready */
                 float sw = (v1.x - v0.x) * 0.36f, sh = sw * 0.5f;
                 if (sh > v1.y - py - H * 0.1f) { sh = v1.y - py - H * 0.1f; sw = sh * 2; }
@@ -947,7 +966,7 @@ static void draw_tourney_screen(void) {
             }
             hs_button(dl, f, bs, &bx, by, "Y", "Report a problem");
             hs_button(dl, f, bs, &bx, by, "L/R", "Bracket");
-            hs_button(dl, f, bs, &bx, by, "B", t.ready_me ? "Not ready" : "Close");
+            if (g_tt_arm < 0) hs_button(dl, f, bs, &bx, by, "B", t.ready_me ? "Not ready" : "Close");      /* (armed: B cancels, said above) */
         }
     } else if (g_tt_tab == TT_BRACKET) {
         if (!t.focus || !t.nsets) {
