@@ -51,6 +51,11 @@ static void sk_root(char *out, int n) {                 /* <exe folder>\skins */
     char p[MAX_PATH + 16]; DWORD k = GetModuleFileNameA(NULL, p, MAX_PATH);
     while (k && p[k - 1] != '\\' && p[k - 1] != '/') k--;
     p[k] = 0; snprintf(out, (size_t)n, "%sskins", p);
+#ifndef _WIN32
+    /* (2026-12-10, Kainé's Linux log: every skin "download failed") the shim's GetModuleFileNameA gives '\\' separators, which
+     * plat_fopen turns back but mkdir() and curl's -o do not: the file landed in a folder literally named "\\home\\...\\skins" */
+    for (char *q = out; *q; q++) if (*q == '\\') *q = '/';
+#endif
 }
 #ifdef _WIN32
 #include <direct.h>
@@ -126,10 +131,19 @@ static int sk_http(const char *method, const char *path, const char *in_file, co
     char host[256], cmd[2048]; int port, secure; sk_web(host, sizeof host, &port, &secure);
     for (const char *q = host; *q; q++) if (!isalnum((unsigned char)*q) && !strchr(".-", *q)) return -1;      /* (a shell line: only a plain host name) */
     for (const char *q = path; *q; q++) if (!isalnum((unsigned char)*q) && !strchr("/._-", *q)) return -1;
-    snprintf(cmd, sizeof cmd, "curl -sf --max-time 300 --max-filesize %u -X %s %s%s%s%s -o '%s' '%s://%s:%d%s' >/dev/null 2>&1", most ? most : 100000000u, method,
+    if ((in_file && strchr(in_file, '\'')) || (out_file && strchr(out_file, '\''))) return -1;
+    /* (2026-12-10) the real HTTP status (curl -w), not only "worked or not": a 404 asks the server for the skin, as on Windows */
+    snprintf(cmd, sizeof cmd, "curl -s --max-time 300 --max-filesize %u -X %s %s%s%s%s -o '%s' -w '%%{http_code}' '%s://%s:%d%s' 2>/dev/null", most ? most : 100000000u, method,
              in_file ? "--data-binary @'" : "", in_file ? in_file : "", in_file ? "'" : "", in_file ? " -H 'Content-Type: application/octet-stream'" : "",
              out_file ? out_file : "/dev/null", secure ? "https" : "http", host, port, path);
-    return system(cmd) == 0 ? 200 : -1;
+    FILE *pp = popen(cmd, "r");
+    if (!pp) return -1;
+    char got[16] = ""; size_t k = fread(got, 1, sizeof got - 1, pp); got[k] = 0;
+    int rc = pclose(pp), status = atoi(got);
+    if (rc != 0 && status == 200) status = -1;          /* (cut short: too big, or the time ran out) */
+    if (status <= 0) status = -1;
+    if (status != 200 && out_file) remove(out_file);    /* (never keep an error page as a skin) */
+    return status;
 }
 #endif
 static int sk_sha_file(const char *path, char hex[65]) {
