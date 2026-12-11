@@ -2534,6 +2534,10 @@ void net_hall_parked(uint64_t chara, int by_pilot) {
     if (!by_pilot) InterlockedExchange64(&g_hall_own_chara, (LONG64)chara);
 }
 
+int net_tourney_my_set_on(char *opp, int n) {           /* (2026-12-10) this player's own set is there to play now (1); opp: the rival */
+    AcquireSRWLockShared(&g_t_lock); int on = g_t.known && g_t.set >= 0; if (on && opp) snprintf(opp, (size_t)n, "%s", g_t.opp); ReleaseSRWLockShared(&g_t_lock);
+    return on;
+}
 static int tourney_match_over(void);
 void net_hall_match_over(void) {                        /* a rollback match ended: in a hall the game goes back to waiting by itself */
     if (!hall_raw() && tourney_match_over()) return;    /* (2026-12-05) a tournament game: back to the main menu (its Tournament screen) */
@@ -2650,6 +2654,13 @@ static void hall_list(const uint8_t *p, int n) {        /* (client thread) a HAL
 }
 void net_hall_op(int op, uint32_t arg, const char *code) {
     if (!net_online() || (!gfx_hall() && op != NET_HALL_LEAVE)) return;
+    {   int net_tourney_my_set_on(char *opp, int n); char opp[40];      /* (2026-12-10, owner) a tournament set to play now: no Ranked match (the lobby refuses it too) */
+        int play = op == NET_HALL_SIT || op == NET_HALL_CHALLENGE || op == NET_HALL_ACCEPT || op == NET_HALL_MONEY || op == NET_HALL_MONEY_ACCEPT
+                   || (op == NET_HALL_QUEUE && !(arg & NET_HALL_AS_WATCHER));
+        if (play && net_tourney_my_set_on(opp, sizeof opp)) {
+            char m[300]; snprintf(m, sizeof m, "Your tournament match against %s is ready: play it first (the Tournament screen).\nYou can play here again while you wait for your next rival.", opp);
+            menu_popup("Tournament", m); say("hall: not now: this player's tournament set is ready"); return;
+        } }
     if (op == NET_HALL_BACK && !hall_raw()) return;    /* (2026-12-05) a tournament game's results pilot: not in a hall, nothing to tell it */
     if (op == NET_HALL_ENTER || op == NET_HALL_MAKE) {
         AcquireSRWLockExclusive(&g_hall_lock);
@@ -3252,6 +3263,10 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
         if (strstr(now.err, "not counted") || strstr(now.err, "connection") || strstr(now.err, "review") || strstr(now.err, "choice") || strstr(now.err, "decides")) menu_popup("Tournament", now.err);
     }
     if (now.set >= 0 && (old.set != now.set || old.game != now.game)) say("tournament: set %d, game %d against %s", now.set, now.game, now.opp);
+    if (now.set >= 0 && old.set < 0 && old.known && now.me >= 0) {      /* (2026-12-10, owner: "a warning that it is his turn") */
+        snprintf(m, sizeof m, "Your tournament match against %s is ready.\nOpen the Tournament screen to play it.\nUntil it is over you cannot play in the Ranked Room (watching is fine).", now.opp);
+        menu_popup("TOURNAMENT: YOUR TURN", m);
+    }
     if (!now.w_go) g_t_watched_gid = 0;                 /* (lobby 2.7) the watched game's start is over: its next start may be watched */
     if (now.w_tid && (old.w_tid != now.w_tid || old.w_set != now.w_set)) {      /* (lobby 2.7) watching a set now: the steps */
         say("tournament: watching set %d of tournament %d (%s; seat %d)", now.w_set, now.w_tid, now.w_names, now.w_seat);

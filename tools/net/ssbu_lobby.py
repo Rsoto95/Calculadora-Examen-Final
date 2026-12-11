@@ -803,6 +803,35 @@ class TourneyMixin:
                 return x
         return None
 
+    def t_presence(self, now):
+        """(2026-12-10, owner: "the check-in should be whether the player is online in the game") a player whose game is on the
+        lobby while its set waits to be played is HERE: its no-show clock never ends it (a game restarting is still here: it
+        was seen). And while that set is there to play, it plays no Ranked Room match: out of its station / its line to play
+        (not while its station's match is on: after it; watching is fine), as the game says (net_relay.c)."""
+        for t in self.tourneys.all.values():
+            if t.state != "running":
+                continue
+            for sid, v in enumerate(t.view):
+                if v["state"] != "ready":
+                    continue
+                for e in v["p"]:
+                    if e is not None and self.t_client(t, e) is not None:
+                        t.seen_at_setup(sid, e)
+        for c in list(self.by_at.values()):
+            h = c.hall
+            if h is None or self.t_active(c) is None:
+                continue
+            st, changed = h.station_of(c), False
+            if st is not None and not st.playing:
+                changed = self.hall_stand(h, c, "its tournament set is ready") or True
+            ln = h.line_of(c)
+            if ln is not None and c not in ln.watchers:
+                changed = self.hall_unqueue(h, c, "its tournament set is ready") or changed
+            if c.hall_to is not None:
+                c.hall_to, changed = None, True
+            if changed:
+                self.hall_changed(h, now)
+
     def t_active(self, c):
         """(tournament, entrant, set id) of c's set being played now, or None"""
         pid = self.t_pid(c)
@@ -1605,6 +1634,7 @@ class TourneyMixin:
                     self.t_play_at.pop(key, None)
             if moved:
                 self.t_changed(t, now)
+        self.t_presence(now)                            # (2026-12-10) online = here (no no-show), and no Ranked match while a set waits
         for t in list(self.tourneys.all.values()):
             done = t.sweep()
             for sid, what in done:
@@ -3402,6 +3432,10 @@ class Lobby(TourneyMixin):
     def on_hall(self, c, op, arg, code, now):
         """HALL from a game (see the top of this file)."""
         h = c.hall
+        if h is not None and (op in (H_SIT, H_CHALLENGE, H_ACCEPT, H_MONEY, H_MONEY_ACCEPT) or (op == H_QUEUE and not arg & H_AS_WATCHER)) \
+                and self.t_active(c) is not None:      # (2026-12-10) its tournament set first (waiting for a rival: it may play here)
+            self.say("hall %s: %s may not play here: its tournament set is ready" % (h.code, c.name))
+            return self.hall_send(c, now)
         if op == H_LOOK and h is None:
             return self.hall_list_send(c)
         if op == H_LEAVE:

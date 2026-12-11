@@ -392,6 +392,8 @@ class TournamentLobbyTest(unittest.TestCase):
         self.assertTrue(any("no organizer or mod is online" in l for l in self.lines))
 
     def test_watchers_wait(self):
+        """(2026-12-10, owner: "as in the Ranked Room") the players no longer wait for a watcher (watch_wait 0): it joins
+        the game in progress"""
         org, a, b, tid = self.two_players("Rober", "napky", "Fredy", b"WATCH")
         w = self.fake("Luis")
         _, va = a.view(tid)
@@ -400,17 +402,8 @@ class TournamentLobbyTest(unittest.TestCase):
         self.assertNotIn("err", wv)
         self.to_ready(a, b, tid)
         _, va = a.view(tid)
-        self.assertEqual(va["go"], ["0"], va)                        # (the players wait for the watcher)
-        self.assertEqual(va["spw"][0], "1")
-        self.assertGreater(int(va["spw"][1]), 50)
-        _, wv = w.view(tid)
-        self.assertEqual(wv["wt"][3], "0")
-        w.view(tid, L.T_WATCH, struct.pack(">HB", sid, 1))           # (its game is ready to watch)
-        _, va = a.view(tid)
-        self.assertEqual(va["go"], ["1"], va)
+        self.assertEqual(va["go"], ["1"], va)                        # (nobody waits for the watcher)
         self.assertNotIn("spw", va)
-        _, wv = w.view(tid)
-        self.assertEqual(wv["wt"][3], "1")
 
     def post(self, path, args, tok=""):
         req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.sport, path), data=json.dumps(args).encode(), method="POST",
