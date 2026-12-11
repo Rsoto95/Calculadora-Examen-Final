@@ -938,6 +938,7 @@ class TourneyMixin:
             if a is None:
                 return "you have no set to play now"
             t, e, sid = a
+            t.seen_at_setup(sid, e)                      # (2026-12-10) any step of the set-up (a strike too) says this player is here: no no-show
             if op == T_STAGE:
                 sid2, n = struct.unpack_from(">HB", args, 0)
                 if sid2 != sid:

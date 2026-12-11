@@ -285,7 +285,11 @@ static void pilot_end(const char *why, int tell) {
 static void pilot_tick(void) {                           /* once per poll of player 1 */
     LONG req = InterlockedExchange(&g_pilot_req, 0);
     if (req < 0 && g_pilot_state) { pilot_end("stopped", 0); return; }
-    if (req > 0 && gfx_hall()) {
+    {   long long net_tourney_over_ms(void); long long tov = net_tourney_over_ms();      /* (2026-12-10, owner: "the spectator's results do not go by themselves")
+                                                          * a tournament game's results: also without hall = on (off by default: a watcher or a
+                                                          * player who never opened the Ranked Room stayed on them, and the set waited for it) */
+        if (req == 1 && !gfx_hall() && !(tov >= 0 && tov < 90000)) req = 0; else if (req > 1 && !gfx_hall()) req = 0; }
+    if (req > 0) {
         g_pilot_t0 = GetTickCount64(); g_pilot_vk = 0; g_pilot_hold = 0; g_pilot_fight = 0; g_pilot_rounds = 0;
         g_pilot_gap = 0;
         g_pilot_rounds = req == 3;                      /* (1: the stage select is behind) */
