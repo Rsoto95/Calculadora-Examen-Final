@@ -192,15 +192,76 @@ class Tournament:
             self.changed()
 
     def reseed(self):
-        if self.seed_mode == "rating":
+        if self.seed_mode in ("rating", "pods"):
             rnd = random.Random(self.salt)
             unrated = [e for e in self.entrants if e["rating"] is None]
             rnd.shuffle(unrated)
             self.entrants = sorted((e for e in self.entrants if e["rating"] is not None), key=lambda e: -e["rating"]) + unrated
+            if self.seed_mode == "pods":
+                self.pod_seed(rnd)
         elif self.seed_mode == "random":
             rnd = random.Random(self.salt)
             self.entrants.sort(key=lambda e: e["pid"])
             rnd.shuffle(self.entrants)
+
+    # (2026-12-11, owner: "las matches se repiten bastante": the seeds by rating are the same every week, and so is every early
+    # set) seed_mode "pods": the rating puts each player in a pod (seeds 1-2, 3-4, 5-8, 9-16, 17-32, ...) and the order inside a
+    # pod is drawn. Then the draw is changed by swaps inside the pods (never across: a pod's level stays) to avoid the sets its
+    # players had in the last finished tournaments (recent_of: the lobby's {frozenset(pid, pid): times}): winners round 1 counts
+    # 3, the likely winners round 2 and losers round 1 (the favourites / underdogs by seed) 1 each.
+    @staticmethod
+    def pods(n):
+        """[(start, end)] of the seed positions (0-based, end excluded) of each pod for n players"""
+        out, a, b = [], 0, 2
+        while a < n:
+            out.append((a, min(b, n)))
+            a, b = b, b * 2
+        return out
+
+    def pod_cost(self, order, recent):
+        n = len(self.entrants)
+        size = 2
+        while size < n:
+            size *= 2
+        so = seed_order(size)
+        pid = lambda s: self.entrants[s - 1]["pid"] if s <= n else None
+        met = lambda a, b: recent.get(frozenset((a, b)), 0) if a and b else 0
+        cost, fav, dog = 0, [], []
+        for i in range(size // 2):
+            a, b = so[2 * i], so[2 * i + 1]
+            cost += 3 * met(pid(a), pid(b))
+            fav.append(pid(min(a, b))); dog.append(pid(max(a, b)) if max(a, b) <= n else None)
+        for i in range(0, len(fav) - 1, 2):
+            cost += met(fav[i], fav[i + 1]) + met(dog[i], dog[i + 1])
+        return cost
+
+    def pod_seed(self, rnd):
+        n = len(self.entrants)
+        for a, b in self.pods(n):
+            part = self.entrants[a:b]
+            rnd.shuffle(part)
+            self.entrants[a:b] = part
+        recent_of = getattr(self, "recent_of", None)
+        recent = recent_of() if recent_of else {}
+        self.pod_note = {"recent": 0, "left": 0}
+        if not recent or n < 3:
+            return
+        cost = self.pod_cost(None, recent)
+        self.pod_note["recent"] = cost
+        pods = [(a, b) for a, b in self.pods(n) if b - a >= 2]
+        for _ in range(60 * n):
+            if not cost:
+                break
+            a, b = pods[rnd.randrange(len(pods))]
+            i, j = rnd.sample(range(a, b), 2)
+            e = self.entrants
+            e[i], e[j] = e[j], e[i]
+            c = self.pod_cost(None, recent)
+            if c <= cost:
+                cost = c
+            else:
+                e[i], e[j] = e[j], e[i]
+        self.pod_note["left"] = cost
 
     def refresh_ratings(self, rating_of):
         """(2026-12-09, owner: "the rating seeding is the rating they signed up with, not the current one") every entrant's
@@ -212,7 +273,7 @@ class Tournament:
         for e in self.entrants:
             r = rating_of(e["pid"])
             e["rating"] = round(r, 1) if r is not None else None
-        if self.seed_mode == "rating":
+        if self.seed_mode in ("rating", "pods"):
             self.reseed()
         if [(e["pid"], e["rating"]) for e in self.entrants] == before:
             return False
@@ -222,10 +283,10 @@ class Tournament:
     def set_seed_mode(self, mode):
         if self.state not in ("signup", "checkin"):
             raise Error("the bracket is made already")
-        if mode not in ("rating", "random", "manual"):
+        if mode not in ("rating", "random", "manual", "pods"):
             raise Error("unknown seeding mode")
         self.seed_mode = mode
-        if mode == "random":
+        if mode in ("random", "pods"):
             self.salt = random.getrandbits(32)
         self.reseed()
         self.changed()
@@ -246,6 +307,10 @@ class Tournament:
             raise Error("already started")
         if getattr(self, "rating_of", None):           # (2026-12-09) the seeds by the ratings of now (the lobby sets rating_of)
             self.refresh_ratings(self.rating_of)
+        if self.seed_mode == "pods" and self.state in ("signup", "checkin"):
+            if self.state == "checkin":                 # (the pods of the ones who are there)
+                self.entrants = [e for e in self.entrants if e.get("in")]
+            self.reseed()                               # (2026-12-11) the draw against the latest tournaments, once more
         if self.state == "checkin":                   # (the ones who did not check in are left out)
             self.entrants = [e for e in self.entrants if e.get("in")]
         if len(self.entrants) < 2:

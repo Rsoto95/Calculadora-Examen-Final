@@ -1031,7 +1031,7 @@ class TourneyMixin:
                 t.open_checkin()
                 self.say("tournament %d: check-in open" % t.id)
             elif op == T_SEEDMODE:
-                t.set_seed_mode(("rating", "random", "manual")[args[0]] if args[0] < 3 else "?")
+                t.set_seed_mode(("rating", "random", "manual", "pods")[args[0]] if args[0] < 4 else "?")
             elif op == T_MOVE:
                 t.move(args[0], args[1])
             elif op == T_DQ:
@@ -1571,6 +1571,20 @@ class TourneyMixin:
             return None
         return row[1] if row is not None and row[4] + row[5] > 0 else None
 
+    def t_recent_pairs(self, t, last=3):
+        """(2026-12-11, seed_mode "pods") {frozenset(pid, pid): times} of the sets played in the last `last` finished
+        tournaments (not ladder matches or moneymatches, not t): whom each player already met"""
+        done = [x for x in self.tourneys.all.values() if x is not t and not x.is_ladder() and x.state == "done"]
+        out = {}
+        for x in sorted(done, key=lambda x: x.id)[-last:]:
+            for v in x.view:
+                a, b = v.get("p") or (None, None)
+                if a is None or b is None or tournament_mod.BYE in (a, b) or v.get("state") != "done":
+                    continue
+                k = frozenset((x.entrants[a]["pid"], x.entrants[b]["pid"]))
+                out[k] = out.get(k, 0) + 1
+        return out
+
     def t_sweep(self, now):
         """the tournaments' clocks (stage steps, no-shows: tournament.py sweep); a game with one report only after
         T_REPORT_WAIT s: it counts when the other player's game is gone (it closed), else the game is played again"""
@@ -1580,6 +1594,8 @@ class TourneyMixin:
         if refresh:
             self._t_rating_at = now
         for t in list(self.tourneys.all.values()):
+            if not t.is_ladder() and t.state in ("signup", "checkin") and not getattr(t, "recent_of", None):
+                t.recent_of = (lambda t=t: self.t_recent_pairs(t))
             if self.ladder is not None and not t.is_ladder() and t.state in ("signup", "checkin"):
                 t.rating_of = self.t_rating_of
                 if refresh:
@@ -5172,7 +5188,7 @@ function orgPanel(t) {
     h += "<p class=sub>Los sets se juegan solos. En el bracket puedes marcar un resultado o pedir que un set se juegue de nuevo; en Jugadores, descalificar (DQ).</p>";
   }
   if (t.state === "signup" || t.state === "checkin") {
-    h += " Seeding: <select id=sm>" + [["rating", "por rating"], ["random", "al azar"], ["manual", "manual"]].map(x =>
+    h += " Seeding: <select id=sm>" + [["rating", "por rating"], ["pods", "por grupos de rating (sin repetir cruces)"], ["random", "al azar"], ["manual", "manual"]].map(x =>
          "<option value=" + x[0] + (t.seed_mode === x[0] ? " selected" : "") + ">" + x[1] + "</option>").join("") + "</select> ";
   }
   if (t.state !== "done" && t.state !== "cancelled") {

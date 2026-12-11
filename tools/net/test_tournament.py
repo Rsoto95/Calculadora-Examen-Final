@@ -89,6 +89,49 @@ class SeedRatingNowTest(unittest.TestCase):
         self.assertFalse(t.refresh_ratings(now.get))    # (the bracket is made: no more)
 
 
+class PodSeedingTest(unittest.TestCase):
+    # (2026-12-11, owner: the same sets every week) seed_mode "pods"
+    def r1(self, t):
+        return {frozenset((t.entrants[v["p"][0]]["pid"], t.entrants[v["p"][1]]["pid"])) for s, v in zip(t.sets, t.view)
+                if s["br"] == "W" and s["round"] == 1 and None not in v["p"] and T.BYE not in v["p"]}
+
+    def test_pods_keep_the_level(self):
+        for salt in range(20):
+            t = make(28, seed=salt)
+            t.set_seed_mode("pods")
+            for a, b in T.Tournament.pods(28):          # each pod holds exactly the players of those rating places
+                self.assertEqual(sorted(e["pid"] for e in t.entrants[a:b]), ["p%02d" % i for i in range(a, b)])
+
+    def test_draws_differ(self):
+        seen = set()
+        for salt in range(10):
+            t = make(28, seed=salt)
+            t.set_seed_mode("pods")
+            t.start()
+            seen.add(frozenset(self.r1(t)))
+        self.assertGreater(len(seen), 5)               # (the same ratings, other first-round sets)
+
+    def test_rating_mode_unchanged(self):
+        a, b = make(28, seed=1), make(28, seed=2)
+        a.start(); b.start()
+        self.assertEqual(self.r1(a), self.r1(b))      # (rating: always the same sets, as before)
+
+    def test_recent_sets_avoided(self):
+        base = make(28, seed=7)
+        base.start()
+        recent = {k: 1 for k in self.r1(base)}         # last week's first round (rating seeds) met already
+        hits = 0
+        for salt in range(20):
+            t = make(28, seed=salt)
+            t.recent_of = lambda: recent
+            t.set_seed_mode("pods")
+            t.start()
+            hits += len(self.r1(t) & set(recent))
+            for a, b in T.Tournament.pods(28):
+                self.assertEqual(sorted(e["pid"] for e in t.entrants[a:b]), ["p%02d" % i for i in range(a, b)])
+        self.assertEqual(hits, 0)
+
+
 class BracketTest(unittest.TestCase):
     def test_every_size_to_the_end(self):
         for n in range(2, 65):
