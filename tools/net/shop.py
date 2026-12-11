@@ -809,6 +809,27 @@ class Shop:
         self.db.commit()
         return code, None
 
+    def streamer_lines(self, acc):
+        """(2026-12-10, owner: "Kaine me ayuda a stremear ... deberia de tener acceso a stremear") "cap 1" for a player on
+        streamers.txt (the shop folder on the server: one ladder name a line, # comments; the owner edits it, read when it
+        changes): that player's game lets OBS and the like capture it (display.c capture guard)"""
+        if not self.dir:
+            return []
+        p = os.path.join(self.dir, "streamers.txt")
+        try:
+            mt = os.path.getmtime(p)
+        except OSError:
+            return []
+        if getattr(self, "_streamers_mt", None) != mt:
+            try:
+                with open(p, encoding="utf-8") as f:
+                    self._streamers = {ln.split("#")[0].strip().casefold() for ln in f} - {""}
+            except OSError:
+                self._streamers = set()
+            self._streamers_mt = mt
+        row = self.db.execute("SELECT name FROM players WHERE id = ?", (acc,)).fetchone()
+        return ["cap 1"] if row and row[0] and row[0].casefold() in self._streamers else []
+
     def invite_lines(self, acc):
         """ivp <can 0/1> <games> <need> <age> <need> <days> <need>|<why not>; ivl <state> <expires> <link>|<guest> (state 0 waiting,
         1 joined, 2 reward paid, 3 expired, 4 no reward: same home); ivt <kind 1 joined / 2 paid> <coins>|<guest> once each"""

@@ -332,6 +332,7 @@ typedef struct {
     int welcome; char welcome_from[33];
 } NetShop;
 typedef struct { int kind, coins; char name[33]; } NetShopNote;      /* kind 1: my friend joined the club; 2: they played 10 ranked (coins) */
+int net_capture_ok(void);                 /* (2026-12-10) the owner lets this player stream: display.c capture guard */
 int net_shop_notes(NetShopNote *out, int max);  /* (2026-12-10) the lobby's one-time news, taken (never blocks)  */
 void net_shop_get(NetShop *out);
 void net_shop_watch(void);                      /* the Shop / Locker screen is open: it looks every 2 s */

@@ -15,6 +15,10 @@
 static SRWLOCK g_sh_lock = SRWLOCK_INIT;
 static NetShop g_sh;                                    /* (g_sh_lock) */
 static NetShopNote g_sh_notes[8]; static int g_sh_nnotes;     /* (g_sh_lock) the lobby's "ivt" news not shown yet */
+/* (2026-12-10, owner: "Kaine me ayuda a stremear ... deberia de tener acceso a stremear") the lobby's "cap 1" line: this
+ * account may stream (shop.py streamers.txt, kept by the owner on the server); display.c's capture guard lets capture through */
+static volatile LONG g_capture_ok;
+int net_capture_ok(void) { return (int)g_capture_ok; }
 int net_shop_notes(NetShopNote *out, int max) {
     AcquireSRWLockExclusive(&g_sh_lock);
     int n = g_sh_nnotes < max ? g_sh_nnotes : max;
@@ -402,7 +406,7 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
     static NetShop s;
     memset(&s, 0, sizeof s); s.known = 1;
     uint32_t ups[16]; int nup = 0;
-    NetShopNote notes[8]; int nnote = 0;
+    NetShopNote notes[8]; int nnote = 0, cap = 0;
     char *ctx = NULL;
     for (char *ln = strtok_s(text, "\n", &ctx); ln; ln = strtok_s(NULL, "\n", &ctx)) {
         if (!strncmp(ln, "off ", 4)) snprintf(s.off, sizeof s.off, "%s", ln + 4);
@@ -427,11 +431,14 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
         } else if (!strncmp(ln, "ivt ", 4) && nnote < 8) {
             char *bar = strchr(ln, '|'); NetShopNote *o = &notes[nnote];
             if (sscanf(ln + 4, "%d %d", &o->kind, &o->coins) == 2) { snprintf(o->name, sizeof o->name, "%s", bar ? bar + 1 : ""); nnote++; }
+        } else if (!strncmp(ln, "cap ", 4)) {             /* (2026-12-10) the owner let this player stream (display.c capture guard) */
+            cap = atoi(ln + 4) == 1;
         } else if (!strncmp(ln, "ivw ", 4)) {
             char *bar = strchr(ln, '|'); s.welcome = atoi(ln + 4);
             if (bar) snprintf(s.welcome_from, sizeof s.welcome_from, "%s", bar + 1);
         }
     }
+    if (cap != (int)g_capture_ok) { InterlockedExchange(&g_capture_ok, cap); say("shop: streaming %s for this player (the owner's list)", cap ? "allowed" : "not allowed"); }
     for (int i = 0; i < s.neq; i++) for (int k = 0; k < s.n; k++) if (s.items[k].id == s.eq[i].id) { s.eq[i].size = s.items[k].size; memcpy(s.eq[i].sha, s.items[k].sha, 65); s.eq[i].on_server = s.items[k].on_server; }
     AcquireSRWLockExclusive(&g_sh_lock);
     int was_off = g_sh.known && g_sh.off[0];

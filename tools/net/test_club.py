@@ -67,6 +67,15 @@ class ClubTest(unittest.TestCase):
             self.games(self.a, 1, self.clock() - d * S.DAY)
         self.assertIsNone(self.shop.invite_progress(self.a)[0])
 
+    def test_streamers(self):
+        self.assertEqual(self.shop.streamer_lines(self.a), [])                  # (no shop folder: nobody)
+        d = tempfile.mkdtemp()
+        sh = S.Shop(self.ld.db, d, now=self.clock)
+        self.assertEqual(sh.streamer_lines(self.a), [])
+        with open(os.path.join(d, "streamers.txt"), "w", encoding="utf-8") as f:
+            f.write("# who may stream\n  ANA \nOtro\n")
+        self.assertEqual(sh.streamer_lines(self.a), ["cap 1"])                   # (case and spaces do not matter)
+
     def test_link_limits_and_code(self):
         self.assertIsNotNone(self.shop.invite_issue(self.a, SECRET)[1])          # (not a member yet)
         self.member(self.a)

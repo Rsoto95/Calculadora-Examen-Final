@@ -8,6 +8,7 @@
 #include "runtime.h"
 #include "hostrt.h"
 #include "gfx_options.h"
+#include "net_stats.h"
 
 #define A0 (c->x[0])
 #define A1 (c->x[1])
@@ -444,12 +445,13 @@ static DWORD WINAPI capture_guard_thread(LPVOID arg) {
             CloseHandle(snap);
         }
         if (GetModuleHandleA("graphics-hook64.dll") || GetModuleHandleA("graphics-hook32.dll")) { found = 2; snprintf(what, sizeof what, "OBS game capture"); }
+        if (found && net_capture_ok()) { found = 0; snprintf(what, sizeof what, "allowed: on the owner's list"); }
         if (found != on) {
             BOOL ok = SetWindowDisplayAffinity(h, found ? 0x11 /* WDA_EXCLUDEFROMCAPTURE */ : 0);
             if (!ok && found) ok = SetWindowDisplayAffinity(h, 1 /* WDA_MONITOR: black (Windows before 10 2004) */);
             snprintf(g_capture_what, sizeof g_capture_what, "%s", what);
             InterlockedExchange(&g_capture_state, found);
-            printf("display: capture guard: %s%s%s\n", found ? "capture blocked (" : "capture allowed", what, found ? (ok ? ")" : ", affinity refused)") : "");
+            printf("display: capture guard: %s%s%s%s\n", found ? "capture blocked (" : "capture allowed", found ? what : (what[0] ? " (" : ""), found ? "" : what, found ? (ok ? ")" : ", affinity refused)") : (what[0] ? ")" : ""));
             fflush(stdout);
             on = found;
         }

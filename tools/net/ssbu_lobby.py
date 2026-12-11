@@ -2892,6 +2892,7 @@ class Lobby(TourneyMixin):
         rv = self.rival_client(c)
         self.shop_send(c, seq if op != SH_LOOK else (c.shop_seq or 0), sh.lines(acc, c.shop_msg)
                        + sh.rival_lines(acc, rv.ladder_id if rv is not None else None) + sh.invite_lines(acc)
+                       + sh.streamer_lines(acc)
                        + (sh.watch_lines(self.watched_accounts(c)) if rv is None else []))
 
     def watched_accounts(self, c):
