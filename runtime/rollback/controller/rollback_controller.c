@@ -461,11 +461,24 @@ static void rbg_step_body(Ctx *c) {
         {   /* start barrier: both games begin frame 1 together (the one that finished loading first waits here, at frame 0,
              * instead of stalling seconds at frame 8 with states it might have to roll back to: rnh2 / rnh3 hung after that) */
             double tb = now_ms(), lastx = 0, blim = spect ? 30000.0 : 120000.0;      /* (2026-11-02) a spectator: both fighters' first pads, at most 30 s */
+            int late = rbn_peer_started();             /* (2026-12-10) the other game was here first: this one is the late one */
+            /* (2026-12-10, owner: "at the start it always froze a while") the wait for the other game's loading: a notice drawn on
+             * the frozen picture after 0.4 s (as the spectator's wait does), instead of a still screen */
+            void menu_notice(const char *text); void nvn_front_osk_redraw(void); long long nvn_front_presents(void);
+            double last_note = 0, last_redraw = 0, presents_at = tb; long long presents = nvn_front_presents(); int noted = 0;
             while (!rbn_peer_started() && now_ms() - tb < blim) {
                 if (now_ms() - lastx >= 50) { lastx = now_ms(); rbn_hello(); if (spect) rbn_resend(); }
                 rbn_drain(i);
+                if (!spect && now_ms() - tb >= 400 && now_ms() - last_note >= 250) {
+                    char t[200]; snprintf(t, sizeof t, "Waiting for your rival's game to load the fight (%.1f s)...\nThe fight starts for both of you at the same time.", (now_ms() - tb) / 1000.0);
+                    menu_notice(t); last_note = now_ms(); noted = 1;
+                }
+                {   long long pr = nvn_front_presents();
+                    if (pr != presents) { presents = pr; presents_at = now_ms(); }
+                    else if (noted && now_ms() - presents_at > 100 && now_ms() - last_redraw >= 100) { last_redraw = now_ms(); nvn_front_osk_redraw(); } }
                 rbg_wait_until(now_ms() + 1.0);
             }
+            if (noted) menu_notice(NULL);
             if (spect && !rbn_peer_started()) {
                 LOG("r1: RB NET: spectator: no pads from both fighters in %.0f ms at the match start: this view is given up (player 1 walks off)\n", now_ms() - tb);
                 rbn_spec_give_up("no pads from the fighters at the match start for 30 s");
@@ -473,6 +486,17 @@ static void rbg_step_body(Ctx *c) {
                 return;
             }
             rbn_hello(); rbn_choose_delay();
+            /* (2026-12-10, owner: "why 211 rollbacks in game 4": 105 in its first 10 s, the clocks ~21 ms apart) the game that came
+             * last saw the other's "in the match" already and went on at once, while the other went on only when this one's
+             * message reached it, half a round trip later: the late one ran ~1.5 frames ahead from frame 1. It now waits that
+             * half round trip too (SSBU_RB_NET_STARTALIGN=0: off), so both begin frame 1 together. */
+            {   static int align = -1; if (align < 0) { const char *e = getenv("SSBU_RB_NET_STARTALIGN"); align = !(e && e[0] == '0'); }
+                int rtt = rbn_rtt_ms();
+                if (align && late && !spect && rbn_peer_started() && rtt > 0 && rtt < 400) {
+                    double until = now_ms() + rtt / 2.0;
+                    while (now_ms() < until) { rbn_drain(i); double nx = now_ms() + 1.0; rbg_wait_until(nx < until ? nx : until); }
+                    LOG("r1: RB NET: start barrier: this game came last: it waited half the round trip (%.1f ms) so both begin frame 1 together\n", rtt / 2.0);
+                } }
             if (i > rbn_delay()) LOG("r1: RB NET: WARNING: the base state is frame %lld, later than the input delay (%d): the other player's first pads may differ (desync risk)\n", i, rbn_delay());
             LOG("r1: RB NET: start barrier: the other game %s after %.0f ms\n", rbn_peer_started() ? "is in the match" : "DID NOT ANSWER (going on)", now_ms() - tb);
         }

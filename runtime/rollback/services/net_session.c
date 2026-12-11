@@ -1612,9 +1612,16 @@ static long long g_ask_win0_f, g_ask_win0_mis, g_ask_last_f = -100000, g_raise_l
 static void delay_adjust(long long cur) {
     static int on = -1; if (on < 0) { const char *e = getenv("SSBU_RB_NET_RAISE"); on = !(e && e[0] == '0'); }
     if (!on || !g_started || g_spec || g_loop || cur <= 0) return;
+    /* (2026-12-10, owner: "si va ir bien a 2f y solo es un ratito que se traba mejor dejarlo a 2f") a short spike (2-3 s of
+     * jitter) raised the delay for the rest of the match: now only when it goes badly in SSBU_RB_NET_RAISE_WINDOWS (2) windows
+     * of 5 s in a row, 10 s */
+    static int need = -1; if (need < 0) { const char *e = getenv("SSBU_RB_NET_RAISE_WINDOWS"); need = e && atoi(e) > 0 ? atoi(e) : 2; }
+    static int bad_run; if (cur < 300) bad_run = 0;
     if (cur - g_ask_win0_f >= 300) {
         long long mis = g_stat_mis - g_ask_win0_mis;
-        if (cur >= 300 && !g_lockstep && mis >= 10 && g_asks < 2 && cur - g_ask_last_f >= 600) {
+        bad_run = cur >= 300 && mis >= 10 ? bad_run + 1 : 0;
+        if (cur >= 300 && !g_lockstep && mis >= 10 && bad_run >= need && g_asks < 2 && cur - g_ask_last_f >= 600) {
+            bad_run = 0;
             g_ask_until = cur + 30; g_ask_last_f = cur; g_asks++;
             printf("[rbnet] frame %lld: the other player's pads came late %lld times in 5 s: asking the other game for one more frame of input delay (%d of 2)\n", cur, mis, g_asks); fflush(stdout);
         }
