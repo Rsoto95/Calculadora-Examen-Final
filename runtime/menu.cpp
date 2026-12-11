@@ -4772,10 +4772,11 @@ static void draw_watermark(void) {
     if (!name || !name[0]) return;
     static const float spots[][2] = {{0.12f, 0.30f}, {0.62f, 0.72f}, {0.38f, 0.16f}, {0.70f, 0.40f}, {0.20f, 0.80f}, {0.50f, 0.55f}};
     int k = (int)((GetTickCount64() / 90000) % (sizeof spots / sizeof spots[0]));
-    float size = H * 0.026f;
+    float size = H * 0.034f, o = H > 900 ? 2.0f : 1.0f;     /* (owner: "donde esta la marca de agua?": 15 % was not seen) */
     ImVec2 p(W * spots[k][0], H * spots[k][1]);
-    dl->AddText(f, size, ImVec2(p.x + 1, p.y + 1), IM_COL32(0, 0, 0, 34), name);
-    dl->AddText(f, size, p, IM_COL32(255, 255, 255, 40), name);
+    for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if (dx || dy)
+        dl->AddText(f, size, ImVec2(p.x + dx * o, p.y + dy * o), IM_COL32(0, 0, 0, 70), name);
+    dl->AddText(f, size, p, IM_COL32(255, 255, 255, 105), name);
 }
 
 static void draw_overlay(void) {
