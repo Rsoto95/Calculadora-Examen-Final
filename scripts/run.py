@@ -127,7 +127,10 @@ def ini_get(path, key):
 # the game's Local Wireless rooms: 1-on-1 rooms play with rollback) with rollback on and the settings the tests of
 # 2026-10-28 used. In config\graphics.ini, rollback = off turns all of it off and group_lobby = off keeps the rest but
 # connects as F1 > Online says; an --env given to run.py wins over all of them.
-PLAY_LOBBY = 'lan'
+# (2026-12-11, Mr. F: Battle Arenas turned off in the Launcher left 'lan' and the game looked for a lobby in his house only:
+# "No answer from the lobby") the group plays on its server since Radmin went away: the lobby is the server's, whatever
+# online_menu says (online_menu = on still sets the same lobby in the game, gfx_options.c)
+PLAY_LOBBY = '160.34.219.118:39500'
 PLAY_DEFAULTS = {
     # (the input delay: always automatic from the ping since 2026-11-05; SSBU_RB_NET_DELAY only for tests)
     # (2026-11-28, owner: "que normal sea el default para todos") SSBU_LATENCY is no longer set here: graphics.ini's
