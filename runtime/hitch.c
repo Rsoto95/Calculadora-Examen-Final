@@ -12,7 +12,15 @@
  * A frame over the threshold is printed with its buckets, the system-wide CPU use during the frame (so that load from
  * other programs can be told from our own cost) and the page faults of the process; at exit a table cause -> frames
  * where it was the largest part -> total ms is printed.
- * Costs nothing when the variable is not set (the markers are two stores; the watchdog is not started). */
+ * Costs nothing when the variable is not set (the markers are two stores; the watchdog is not started).
+ *
+ * (2026-12-11, owner: "jugue con wolfen y habia bastante rollback") the pass profile: the same watchdog, for the online
+ * rollback match's real passes (Vulkan too: the frames above are closed by nvn_gl.c's present only). A friend's game ran its
+ * passes in ~26 ms against ~6 on other PCs with a main thread using CPU for ~4-6 ms of them: it stood still ~20 ms a pass and
+ * nothing in the log said where. It is started by the rollback controller when, in an online match, 60 of 300 real passes
+ * took more than 20 ms (SSBU_PASSPROF=1: from the first match; =0: never). Each real pass's samples are closed at its end:
+ * a line for the first slow ones and a table at every match end (where the main thread was: running, blocked in which
+ * import, not on a CPU; the system CPU use and the page faults). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +38,8 @@ static HRec g_rec[256];
 static volatile LONG g_nrec;
 static __declspec(thread) HRec *t_rec;
 static HRec *volatile g_main_rec, *volatile g_render_rec;
+static volatile LONG g_pp_on;                     /* the pass profile runs (see the top) */
+static int pp_off(void) { static int v = -1; if (v < 0) { const char *e = getenv("SSBU_PASSPROF"); v = e && e[0] == '0' ? 1 : e && e[0] == '1' ? 2 : 0; } return v; }   /* 1: never, 2: from the start */
 
 static HRec *rec_get(void) {
     if (t_rec) return t_rec;
@@ -40,12 +50,12 @@ static HRec *rec_get(void) {
     return t_rec = &g_rec[i];
 }
 /* The register context now running on this host thread (thread start, fiber switches). */
-void hitch_cur_ctx(Ctx *c) { if (g_hitch_ms) { HRec *r = rec_get(); if (r) r->ctx = c; } }
-void hitch_set_main(Ctx *c) { if (g_hitch_ms) { HRec *r = rec_get(); if (r) { r->ctx = c; g_main_rec = r; } } }
-void hitch_set_render(void) { if (g_hitch_ms) g_render_rec = rec_get(); }
+void hitch_cur_ctx(Ctx *c) { if (g_hitch_ms || g_pp_on) { HRec *r = rec_get(); if (r) r->ctx = c; } }
+void hitch_set_main(Ctx *c) { if (g_hitch_ms || pp_off() != 1) { HRec *r = rec_get(); if (r) { r->ctx = c; g_main_rec = r; } } }
+void hitch_set_render(void) { if (g_hitch_ms || g_pp_on) g_render_rec = rec_get(); }
 /* A detail for what this thread is doing inside an import (file name, module name); NULL clears it. */
 void hitch_note(const char *s) {
-    if (!g_hitch_ms) return;
+    if (!g_hitch_ms && !g_pp_on) return;
     HRec *r = rec_get();
     if (!r) return;
     if (!s) { r->note[0] = 0; return; }
@@ -53,8 +63,8 @@ void hitch_note(const char *s) {
     if (n > sizeof r->note - 1) { s += n - (sizeof r->note - 1); n = sizeof r->note - 1; }
     memcpy(r->note, s, n); r->note[n] = 0;
 }
-void hitch_wait_render(int on) { if (g_hitch_ms) { HRec *r = rec_get(); if (r) r->wait_render = on; } }
-void hitch_pacing(int on) { if (g_hitch_ms) { HRec *r = rec_get(); if (r) r->pacing = on; } }
+void hitch_wait_render(int on) { if (g_hitch_ms || g_pp_on) { HRec *r = rec_get(); if (r) r->wait_render = on; } }
+void hitch_pacing(int on) { if (g_hitch_ms || g_pp_on) { HRec *r = rec_get(); if (r) r->pacing = on; } }
 
 /* ---- buckets */
 #define NB 96
@@ -251,4 +261,81 @@ void hitch_init(void) {
     InitializeSRWLock(&g_lock);
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
     printf("hitch: frames over %d ms are attributed (SSBU_HITCH)\n", g_hitch_ms);
+}
+
+/* ---- the pass profile (see the top): the rollback controller's real passes */
+static Sum g_pp_sum[512], g_pp_cat[64];
+static int g_pp_nsum, g_pp_ncat, g_pp_lines;
+static long long g_pp_n, g_pp_slow, g_pp_match;
+static double g_pp_ms, g_pp_busy, g_pp_share, g_pp_faults;
+static FILETIME g_pp_idle0, g_pp_kern0, g_pp_user0, g_pp_pk0, g_pp_pu0;
+static DWORD g_pp_flt0;
+int hitch_pass_active(void) { return g_pp_on != 0; }
+int hitch_pass_forced(void) { return pp_off() == 2; }
+void hitch_pass_on(const char *why) {
+    if (g_pp_on || pp_off() == 1 || !g_main_rec) return;
+    QueryPerformanceFrequency(&g_freq);
+    InterlockedExchange(&g_pp_on, 1);
+    if (!g_hitch_ms) CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
+    printf("passprof: on (%s): where the main thread spends each real pass of the online match (a sample every ~1 ms; SSBU_PASSPROF=0: never)\n", why);
+}
+static void pp_times(FILETIME *idle, FILETIME *kern, FILETIME *user, FILETIME *pk, FILETIME *pu, DWORD *flt) {
+    FILETIME c0, e0; PROCESS_MEMORY_COUNTERS pmc;
+    GetSystemTimes(idle, kern, user);
+    GetProcessTimes(GetCurrentProcess(), &c0, &e0, pk, pu);
+    memset(&pmc, 0, sizeof pmc); pmc.cb = sizeof pmc;
+    GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc);
+    *flt = pmc.PageFaultCount;
+}
+/* At the start of a real pass (the tick): the samples so far are dropped (the wait for the tick is not the pass). */
+void hitch_pass_begin(void) {
+    if (!g_pp_on || g_hitch_ms) return;
+    AcquireSRWLockExclusive(&g_lock); g_ncur = 0; ReleaseSRWLockExclusive(&g_lock);
+    pp_times(&g_pp_idle0, &g_pp_kern0, &g_pp_user0, &g_pp_pk0, &g_pp_pu0, &g_pp_flt0);
+}
+/* At the end of a real pass: `ms` from its tick. */
+void hitch_pass_end(long long frame, double ms) {
+    Bucket b[NB]; int n;
+    if (!g_pp_on || g_hitch_ms) return;
+    AcquireSRWLockExclusive(&g_lock);
+    n = g_ncur; memcpy(b, g_cur, sizeof(Bucket) * (size_t)n); g_ncur = 0;
+    ReleaseSRWLockExclusive(&g_lock);
+    FILETIME idle, kern, user, pk, pu; DWORD flt;
+    pp_times(&idle, &kern, &user, &pk, &pu, &flt);
+    double d_idle = (double)(FT(idle) - FT(g_pp_idle0)), d_all = (double)(FT(kern) - FT(g_pp_kern0)) + (double)(FT(user) - FT(g_pp_user0)), d_us = (double)(FT(pk) - FT(g_pp_pk0)) + (double)(FT(pu) - FT(g_pp_pu0));
+    double busy = d_all > 0 ? 100.0 * (d_all - d_idle) / d_all : 0.0, share = d_all - d_idle > 0 ? 100.0 * d_us / (d_all - d_idle) : 0.0;
+    DWORD d_flt = flt - g_pp_flt0;
+    g_pp_n++; g_pp_ms += ms; if (ms > 20.0) g_pp_slow++;
+    g_pp_busy += busy; g_pp_share += share; g_pp_faults += d_flt;
+    qsort(b, (size_t)n, sizeof b[0], cmp_bucket);
+    for (int i = 0; i < n; i++) {
+        Sum *s = sum_get(g_pp_sum, &g_pp_nsum, 512, b[i].key);
+        s->ms += b[i].ms; s->frames++; if (b[i].ms > s->worst) s->worst = b[i].ms; if (i == 0) s->top++;
+        if (b[i].key[0] == ' ') continue;                       /* ("meanwhile" / mutex owner lines: details only) */
+        char cat[200]; snprintf(cat, sizeof cat, "%s", b[i].key);
+        char *bar = strchr(cat, '|'); if (bar) *bar = 0;
+        s = sum_get(g_pp_cat, &g_pp_ncat, 64, cat);
+        s->ms += b[i].ms; s->frames++; if (b[i].ms > s->worst) s->worst = b[i].ms; if (i == 0) s->top++;
+    }
+    if (ms > 20.0 && g_pp_lines < 40) {
+        g_pp_lines++;
+        printf("passprof: frame %lld: pass %.1f ms | system CPU %.0f%% busy, this game %.0f%% of it | %lu page faults |", frame, ms, busy, share, (unsigned long)d_flt);
+        for (int i = 0, shown = 0; i < n && shown < 7; i++) { if (b[i].ms < 1.0 && shown) continue; printf(" [%.1f ms %s]", b[i].ms, b[i].key); shown++; }
+        printf("\n");
+    }
+}
+/* At the end of every online rollback match (rbg_report): the table, then a fresh one for the next match. */
+void hitch_pass_report(void) {
+    if (!g_pp_on || g_hitch_ms || !g_pp_n) return;
+    g_pp_match++;
+    printf("passprof: report %lld: %lld real passes profiled, mean %.2f ms, over 20 ms %lld (%.1f%%); system CPU busy mean %.0f%% (this game %.0f%% of it); page faults per pass %.1f\n",
+           g_pp_match, g_pp_n, g_pp_ms / g_pp_n, g_pp_slow, 100.0 * g_pp_slow / g_pp_n, g_pp_busy / g_pp_n, g_pp_share / g_pp_n, g_pp_faults / g_pp_n);
+    qsort(g_pp_cat, (size_t)g_pp_ncat, sizeof g_pp_cat[0], cmp_sum);
+    for (int i = 0; i < g_pp_ncat && i < 14; i++)
+        printf("passprof-cause: %6.2f ms per pass (%4.1f%%), largest part in %lld passes, worst %.1f ms: %s\n", g_pp_cat[i].ms / g_pp_n, g_pp_ms > 0 ? 100.0 * g_pp_cat[i].ms / g_pp_ms : 0.0, (long long)g_pp_cat[i].top, g_pp_cat[i].worst, g_pp_cat[i].key);
+    qsort(g_pp_sum, (size_t)g_pp_nsum, sizeof g_pp_sum[0], cmp_sum);
+    for (int i = 0; i < g_pp_nsum && i < 30; i++)
+        printf("passprof-detail: %6.2f ms per pass, in %d passes, worst %.1f ms: %s\n", g_pp_sum[i].ms / g_pp_n, g_pp_sum[i].frames, g_pp_sum[i].worst, g_pp_sum[i].key);
+    fflush(stdout);
+    g_pp_nsum = g_pp_ncat = 0; g_pp_n = g_pp_slow = 0; g_pp_ms = g_pp_busy = g_pp_share = g_pp_faults = 0; g_pp_lines = 0;
 }

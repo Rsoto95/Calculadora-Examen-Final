@@ -243,6 +243,21 @@ static void rbg_sw_frame(long long i, double tw) {
         rbg_sw_clear();
     }
 }
+/* (2026-12-11) hitch.c's pass profile: started when, in an online match, 60 of 300 real passes took more than 20 ms (a
+ * friend's passes took ~26 ms with ~5 of CPU: where the main thread stood still is not in the log otherwise) */
+int hitch_pass_active(void), hitch_pass_forced(void); void hitch_pass_on(const char *why), hitch_pass_begin(void), hitch_pass_end(long long frame, double ms), hitch_pass_report(void);
+static int g_pp_seen, g_pp_slow_n;
+static void rbg_pp_pass_end(long long i) {
+    if (g_rbg_tick0 <= 0) return;
+    double pass = now_ms() - g_rbg_tick0;
+    if (hitch_pass_active()) { hitch_pass_end(i, pass); return; }
+    if (!rbn_on() || !rbn_started() || rbn_spectating()) return;
+    if (hitch_pass_forced()) { hitch_pass_on("SSBU_PASSPROF=1"); return; }
+    g_pp_seen++; if (pass > 20.0) g_pp_slow_n++;
+    if (g_pp_seen < 300) return;
+    if (g_pp_slow_n >= 60) { char why[96]; snprintf(why, sizeof why, "%d of the last 300 real passes took more than 20 ms", g_pp_slow_n); hitch_pass_on(why); }
+    g_pp_seen = g_pp_slow_n = 0;
+}
 static void rbg_sw_go(double gap, int stalled) {
     if (!g_sw_on || g_rbg_real > 1200 || gap <= 25.0) return;
     g_sw_gap25++; if (stalled) g_sw_gapw++;
@@ -566,7 +581,7 @@ static void rbg_step_body(Ctx *c) {
         if (--g_rgs_left > 0) { g_rbg_t_pass0 = now_ms(); return; }
         g_ra_phase = 0; g_ra_after_quiet = 1; g_rgs_left = 0;
     } else if (g_rbg_noring) {                          /* (hs13) a real pass ended, no ring: nothing to capture, nothing ran on a guess */
-        g_rgs_next = i + 1; g_rbg_real++; g_sw_sp = now_ms();
+        g_rgs_next = i + 1; g_rbg_real++; g_sw_sp = now_ms(); rbg_pp_pass_end(i);
         rbn_drain(i);
         int m = rbn_take_mismatch();
         if (m > 0 && m <= i) { g_rbg_miss++; if (g_rbg_miss <= 10) LOG("r1: RB NET: wrong guess at frame %d WITHOUT the ring (frame %lld): cannot be rolled back (desync)\n", m, i); }
@@ -601,7 +616,7 @@ static void rbg_step_body(Ctx *c) {
             } else if (g_rbg_ff_told && behind <= 300 && rbn_spectating() && !g_rbg_ff_done) { g_rbg_ff_done = 1; rbn_spec_catchup_note(0); LOG("r1: RB NET: spectator: 5 s behind the fighters at frame %lld (%lld frames run hidden): normal speed now\n", i, g_rbg_ff_frames); }
         }
     } else {                                            /* a real pass ended */
-        g_rgs_next = i + 1; g_rbg_real++; g_sw_sp = now_ms(); g_rbg_rpl_real = g_rbg_rpl;
+        g_rgs_next = i + 1; g_rbg_real++; g_sw_sp = now_ms(); g_rbg_rpl_real = g_rbg_rpl; rbg_pp_pass_end(i);
         if (g_rbg_owe == 1) InterlockedExchange(&g_rbg_owe, 2);      /* the first one after a rollback: its picture was given at its submission, just before this safe point */
         rbn_drain(i);
         int m = rbg_sched(i, rbn_take_mismatch());
@@ -797,7 +812,7 @@ static void rbg_step_body(Ctx *c) {
     double go = now_ms();
     if (g_rbg_last_go > 0 && g_rbg_ng < RBG_NT) g_rbg_gap[g_rbg_ng++] = (float)(go - g_rbg_last_go);
     if (g_rbg_last_go > 0) rbg_sw_go(go - g_rbg_last_go, stalled);
-    g_rbg_last_go = go; g_rbg_tick0 = go; g_sw_rb0 = rbg_sw_rb_now(); g_rbg_tick_k = 0; g_rbg_cyc_go = rgs_cyc_now();
+    g_rbg_last_go = go; g_rbg_tick0 = go; g_sw_rb0 = rbg_sw_rb_now(); g_rbg_tick_k = 0; g_rbg_cyc_go = rgs_cyc_now(); hitch_pass_begin();
     if (g_rbg_real % 600 == 0) LOG("r1: RB NET: frame %lld: %lld rollbacks (%lld frames again), %lld stalls (%.0f ms), round trip %d ms, delay %d, remote pads up to %lld, clock ahead of the other game by %.1f ms\n",
                                    i, g_rbg_rb, g_rbg_rerun, g_rbg_stalls, g_rbg_stall_ms, rbn_rtt_ms(), rbn_delay(), rbn_confirmed(), rbn_offset_ms());
 }
@@ -1207,6 +1222,7 @@ void rbg_report(void) {
     rbg_dist("main-thread CPU per tick with rollback (million cycles, shown as ms)", g_rbg_wcyc, g_rbg_nw, g_rbg_wk, 1);
     rbg_dist("main-thread CPU per tick without rollback (million cycles, shown as ms)", g_rbg_wcyc, g_rbg_nw, g_rbg_wk, 0);
     rbn_report(g_log, g_rbg_real);
+    hitch_pass_report();
 }
 /* (2026-11-05) display.c: 1 while an agreed online rollback match runs with this file's 60 Hz pacing (rbg_step: the
  * schedule plus the time sync's extra wait); the display then does not hold the game for its own refresh tick as well.
