@@ -86,7 +86,8 @@ def club_check(secret, code, inviter_name):
 
 def user_name(ladder_name, taken):
     """a Gitea user name from a ladder name: letters, digits, _ . - only, 2..30 long, not reserved, not taken"""
-    base = NAME_OK.sub('-', ladder_name or '').strip('-._')[:30] or 'jugador'
+    # (2026-12-11, "Mr. F" -> "Mr.-F": Gitea refuses two symbols in a row with 422) a run of _ . - becomes one -
+    base = re.sub(r'[-._]{2,}', '-', NAME_OK.sub('-', ladder_name or '')).strip('-._')[:30].strip('-._') or 'jugador'
     if len(base) < 2:
         base = 'jugador-' + base
     n, cand = 1, base
@@ -139,6 +140,8 @@ class Gitea:
             'must_change_password': False, 'send_notify': False, 'visibility': 'private'})
         if st not in (201, 409, 422):       # 409 / 422: it exists (a run cut short): the password is set again below
             raise RuntimeError('create user: HTTP %d' % st)
+        if st in (409, 422) and not self.user_exists(name):      # (422 is also a name Gitea does not accept)
+            raise RuntimeError('create user: HTTP %d, name %s refused' % (st, name))
         if st in (409, 422):
             st, _ = self.call('PATCH', '/api/v1/admin/users/%s' % name, {'login_name': name, 'source_id': 0, 'password': password,
                                                                          'must_change_password': False})
