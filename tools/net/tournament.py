@@ -129,6 +129,9 @@ class Tournament:
         # (2026-12-07, owner: Lylat Cruise, Yoshi's Story and Northern Cave are not legal) the stage lists are always the
         # game's legal ones: tournaments saved with the old lists (Primer Torneo, ladder sets) showed and offered them
         self.rules["starters"], self.rules["counterpicks"] = list(STARTERS), list(COUNTERPICKS)
+        # (2026-12-11, owner: always 3 bans after the first game) the game's Create sent 2 and the 12-10 tournament had 2:
+        # older games still send it, saved tournaments still hold it, so the count is fixed here, whatever was asked
+        self.rules["bans"] = 3
         self.state = "signup"        # signup -> (checkin ->) running -> done (or cancelled)
         self.entrants = []            # [{"pid", "name", "rating" (None: unrated), "dq", "in" (checked in)}] in seed order
         self.seed_mode = "rating"

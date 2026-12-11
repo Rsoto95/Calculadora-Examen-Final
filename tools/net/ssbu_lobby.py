@@ -5103,7 +5103,7 @@ function createForm() {
   const bo = (n, v) => "<label>" + n + "<select id=" + v[0] + ">" + [1, 3, 5, 7].map(x => "<option" + (x === v[1] ? " selected" : "") + ">" + x + "</option>").join("") + "</select></label>";
   return "<details class=panel><summary><b>Crear un torneo</b></summary><p class=sub>Ten el juego abierto y conectado a este servidor: el torneo se crea para tu versión del juego.</p><div class=grid>" +
     "<label>Nombre<input id=f_name maxlength=40></label>" + bo("Sets (mejor de)", ["f_bo", 3]) + bo("Top 8 (mejor de)", ["f_b8", 5]) + bo("Finales (mejor de)", ["f_bf", 5]) +
-    "<label>Bans desde el game 2<select id=f_bans>" + [0, 1, 2, 3, 4].map(x => "<option" + (x === 3 ? " selected" : "") + ">" + x + "</option>").join("") + "</select></label>" +
+    "<label>Bans desde el game 2<select id=f_bans><option selected>3</option></select></label>" +
     "<label>Stocks<select id=f_stocks>" + [1, 2, 3, 4, 5].map(x => "<option" + (x === 3 ? " selected" : "") + ">" + x + "</option>").join("") + "</select></label>" +
     "<label>Check-in<select id=f_ci><option value=1 selected>Sí</option><option value=0>No</option></select></label>" +
     "<label>Cuenta para el ladder<select id=f_rated><option value=1 selected>Sí</option><option value=0>No</option></select></label>" +

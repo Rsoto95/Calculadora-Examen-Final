@@ -271,7 +271,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
                 if (tc && *tc && net_pick_colour() != atoi(tc) - 1) { net_pick_colour_set(atoi(tc) - 1); printf("tourney test: colour %d%c", atoi(tc), 10); } }
             if (!g_t_open && !g_open && match_start_on_main_menu() && !rbn_hs_waiting()) tourney_screen_show(1, "test");
             static const char *torg = getenv("SSBU_TOURNEY_TEST_ORG");      /* (=1: this game organizes: makes one, starts it with 2 players) */
-            if (torg && torg[0] == '1' && !t.n && t.can_create && !t.pending) { net_tourney_create("Night Cup", 3, 5, 5, 2, 3, 10); printf("tourney test: creating one%c", 10); }
+            if (torg && torg[0] == '1' && !t.n && t.can_create && !t.pending) { net_tourney_create("Night Cup", 3, 5, 5, 3, 3, 10); printf("tourney test: creating one%c", 10); }
             else if (torg && torg[0] == '1' && t.focus && !strcmp(t.tstate, "signup") && t.nent >= 2 && t.me >= 0 && !t.pending) { net_tourney_simple(NET_T_START, t.focus); printf("tourney test: starting it%c", 10); }
             else if (!t.focus && t.n) { net_tourney_look(t.list[0].id); printf("tourney test: looking at %d%c", t.list[0].id, 10); }
             else if (t.focus && (!strcmp(t.tstate, "signup") || !strcmp(t.tstate, "checkin")) && t.me < 0 && !t.pending) { net_tourney_simple(NET_T_SIGNUP, t.focus); printf("tourney test: sign up%c", 10); }
@@ -297,8 +297,8 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         if (net_tourney_start()) { tourney_screen_show(0, "both ready: off to the fight"); return; }
     }
     if (InterlockedExchange(&g_tt_create_done, 0) == 1 && g_tt_create_name[0]) {
-        net_tourney_create(g_tt_create_name, 3, 5, 5, 2, 3, 5);      /* (2026-12-05, owner: 5 min to show up; the first set 15: the lobby's rule) */
-        printf("menu: tournament screen: creating \"%s\" (best of 3, top 8 and finals best of 5, 3 stocks, 2 bans, no-show 10 min)\n", g_tt_create_name); fflush(stdout);
+        net_tourney_create(g_tt_create_name, 3, 5, 5, 3, 3, 5);     /* (2026-12-05, owner: 5 min to show up; the first set 15: the lobby's rule) */
+        printf("menu: tournament screen: creating \"%s\" (best of 3, top 8 and finals best of 5, 3 stocks, 3 bans, no-show 5 min)\n", g_tt_create_name); fflush(stdout);
         tt_toast("Creating the tournament...");
     }
     int org = t.focus && tt_is_org(&t), tabs = org || (t.focus && t.nflags) ? 4 : 3;      /* (lobby 2.9: a mod sees the tab while a set waits for it) */
@@ -758,7 +758,7 @@ static void draw_tourney_screen(void) {
         if (t.set < 0) {
             float y = v0.y + H * 0.03f, s = H * 0.03f;
             dl->AddText(f, s * 0.8f, ImVec2(v0.x, y), dim, "Rules: double elimination (lose two sets and you are out)  -  best of 3, top 8 and the finals best of 5");
-            dl->AddText(f, s * 0.8f, ImVec2(v0.x, y + s * 1.2f), dim, "3 stocks, 7:00, items off  -  game 1: strike the starter stages; then the winner bans 2 and the loser picks  -  the games count for your rating");
+            dl->AddText(f, s * 0.8f, ImVec2(v0.x, y + s * 1.2f), dim, "3 stocks, 7:00, items off  -  game 1: strike the starter stages; then the winner bans 3 and the loser picks  -  the games count for your rating");
             y += s * 3.2f;
             const char *head = "", *line = "";
             ImU32 hc = white;

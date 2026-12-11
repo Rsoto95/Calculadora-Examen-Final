@@ -192,14 +192,18 @@ static int idle_title(Ctx *c) {
     const char *e = getenv("SSBU_IDLE_DEMO");
     if (e && e[0] == '1') return 0;
     char to[64]; name_read(c->x[1], to, sizeof to);
-    if (strcmp(to, "TitleScene") || strcmp(g_last_scene, "MainMenuScene")) return 0;
+    /* (2026-12-11, owner: "left idle it takes you to the title and you have to press Tournament again") a main menu that
+     * came back this way times out once more 240 s later and then asks for "HowToPlayScene" (the demo fight) itself, not the
+     * title (SSBU_SCENE_TRACE): the demo closed the Tournament screen ("a fight began") and its end was the title. Both are
+     * the main menu again. */
+    if ((strcmp(to, "TitleScene") && strcmp(to, "HowToPlayScene")) || strcmp(g_last_scene, "MainMenuScene")) return 0;
     unsigned long long nnhid_idle_ms(void); unsigned long long idle = nnhid_idle_ms();
     if (idle < 15000) return 0;
     Ctx k = *c;
     uint64_t sp = (c->x[31] - 0x800) & ~15ull;
     name_write(sp + 0x100, "MainMenuScene");
     k.x[31] = sp; k.x[1] = sp + 0x100; k.x[3] = 0;
-    printf("[match start] the main menu was left alone (%llu s without a press): the main menu again, not the title and its demo fight (SSBU_IDLE_DEMO=1: as before)%c", idle / 1000, 10); fflush(stdout);
+    printf("[match start] the main menu was left alone (%llu s without a press): the main menu again, not %s (SSBU_IDLE_DEMO=1: as before)%c", idle / 1000, strcmp(to, "TitleScene") ? "the demo fight" : "the title and its demo fight", 10); fflush(stdout);
     trace_request(&k, "next (ours)"); on_request(&k);
     g_orig_ask_next(&k);
     return 1;
