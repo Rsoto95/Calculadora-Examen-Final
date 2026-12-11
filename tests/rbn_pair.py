@@ -37,7 +37,7 @@ def main():
     for side in ('h', 'j'):
         t = tag + side
         env = dict(base)
-        env.update(SSBU_ONLINE='host:' + port if side == 'h' else 'join:127.0.0.1:' + port, SSBU_RB_NET_BOT='7' if side == 'h' else '11',
+        env.update(SSBU_ONLINE='host:' + port if side == 'h' else 'join:127.0.0.1:' + port, SSBU_ONLINE_DEV='1', SSBU_RB_NET_BOT='7' if side == 'h' else '11',
                    SSBU_R1_LOG='tests/logs/r1_%s.txt' % t, SSBU_RB_NET_LOG='tests/logs/rbn_%s.txt' % t)
         env.update(own[side])
         out = open(os.path.join(LOGS, 'rbn_pair_%s.out' % t), 'w')

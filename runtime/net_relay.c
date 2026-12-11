@@ -580,6 +580,19 @@ static void configure(void) {
         else if (ini_value("online_server", v, sizeof v) && !is_off(v)) snprintf(g_server, sizeof g_server, "%s", v);
     }
     if (g_auto) g_mode = g_server[0] ? NET_MODE_LOBBY : NET_MODE_LAN;
+    /* (2026-12-11, owner: "ya todos jugamos por el servidor: las demas opciones deprecated y que no se puedan usar") same
+     * network, host / join with a room code and any other lobby are retired: online = the club's server. Only a developer's
+     * run (SSBU_ONLINE_DEV=1: tests/lbr_pair.py, rbn_pair.py with their own local lobbies) keeps them. Off stays off. */
+    {   const char *dev = getenv("SSBU_ONLINE_DEV");
+        if (!(dev && dev[0] == '1') && (g_mode != NET_MODE_LOBBY || strcmp(g_server, NET_PUBLIC_LOBBY))) {
+            static const char *was_names[] = {"lobby", "lan", "host", "join"};
+            printf("[online] mode %s%s%s is retired: online play is on the club's server %s\n", was_names[g_mode],
+                   g_mode == NET_MODE_LOBBY ? " " : "", g_mode == NET_MODE_LOBBY ? g_server : "", NET_PUBLIC_LOBBY);
+            g_mode = NET_MODE_LOBBY;
+            snprintf(g_server, sizeof g_server, "%s", NET_PUBLIC_LOBBY);
+        }
+        if (!(dev && dev[0] == '1')) g_auto = 0;        /* (no falling back to "same network" when the server does not answer) */
+    }
     if (g_mode == NET_MODE_LOBBY && !g_server[0]) snprintf(g_server, sizeof g_server, "127.0.0.1:%d", VNET_DEFAULT_PORT);
     if (!g_join[0]) { if ((e = getenv("SSBU_ONLINE_JOIN")) && *e) snprintf(g_join, sizeof g_join, "%s", e); else ini_value("online_join", g_join, sizeof g_join); }
     if ((e = getenv("SSBU_ONLINE_PEER")) && *e) snprintf(g_peer, sizeof g_peer, "%s", e); else ini_value("online_peer", g_peer, sizeof g_peer);

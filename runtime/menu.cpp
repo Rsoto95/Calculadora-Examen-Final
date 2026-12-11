@@ -1357,7 +1357,7 @@ static void sec_controls(void) {
  * same command line and ends this copy (net_start of the new copy waits for the old one to be gone). */
 #define ONLINE_DEFAULT_LOBBY "160.34.219.118:39500"      /* the project's public lobby server (host:port); a domain name can replace it */
 static const char *const k_online_mode[] = {"off", "lan", "host", "join", "lobby"};
-static const char *const k_online_name[] = {"Off", "Same network (LAN)", "Host a room (room code)", "Join with a code", "Lobby server (recommended)"};
+static const char *const k_online_name[] = {"Off", "Same network (LAN)", "Host a room (room code)", "Join with a code", "the club's server"};
 static struct { int mode, last_mode; bool upnp, relay_only; int port2; char join[64], server[128]; } O, O0;
 static void sec_online(void);
 static int g_online_inited;
@@ -1417,6 +1417,7 @@ static void online_init(void) {
     if (ini_read("online_direct", v, sizeof v)) O.relay_only = off_word(v);
     if (ini_read("online_port2", v, sizeof v) && atoi(v) > 0 && atoi(v) < 65536) O.port2 = atoi(v);      /* net_relay.c: the forwarded second port */
     /* what this run started with: the online code's own answer (SSBU_ONLINE wins over the file) */
+    if (O.mode) { O.mode = 4; snprintf(O.server, sizeof O.server, "%s", ONLINE_DEFAULT_LOBBY); }      /* (2026-12-11) the other modes are retired (net_relay.c) */
     O.last_mode = O.mode;
     O0 = O;
     O0.mode = !net_online() ? 0 : net_mode() == NET_MODE_LAN ? 1 : net_mode() == NET_MODE_HOST ? 2 : net_mode() == NET_MODE_JOIN ? 3 : 4;
@@ -1945,48 +1946,11 @@ static void sec_online(void) {
     ImGui::Indent();
     ImGui::SetWindowFontScale(1.2f);
     int changed = 0;
-    static const int order[4] = {4, 1, 2, 3};      /* the lobby first: it needs nothing from the router */
-    for (int k = 0; k < 4; k++) { int i = order[k]; if (ImGui::RadioButton(k_online_name[i], O.mode == i)) { O.mode = O.last_mode = i; changed = 1; } }
+    /* (2026-12-11, owner: everybody plays on the club's server) same network, host / join with a code and another lobby are
+     * retired: no choice here any more (net_relay.c keeps them for SSBU_ONLINE_DEV runs only) */
     ImGui::SetWindowFontScale(1.0f);
-    tag(1, O.mode != O0.mode);
-    if (O.mode == 1) help("Every player on the same home network chooses Same network. One game hosts the room list by itself; nothing to type.");
-    if (O.mode == 2) {
-        const char *code = O0.mode == 2 ? net_room_code() : "";
-        if (code && code[0]) {
-            ImGui::Text("ROOM CODE (give it to the other player):");
-            ImGui::SetWindowFontScale(2.6f);
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1), "%s", code);
-            ImGui::SetWindowFontScale(1.0f);
-            ImGui::SameLine();
-            if (ImGui::Button("Copy")) { ImGui::SetClipboardText(code); printf("menu: room code copied\n"); fflush(stdout); }
-            if (net_lan_code()[0] && strcmp(net_lan_code(), code)) ImGui::TextDisabled("On the same network: %s", net_lan_code());
-            if (net_upnp_result()[0]) ImGui::TextDisabled("%s", net_upnp_result());
-        } else help(O0.mode == 2 ? "The room code appears here in a few seconds (it needs the public address: STUN / UPnP)."
-                                 : "The room code appears here after the restart.");
-        if (ImGui::Checkbox("Open the router's port by itself (UPnP)", &O.upnp)) changed = 1;
-        tag(1, O.upnp != O0.upnp);
-    }
-    if (O.mode == 3) {
-        ImGui::InputTextWithHint("Room code", "1A2B3-C4D5E", O.join, sizeof O.join, ImGuiInputTextFlags_CharsUppercase);
-        if (ImGui::IsItemDeactivatedAfterEdit()) changed = 1;
-        tag(1, strcmp(O.join, O0.join) != 0);
-        ImGui::SameLine();
-        const bool dis_7 = g_osk_busy;
-        if (dis_7) ImGui::BeginDisabled();
-#ifdef _WIN32
-        if (ImGui::Button("Type with the controller")) { InterlockedExchange(&g_osk_busy, 1); CreateThread(NULL, 0, osk_code_thread, NULL, 0, NULL); }
-#else
-        if (ImGui::Button("Type with the controller")) { InterlockedExchange(&g_osk_busy, 1); CreateThread(NULL, 0, osk_code_thread, NULL, 0, NULL); }
-#endif
-        if (dis_7) ImGui::EndDisabled();
-        if (O0.mode == 3 && net_room_code()[0]) ImGui::TextDisabled("Your own code (only if the host's router blocks you; the host sets it as online_peer): %s", net_room_code());
-    }
     if (O.mode == 4) {
-        ImGui::InputTextWithHint("Lobby server", "host:port", O.server, sizeof O.server);
-        if (ImGui::IsItemDeactivatedAfterEdit()) changed = 1;
-        tag(1, strcmp(O.server, O0.server) != 0);
-        if (strcmp(O.server, ONLINE_DEFAULT_LOBBY) && ImGui::SmallButton("Use the public lobby")) { snprintf(O.server, sizeof O.server, "%s", ONLINE_DEFAULT_LOBBY); changed = 1; }
-        help("Everyone using the same lobby sees each other's rooms. Your own lobby: tools/net/ssbu_lobby.py.");
+        ImGui::Text("Online play: the club's server (%s)", ONLINE_DEFAULT_LOBBY);
         if (ImGui::Checkbox("Relay only (everything through the lobby, no direct connection)", &O.relay_only)) changed = 1;
         tag(1, O.relay_only != O0.relay_only);
         /* online_port2 (net_relay.c g_rbf_fixed): for a router that changes ports and has no UPnP (or Linux) */
@@ -1998,8 +1962,7 @@ static void sec_online(void) {
              "(and open it in the firewall), then type it here. Leave 0 otherwise.");
     }
     if (changed) online_save();
-    help("Then, in the game: Smash > Local Wireless (the game's own menu): one player Create Room, the others Rooms List.");
-    if (getenv("SSBU_ONLINE")) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "SSBU_ONLINE=%s is set for this run: it wins over these settings.", getenv("SSBU_ONLINE"));
+    help("Then, in the game: main menu > Ranked Room (the green button at the bottom left).");
     ImGui::Unindent();
 }
 static int online_differs(void) {

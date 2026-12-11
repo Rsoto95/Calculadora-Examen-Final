@@ -191,20 +191,8 @@ $settings = @(
 
     @{ Page = 'Online'; F = 'G'; S = ''; K = 'player_name'; Label = 'Your name'; Kind = 'text'; Def = ''
        Help = 'The name the other players see, and your name in the ranking (the Home page shows your rank by it). Empty = your Windows user name.' }
-    @{ Page = 'Online'; F = 'G'; S = ''; K = 'online_menu'; Label = 'Battle Arenas'; Kind = 'choice'; Values = @('on', 'off'); Def = 'on'
-       Help = 'on: the game''s own Online menu works on the project''s server. In the game: Online > Battle Arenas, then make an arena or join one. Every online 1-on-1 game counts for your rank.' }
-    @{ Page = 'Online'; F = 'G'; S = ''; K = 'online_menu_server'; Label = 'Battle Arenas server'; Kind = 'text'; Def = '160.34.219.118'; Check = '^\d{1,3}(\.\d{1,3}){3}$'
-       Help = 'The project''s server (an IPv4 address). Change it only if the organizer tells you to.' }
     @{ Page = 'Online'; F = 'G'; S = ''; K = 'rollback'; Label = 'Rollback netcode'; Kind = 'choice'; Values = $onoff; Def = 'on'
        Help = 'Smooth fights at high ping: a late input rolls the game back a few frames instead of slowing both players. Both players need it on and the same game version. off: for the next start only, then it is on again.' }
-    @{ Page = 'Online'; F = 'G'; S = ''; K = 'online_mode'; Label = 'Local Wireless rooms'; Kind = 'choice'; Values = @('lobby', 'lan', 'host', 'join', 'off'); Def = 'lobby'
-       Help = 'For the game''s Local Wireless menu (Create Room / Rooms List), apart from Battle Arenas. lobby: the lobby below. lan: games on the same network. host: you make a room code (the log and the F1 menu show it). join: you enter a friend''s room code below. off: no Local Wireless network.' }
-    @{ Page = 'Online'; F = 'G'; S = ''; K = 'online_server'; Label = 'Local Wireless lobby'; Kind = 'text'; Def = '160.34.219.118:39500'
-       Help = 'host:port of the lobby for Local Wireless rooms (lobby mode).' }
-    @{ Page = 'Online'; F = 'G'; S = ''; K = 'online_join'; Label = 'Room code to join'; Kind = 'text'; Def = ''
-       Help = 'The ROOM CODE your friend got as host (for join mode), like XXXXX-XXXXX.' }
-    @{ Page = 'Online'; F = 'G'; S = ''; K = 'online_upnp'; Label = 'Open the router port (UPnP)'; Kind = 'choice'; Values = @('on', 'off'); Def = 'on'
-       Help = 'For host mode: asks your router to let the other player in (UDP 39500). If it fails, forward that port by hand or use the lobby.' }
     @{ Page = 'Online'; F = 'G'; S = ''; K = 'online_direct'; Label = 'Direct connections'; Kind = 'choice'; Values = @('on', 'off'); Def = 'on'
        Help = 'on: players connect directly when they can. off: everything goes through the lobby, which then never gives anyone your address.' }
 
@@ -603,6 +591,8 @@ function Get-ArenaServer {
     return $s
 }
 function Open-Ranking { Start-Process ("http://$(Get-ArenaServer):8080/ladder") }
+# (2026-12-11) Local Wireless modes (lan / host / join / another lobby) and the Battle Arenas settings are retired: online
+# play is the club's server (net_relay.c); their keys left this page
 $onPg = $pages['Online']
 $rkCard = New-Card
 [void]$rkCard.Controls.Add((New-Label 'Ranks and the ranking page' $fontH2))

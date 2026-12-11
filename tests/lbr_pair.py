@@ -42,7 +42,7 @@ def main():
                              cwd=STUDY, stdout=lobby_log, stderr=subprocess.STDOUT)
     time.sleep(1.0)
     base = dict(N5_EXE='ssbu_n3b.exe', N5_SAVE='../userdata_completo', N5_SEQ='seq_completo.txt', SSBU_NRO_BIN='nro_bin_eh_o2',
-                SSBU_DEBUG_END='2400', N5_SECS='900', SSBU_NET_SIM='40', SSBU_RB_NET='net', SSBU_ONLINE='127.0.0.1:' + port,
+                SSBU_DEBUG_END='2400', N5_SECS='900', SSBU_NET_SIM='40', SSBU_RB_NET='net', SSBU_ONLINE='127.0.0.1:' + port, SSBU_ONLINE_DEV='1',
                 SSBU_ONLINE_STUN='off', SSBU_ONLINE_UPNP='off', SSBU_ONLINE_LOOPBACK='1', SSBU_RB_NET_HS_WAIT='900',
                 N5_STOP_ON='fight.off', SSBU_DEBUG_MATCH='p1=mario,p2=donkey,p2=human,stage=end')
     base.update(both)
