@@ -96,8 +96,36 @@ static void sim_from(Side *s, int from, int to) {  /* recompute frames from..to 
     }
 }
 
+/* (2026-12-11) the input delay raised and taken back mid-match: every frame keeps exactly one local pad, frames keep their order,
+ * and the lowering waits for a pad that repeats the one before (the one pad dropped is a copy: no press or release is lost) */
+static void delay_change_tests(void) {
+    rb_input_reset(2, 0, 2);
+    RbPad seq[200]; memset(seq, 0, sizeof seq);
+    for (int f = 1; f < 200; f++) { seq[f].buttons = (f / 7) & 1 ? 1u : 0u; if (f >= 60 && f < 64) seq[f].buttons = 2u + (uint32_t)f; }
+    int newest_prev = 0;
+    for (int f = 1; f < 200; f++) {
+        if (f == 40) rb_input_raise_delay(3);
+        if (f == 60) rb_input_lower_delay(2);          /* frames 60..64 change every frame: the lowering must wait */
+        rb_input_local(f, seq[f]);
+        int nw = rb_input_local_newest_frame();
+        CHECK(nw >= newest_prev, "newest went back at %d", f);
+        newest_prev = nw;
+        if (f >= 60 && f <= 64) CHECK(rb_input_delay() == 3, "lowered at a frame whose pad changed (%d)", f);
+        if (f == 66) CHECK(rb_input_delay() == 2, "not lowered at the first repeated pad (%d)", rb_input_delay());
+    }
+    CHECK(rb_input_delay() == 2, "delay taken back: %d", rb_input_delay());
+    /* every frame 1..newest has a pad, and each pad read (except copies) is there in order */
+    int last = 0, presses = 0;
+    for (int f = 1; f <= newest_prev; f++) {
+        RbPad p; CHECK(rb_input_local_get(f, &p), "frame %d has no pad", f);
+        if (p.buttons >= 2u) { CHECK((int)p.buttons - 2 > last, "pad of frame %d out of order", f); last = (int)p.buttons - 2; presses++; }
+    }
+    CHECK(presses == 4, "a press was lost or doubled: %d of 4", presses);
+}
+
 int main(void) {
     wire_tests();
+    delay_change_tests();
     ts_tests();
     /* a single process can hold one rb_input instance: run side 0 against a scripted remote that delivers player 1's
      * true pads late and lossy (with redundancy), then check the state equals the perfect-input state. */

@@ -20,6 +20,7 @@ typedef struct { uint64_t buttons; int16_t lx, ly, rx, ry; } RbPad;      /* as n
 void rb_input_reset(int nplayers, int local, int delay);   /* frames are counted from 1 */
 int rb_input_delay(void);
 void rb_input_raise_delay(int delay);     /* (2026-11-29) a larger input delay mid-match (the gap frame repeats the newest pad) */
+void rb_input_lower_delay(int delay);     /* (2026-12-11) a smaller one, taken at a frame whose pad repeats the one before (-1: cancel) */
 RbPad rb_pad_rest(RbPad p);                        /* the stick clamp both sides apply before a pad is stored or sent */
 int rb_pad_equal(const RbPad *a, const RbPad *b);
 /* the local player's pad read at `frame`: kept for frame + delay; returns the pad that applies at `frame` (empty in the first frames) */

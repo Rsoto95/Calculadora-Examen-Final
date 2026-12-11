@@ -16,7 +16,8 @@
 static int g_nplayers;                      /* players in the match */
 static int g_local_player;                  /* which of them this game controls */
 static int g_input_delay;                   /* frames between reading the local pad and using it */
-static int g_first_mismatch_frame;          /* earliest frame whose guess was wrong and was not handled yet; 0 = none */
+static int g_first_mismatch_frame;
+static int g_lower_to = -1;                 /* (2026-12-11) a smaller input delay asked for, -1 = none (rb_input_lower_delay) */          /* earliest frame whose guess was wrong and was not handled yet; 0 = none */
 
 static RbPad g_local_pad[RB_RING];          /* the local player's pad for each frame (already delayed) */
 static int g_local_pad_frame[RB_RING];      /* the frame each slot of g_local_pad holds */
@@ -35,7 +36,7 @@ void rb_input_reset(int nplayers, int local, int delay) {
     g_nplayers = nplayers < 1 ? 1 : nplayers > RB_MAX_PLAYERS ? RB_MAX_PLAYERS : nplayers;
     g_local_player = local;
     g_input_delay = delay < 0 ? 0 : delay > 15 ? 15 : delay;
-    g_local_newest_frame = g_first_mismatch_frame = 0;
+    g_local_newest_frame = g_first_mismatch_frame = 0; g_lower_to = -1;
 }
 /* The input delay in force (after the clamp in rb_input_reset). */
 int rb_input_delay(void) { return g_input_delay; }
@@ -44,6 +45,11 @@ int rb_input_delay(void) { return g_input_delay; }
  * (rb_input_local). Only larger: a smaller one would need two pads for one frame. Every pad keeps its frame number, so the
  * other game needs to know nothing. */
 void rb_input_raise_delay(int delay) { if (delay > g_input_delay) g_input_delay = delay > 15 ? 15 : delay; }
+/* (2026-12-11) a smaller input delay mid-match (net_session.c: the lag spike is over): asked for here, taken by rb_input_local at
+ * the first frame whose pad is the same as the newest stored one, one frame at a time. That frame's pad then has no frame of its
+ * own (frame + delay is already stored): the one dropped is a copy of the pad before, so nothing pressed or let go is lost.
+ * -1 (or a delay not below the one in force) cancels it. */
+void rb_input_lower_delay(int delay) { g_lower_to = delay >= 0 && delay < g_input_delay ? delay : -1; }
 
 /* A stick value inside the rest zone is exactly 0, anything else is kept: controller noise must not cause a rollback. */
 static int16_t stick_to_rest(int16_t v) { return (v >= -RB_STICK_REST && v <= RB_STICK_REST) ? 0 : v; }
@@ -59,6 +65,11 @@ int rb_pad_equal(const RbPad *a, const RbPad *b) {
  * `delay` frames of a match, which are filled with empty pads here. */
 RbPad rb_input_local(int frame, RbPad now) {
     static const RbPad zero;
+    if (g_lower_to >= 0 && g_lower_to < g_input_delay && g_local_newest_frame == frame - 1 + g_input_delay
+        && g_local_pad_frame[g_local_newest_frame & RING_MASK] == g_local_newest_frame) {
+        RbPad r = rb_pad_rest(now);
+        if (rb_pad_equal(&r, &g_local_pad[g_local_newest_frame & RING_MASK])) { g_input_delay--; if (g_input_delay <= g_lower_to) g_lower_to = -1; }
+    }
     int store_frame = frame + g_input_delay;
     /* the first frames: nothing pressed; (2026-11-29) a gap after rb_input_raise_delay: the newest pad repeated (a frame held, never
      * a frame with everything let go) */
