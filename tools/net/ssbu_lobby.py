@@ -809,8 +809,8 @@ class TourneyMixin:
         was seen). And while that set is there to play, it plays no Ranked Room match: out of its station / its line to play
         (not while its station's match is on: after it; watching is fine), as the game says (net_relay.c)."""
         for t in self.tourneys.all.values():
-            if t.state != "running":
-                continue
+            if t.state != "running" or t.is_ladder():  # (2026-12-11) not a Ranked / moneymatch set: its short no-show ends a
+                continue                                # moneymatch nobody starts (the stakes back) instead of a block for hours
             for sid, v in enumerate(t.view):
                 if v["state"] != "ready":
                     continue
@@ -3435,6 +3435,14 @@ class Lobby(TourneyMixin):
         if h is not None and (op in (H_SIT, H_CHALLENGE, H_ACCEPT, H_MONEY, H_MONEY_ACCEPT) or (op == H_QUEUE and not arg & H_AS_WATCHER)) \
                 and self.t_active(c) is not None:      # (2026-12-10) its tournament set first (waiting for a rival: it may play here)
             self.say("hall %s: %s may not play here: its tournament set is ready" % (h.code, c.name))
+            t, e, sid = self.t_active(c)               # (2026-12-11) said by the lobby: a game without the new check showed nothing
+            v = t.view[sid]
+            o = [x for x in v["p"] if x is not None and x != e]
+            opp = t.entrants[o[0]]["name"] if o else "?"
+            if now - getattr(c, "t_block_said", -99) >= 5:     # (once per 5 s: not a popup per press of A)
+                c.t_block_said = now
+                self.mm_say(c, ("Moneymatch pendiente contra %s: juegalo antes de jugar en la Ranked Room." if t.rules.get("money")
+                                else "Te toca tu set del torneo contra %s: juegalo antes de jugar aqui (espectar si puedes).") % opp)
             return self.hall_send(c, now)
         if op == H_LOOK and h is None:
             return self.hall_list_send(c)
