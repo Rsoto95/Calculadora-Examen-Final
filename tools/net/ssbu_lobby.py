@@ -321,6 +321,12 @@ T_PLAY_FOR = 9 * 60.0            # 2.6: s a game is "playing" with no result fro
 # tournament set (stage strikes, fighters, the match starting by itself); when the set is over both ratings change.
 LADDER_RULES = {"kind": "ladder", "bo": 3, "bo_top8": 3, "bo_finals": 3, "bans": 3, "stocks": 3, "checkin": False,
                 "noshow": 300, "turn_for": 60, "organizer_name": "Ladder"}
+# (2026-12-12, owner: an arena, the chess clubs' tournament by time) tournament.py kind "arena": while it runs the lobby
+# pairs its free players (arena_sweep) into one-set matches made as the ladder queue's (ARENA_RULES: a Ranked set, rated),
+# marked rules["arena"] = the arena's id; each one over is a point in the arena's table (arena_child). At its end no new
+# set is made; the sets being played end and count, at most ARENA_OVERTIME s later.
+ARENA_RULES = dict(LADDER_RULES, organizer_name="Arena")
+ARENA_OVERTIME = 30 * 60.0
 LADDER_RESULT_FOR = 180.0     # s: the game shows the last ladder set's result (rating before / after) this long
 LADDER_DC_FRAMES = 2 * 60 * 60  # (2026-11-03) a ladder game cut by a disconnection after 2 min of fight (frames):
 LADDER_DC_SILENT = 5.0          #   the player whose game lost the lobby too (gone, or silent this many s) loses the set
@@ -644,6 +650,10 @@ class TourneyMixin:
             e = t.find(pid) if pid else -1
             if t.is_ladder() or e < 0 or t.state in ("done", "cancelled"):
                 continue
+            if t.is_arena():                          # (an arena: only while it runs and the player is not in a pause)
+                if t.state == "running" and not t.entrants[e]["dq"] and not t.arena_row(pid)["out"]:
+                    return t
+                continue
             if t.state in ("signup", "checkin"):
                 return t
             if not t.entrants[e]["dq"] and all(x != e for _, x in t.standings()):
@@ -741,6 +751,93 @@ class TourneyMixin:
             for e in (0, 1):
                 self.lq_gone.pop((t.id, e), None)
             self.t_changed(t, now)
+
+    # ---- (2026-12-12) the arena
+    def arena_children(self, t):
+        return [x for x in self.tourneys.all.values() if x.is_ladder() and x.rules.get("arena") == t.id and x.state == "running"]
+
+    def arena_busy(self, c):
+        """c cannot be given an arena set now: it plays a set, or a Ranked Room match"""
+        if self.t_active(c) is not None or self.lq_ladder_match(c) is not None:
+            return True
+        st = c.hall.station_of(c) if c.hall is not None else None
+        return st is not None and bool(st.playing)
+
+    def arena_sweep(self, now):
+        if self.tourneys is None or self.ladder is None:
+            return
+        for t in [x for x in self.tourneys.all.values() if x.is_arena() and x.state == "running"]:
+            kids = self.arena_children(t)
+            if t.arena_left() == 0:
+                if kids and time.time() < t.arena["end_at"] + ARENA_OVERTIME:
+                    continue                          # (the sets being played end and count)
+                for k in kids:
+                    k.cancel()
+                    self.say("arena %d: match %d still on %d min after the end: cancelled" % (t.id, k.id, ARENA_OVERTIME // 60))
+                    self.t_changed(k, now)
+                t.arena_finish()
+                tb = t.arena_table()
+                self.say("arena %d \"%s\" is over: %s" % (t.id, t.name, ", ".join("%d. %s (%d)" % (pl, t.entrants[i]["name"], r["w"]) for pl, i, r in tb[:3]) or "nobody played"))
+                self.t_changed(t, now)
+                continue
+            free = {}
+            for e, en in enumerate(t.entrants):
+                c = self.t_client(t, e)
+                if c is not None and not en["dq"] and not self.arena_busy(c):
+                    free[en["pid"]] = c
+            for a, b in t.arena_pairs(list(free)):
+                self.arena_match(t, free[a], free[b], now)
+
+    def arena_match(self, t, a, b, now):
+        for x in (a, b):
+            self.lq.pop(x, None)
+            h = x.hall
+            if h is not None and h.station_of(x) is not None:
+                self.hall_stand(h, x, "plays an arena set")
+            if h is not None and h.line_of(x) is not None and x not in h.line_of(x).watchers:
+                self.hall_unqueue(h, x, "plays an arena set")
+        m = self.tourneys.create("Arena %s: %s vs %s" % (t.name[:20], a.ladder_why, b.ladder_why), "", dict(ARENA_RULES, arena=t.id, part=t.rules.get("part")))
+        for x in (a, b):
+            row = self.ladder.player(x.ladder_id)
+            m.sign_up(x.ladder_id.hex(), x.ladder_why, row[1] if row else None)
+        m.start()
+        t.changed()                                   # (the table shows who plays whom)
+        self.say("arena %d: match %d: %s vs %s" % (t.id, m.id, a.ladder_why, b.ladder_why))
+        self.t_changed(m, now)
+        self.t_changed(t, now)
+
+    def arena_child(self, m, now):
+        """an arena's set is over (or cancelled): its point, and a pause for a player who never came to it or left it"""
+        aid = m.rules.get("arena")
+        if not aid or m.state not in ("done", "cancelled") or m.rules.get("arena_done") or len(m.entrants) != 2:
+            return
+        m.rules["arena_done"] = 1
+        t = self.tourneys.get(aid)
+        if t is None or not t.is_arena():
+            return
+        pids = [en["pid"] for en in m.entrants]
+        v = m.view[0] if m.view else None
+        r = m.results.get("0") or {}
+        won = v["winner"] if m.state == "done" and v is not None and v.get("winner") in (0, 1) else None
+        sc = m.score(0) if v is not None else (0, 0)
+        p = v["p"] if v is not None else [0, 1]
+        t.arena_record(m.id, pids[p[0]], pids[p[1]], pids[won] if won is not None else None, sc)
+        away = []
+        if won is not None and r.get("by") in ("noshow", "left"):
+            away = [e for e in (0, 1) if e != won]
+        elif won is None:
+            seen = (m.procs.get("0") or {}).get("seen") or [False, False]
+            away = [p[k] for k in (0, 1) if not seen[k] and self.t_client(m, p[k]) is None]
+        for e in away:
+            t.arena_pause(pids[e])
+            self.say("arena %d: %s did not play match %d: paused" % (t.id, m.entrants[e]["name"], m.id))
+            x = self.t_client(m, e)
+            if x is not None:
+                self.mm_say(x, "Quedaste en pausa en la arena %s: vuelve a entrar en Tournament." % t.name[:24])
+        if won is not None:
+            self.say("arena %d: %s beat %s (%d-%d): %d points" % (t.id, m.entrants[won]["name"], m.entrants[1 - won]["name"], max(sc), min(sc),
+                                                               t.arena_row(pids[won])["w"]))
+        self.t_changed(t, now)
 
     def lq_told_cancel(self, t):
         """(2026-12-12) a one-set match cancelled by the clock or by a player: both are told in the Ranked Room (a
@@ -991,10 +1088,17 @@ class TourneyMixin:
             if bans > 4 or not 1 <= stocks <= 5:
                 return "0 to 4 bans, 1 to 5 stocks"
             noshow = args[37] * 60 if len(args) > 37 else 600     # (2026-11-03) the game's no-show minutes (an older game: 10)
-            t = self.tourneys.create(name, pid, {"bo": bo, "bo_top8": b8, "bo_finals": bf, "bans": bans, "stocks": stocks, "noshow": min(noshow, 7200),
-                                                 "part": [c.part[0].decode("ascii", "replace"), c.part[1]], "organizer_name": c.ladder_why})
+            rules = {"bo": bo, "bo_top8": b8, "bo_finals": bf, "bans": bans, "stocks": stocks, "noshow": min(noshow, 7200),
+                     "part": [c.part[0].decode("ascii", "replace"), c.part[1]], "organizer_name": c.ladder_why}
+            # (2026-12-12, owner: "cuando lo estes creando podas elegir entre este o el otro") byte 38: the format (0 the
+            # bracket, 1 an arena), byte 39: an arena's duration in units of 10 minutes (an older game: a bracket)
+            arena = len(args) > 38 and args[38] == 1
+            if arena:
+                dur = (args[39] if len(args) > 39 and args[39] else 18) * 600
+                rules.update(kind="arena", bo=3, bo_top8=3, bo_finals=3, checkin=False, duration=max(600, min(dur, 12 * 3600)))
+            t = self.tourneys.create(name, pid, rules)
             c.t_focus = t.id
-            self.say("tournament %d \"%s\" made by %s" % (t.id, name, c.ladder_why))
+            self.say("tournament %d \"%s\" made by %s%s" % (t.id, name, c.ladder_why, " (an arena of %d min)" % (rules["duration"] // 60) if arena else ""))
             return self.t_changed(t, now)
         if op == T_LEAVE_SET:                         # (2026-12-12) out of a one-set match nobody plays (no game played yet)
             a = self.t_active(c)
@@ -1176,6 +1280,7 @@ class TourneyMixin:
         self.t_pay_coins(t)
         self.t_money(t)
         self.tourneys.save(t)
+        self.arena_child(t, now)                        # (2026-12-12) an arena's set over: its point
         for x in list(self.by_at.values()):
             if x.t_focus == t.id or (x.ladder_id is not None and t.find(x.ladder_id.hex()) >= 0) or (x.t_watch is not None and x.t_watch[0] == t.id):
                 self.t_send(x, now)
@@ -1258,9 +1363,26 @@ class TourneyMixin:
                 lines.append("L %d %d %s %s" % (i, p.get("game", 1), p.get("phase", "-"), p.get("stage") or "-"))
         for sid, _, _ in t.flags():
             lines.append("X %d" % sid)
-        if t.sets:
+        if t.sets or t.is_arena():
             for place, e in t.standings():
                 lines.append("R %d %d" % (place, e))
+        if t.is_arena():
+            # (2026-12-12) "AT <end, epoch s> <duration s>"; "A <entrant> <place> <won> <lost> <streak> <state: 0 free,
+            # 1 playing, 2 paused, 3 not in the game> <the entrant it plays (-1)>" in the table's order; "AM <entrant a>
+            # <entrant b> <the winner's entrant (-1 none)> <a's games> <b's games>": the last sets, the newest first
+            lines.append("AT %d %d" % (int(t.arena["end_at"]), int(t.rules.get("duration") or 0)))
+            vs = {}
+            for k in self.arena_children(t):
+                ids = [t.find(en["pid"]) for en in k.entrants]
+                if len(ids) == 2:
+                    vs[ids[0]], vs[ids[1]] = ids[1], ids[0]
+            for place, e, row in t.arena_table():
+                st = 1 if e in vs else 2 if row["out"] else 3 if self.t_client(t, e) is None else 0
+                lines.append("A %d %d %d %d %d %d %d" % (e, place, row["w"], row["l"], row["streak"], st, vs.get(e, -1)))
+            for m in t.arena["matches"][-12:][::-1]:
+                ea, eb = t.find(m["a"]), t.find(m["b"])
+                if ea >= 0 and eb >= 0 and m.get("winner"):
+                    lines.append("AM %d %d %d %d %d" % (ea, eb, t.find(m["winner"]), m["score"][0], m["score"][1]))
         return t_bytes("\n".join(lines) + "\n")
 
     def t_state(self, c):
@@ -1284,6 +1406,17 @@ class TourneyMixin:
         for t in sorted(shown, key=lambda t: t.id):
             out.append("t %d %s %d %d %d %s" % (t.id, t.state, len(t.entrants), 1 if pid and t.find(pid) >= 0 else 0,
                                                  1 if pid == t.organizer else 0, t.name))
+        # (2026-12-12) "ar <id> <seconds left (-1 not started)> <end, epoch s> <me: 0 not in it, 1 in, 2 paused> <my points>
+        # <my place> <players in>": an arena of the list (an older game ignores the line and shows it as a tournament)
+        for t in sorted(shown, key=lambda t: t.id):
+            if t.is_arena():
+                e = t.find(pid) if pid else -1
+                row = t.arena_row(pid) if e >= 0 else None
+                place = next((pl for pl, i, _ in t.arena_table() if i == e), 0) if e >= 0 else 0
+                left = t.arena_left()
+                out.append("ar %d %d %d %d %d %d %d" % (t.id, -1 if left is None else left, int(t.arena["end_at"]),
+                                                       0 if row is None else 2 if row["out"] or t.entrants[e]["dq"] else 1, row["w"] if row else 0, place,
+                                                       sum(1 for en in t.entrants if not en["dq"] and not t.arena_row(en["pid"])["out"])))
         # (2026-12-08, owner) the main menu's banners: "an <id> <tournament (0 none)> <when> <style> <signed up 0/1> <art (-)>
         # <title>\x1f<line>\x1f<chip>..." (an older game ignores the line)
         for ad in self.t_ads(ts):
@@ -1318,7 +1451,10 @@ class TourneyMixin:
         if own is not None:
             e = own.find(pid)
             out.append("mt %d %s %d %s" % (own.id, own.state, 1 if own.entrants[e].get("in") else 0, own.name))
-            if own.state == "running":
+            if own.state == "running" and own.is_arena():      # (2026-12-12) between two sets of an arena: its place so far
+                out.append("me %d -1 wait %d" % (e, next((pl for pl, i, _ in own.arena_table() if i == e), 0)))
+                out.append("next - 0 -")
+            elif own.state == "running":
                 sid = own.set_of(e)
                 if sid is None:
                     gone = own.entrants[e]["dq"] or any(x == e for _, x in own.standings())
@@ -1694,6 +1830,7 @@ class TourneyMixin:
                     self.t_play_at.pop(key, None)
             if moved:
                 self.t_changed(t, now)
+        self.arena_sweep(now)                           # (2026-12-12) the arenas: their next sets, their end
         self.t_presence(now)                            # (2026-12-10) online = here (no no-show), and no Ranked match while a set waits
         for t in list(self.tourneys.all.values()):
             done = t.sweep()
@@ -1941,6 +2078,11 @@ class TourneyMixin:
             if not 0 <= rules["bans"] <= 4 or not 1 <= rules["stocks"] <= 5:
                 raise tournament_mod.Error("0 to 4 bans, 1 to 5 stocks")
             tname = " ".join(str(a.get("name", "")).split())[:40] or "%s's tournament" % name
+            if a.get("kind") == "arena":                  # (2026-12-12) the format chosen in the form: an arena, by time
+                mins = int(a.get("duration_min") or 180)
+                if not 10 <= mins <= 720:
+                    raise tournament_mod.Error("an arena lasts 10 minutes to 12 hours")
+                rules.update(kind="arena", bo=3, bo_top8=3, bo_finals=3, checkin=False, duration=mins * 60)
             if a.get("start_at"):                         # (2026-12-05) a start time: checked before the tournament is made
                 at = int(a["start_at"])
                 if not time.time() + 60 < at < time.time() + 90 * 86400:
@@ -4872,7 +5014,14 @@ def tourney_json(path, tid):
                        "counterpicks": [tournament_mod.STAGE_NAMES.get(x, x) for x in t.rules["counterpicks"]]},
             "entrants": [{"seed": i + 1, "name": e["name"], "dq": e["dq"], "in": bool(e.get("in")),
                           "rating": None if e["rating"] is None else int(e["rating"])} for i, e in enumerate(t.entrants)],
-            "sets": sets, "standings": [{"place": pl, "name": names[e]} for pl, e in t.standings()] if t.sets else [],
+            "sets": sets, "standings": [{"place": pl, "name": names[e]} for pl, e in t.standings()] if t.sets or t.is_arena() else [],
+            # (2026-12-12) an arena: its end, its table (the best first) and its last sets
+            "arena": None if not t.is_arena() else {
+                "end_at": int(t.arena["end_at"]), "duration": int(t.rules.get("duration") or 0),
+                "table": [{"place": pl, "name": names[e], "won": r["w"], "lost": r["l"], "streak": r["streak"], "paused": bool(r["out"])}
+                          for pl, e, r in t.arena_table()],
+                "matches": [{"a": names[t.find(m["a"])], "b": names[t.find(m["b"])], "winner": names[t.find(m["winner"])], "score": m["score"], "at": m["at"]}
+                            for m in t.arena["matches"][::-1][:40] if m.get("winner") and t.find(m["a"]) >= 0 and t.find(m["b"]) >= 0]},
             "version": t.version, "now": int(time.time())}
 
 

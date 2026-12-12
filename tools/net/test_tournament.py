@@ -5,6 +5,7 @@ stage procedure (strikes 1-2-1, bans, the loser's pick), the fighter order (the 
 corrections, seeding (rating, random, manual) and the store (a lobby restarted in the middle of a tournament).
     python -m unittest tools/net/test_tournament.py        (standard library only)"""
 import os
+import json
 import random
 import sqlite3
 import sys
@@ -878,6 +879,85 @@ class StuckSetTest(unittest.TestCase):
         t.start()
         sid = next(i for i, v in enumerate(t.view) if v["state"] == "ready")
         self.assertIsNone(t.leave_left(sid))
+
+
+class ArenaTest(unittest.TestCase):
+    """(2026-12-12) the arena: a tournament by time, entered at any moment, a point per set won"""
+    def setUp(self):
+        self.clock = [1000.0]
+        self.t = T.Tournament(7, "Arena del sabado", "org", {"kind": "arena", "duration": 3 * 3600}, salt=1, now=lambda: self.clock[0])
+        for n in ("A", "B", "C", "D"):
+            self.t.sign_up(n, n, 1500)
+        self.t.start()
+
+    def test_starts_without_a_bracket_and_ends_by_time(self):
+        t = self.t
+        self.assertEqual((t.state, t.sets, t.arena_left()), ("running", [], 3 * 3600))
+        self.assertEqual(t.standings(), [])
+        self.clock[0] += 3 * 3600
+        self.assertEqual(t.arena_left(), 0)
+        self.assertEqual(t.arena_pairs(["A", "B"]), [])          # (no new set once the time is over)
+
+    def test_an_empty_arena_starts(self):
+        t = T.Tournament(8, "Vacia", "org", {"kind": "arena", "duration": 3600}, now=lambda: self.clock[0])
+        t.start()
+        self.assertEqual(t.state, "running")
+        t.sign_up("Z", "Z", None)                                 # (late: while it runs)
+        self.assertEqual(t.find("Z"), 0)
+
+    def test_pairs_by_points_and_not_the_same_rival_again(self):
+        t = self.t
+        self.assertEqual(t.arena_pairs(["A", "B", "C", "D"]), [("A", "B"), ("C", "D")])
+        t.arena_record(101, "A", "B", "A", (2, 0))
+        t.arena_record(102, "C", "D", "C", (2, 1))
+        self.assertEqual(t.arena_pairs(["A", "B", "C", "D"]), [("A", "C"), ("B", "D")])     # (winners meet; no rematch)
+        self.assertEqual(t.arena_pairs(["A", "B"]), [])          # (only its last rival is free: it waits ...)
+        self.clock[0] += 31
+        self.assertEqual(t.arena_pairs(["A", "B"]), [("A", "B")])                           # (... 30 s, then again)
+
+    def test_pause_and_back(self):
+        t = self.t
+        t.withdraw("B")
+        self.assertEqual(t.arena_pairs(["A", "B", "C"]), [("A", "C")])
+        t.sign_up("B", "B", 1500)
+        self.assertEqual(t.arena_pairs(["B", "D"]), [("B", "D")])
+        self.assertEqual(len(t.entrants), 4)
+
+    def test_table_and_the_end(self):
+        t = self.t
+        t.arena_record(1, "A", "B", "A", (2, 0))
+        t.arena_record(2, "A", "C", "A", (2, 1))
+        t.arena_record(3, "C", "B", "C", (2, 0))
+        t.arena_record(4, "B", "C", None)                        # (a cancelled set: no point)
+        t.arena_record(3, "C", "B", "C", (2, 0))                 # (told twice: once)
+        tb = t.arena_table()
+        self.assertEqual([(pl, t.entrants[i]["name"], r["w"], r["l"]) for pl, i, r in tb],
+                         [(1, "A", 2, 0), (2, "C", 1, 1), (3, "D", 0, 0), (4, "B", 0, 2)])
+        self.assertIsNone(t.champion())
+        t.arena_finish()
+        self.assertEqual((t.state, t.entrants[t.champion()]["name"]), ("done", "A"))
+        self.assertEqual([(pl, t.entrants[i]["name"]) for pl, i in t.standings()], [(1, "A"), (2, "C"), (4, "B")])
+
+    def test_same_numbers_share_the_place(self):
+        t = self.t
+        t.arena_record(1, "A", "B", "A")
+        t.arena_record(2, "C", "D", "C")
+        self.assertEqual([pl for pl, _, _ in t.arena_table()], [1, 1, 3, 3])
+
+    def test_saved_and_loaded(self):
+        t = self.t
+        t.arena_record(1, "A", "B", "A", (2, 0))
+        u = T.Tournament.from_dict(json.loads(json.dumps(t.to_dict())), now=lambda: self.clock[0])
+        self.assertTrue(u.is_arena())
+        self.assertEqual((u.arena_left(), u.arena_row("A")["w"], u.state), (3 * 3600, 1, "running"))
+
+    def test_the_organizer_takes_a_player_out(self):
+        t = self.t
+        t.dq(t.find("D"))
+        self.assertEqual(t.arena_pairs(["C", "D"]), [])
+        self.assertNotIn("D", [t.entrants[i]["name"] for _, i, _ in t.arena_table()])
+        with self.assertRaises(T.Error):
+            t.sign_up("D", "D", 1500)
 
 
 if __name__ == "__main__":
