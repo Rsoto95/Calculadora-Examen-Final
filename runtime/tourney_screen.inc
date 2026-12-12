@@ -25,7 +25,20 @@
  *             them on the web page) see it as MOD while a set waits for them, with only the sets. */
 static NetTourney g_ts;                                 /* (big: static) the lobby's last word */
 enum { TT_SET = 0, TT_BRACKET, TT_PLAYERS, TT_ORG };
-enum { TA_NONE = 0, TA_WITHDRAW, TA_START, TA_CANCEL, TA_DQ, TA_CHECKIN_OPEN };
+enum { TA_NONE = 0, TA_WITHDRAW, TA_START, TA_CANCEL, TA_DQ, TA_CHECKIN_OPEN, TA_LEAVE_SET };
+/* (2026-12-12, owner: "un modo torneo que cuando lo estes creando podas elegir entre este o el otro") Create: after the
+ * name, the format (g_tt_fmt 1: the bracket or the arena; 2: the arena's duration), then the tournament is made */
+static int g_tt_fmt, g_tt_fmt_at, g_tt_dur = 2;
+static const int k_tt_dur_min[3] = {60, 120, 180};
+static int tt_arena_item(const NetTourney *t) {         /* the list's item of the tournament looked at when it is an arena, else -1 */
+    for (int i = 0; i < t->n; i++) if (t->list[i].id == t->focus && t->l_arena[i]) return i;
+    return -1;
+}
+static void tt_span(char *out, size_t n, long long secs) {      /* "2 h 13 min", "45 min", "50 s" */
+    if (secs >= 3600) snprintf(out, n, "%lld h %02lld min", secs / 3600, secs % 3600 / 60);
+    else if (secs >= 60) snprintf(out, n, "%lld min", (secs + 59) / 60);
+    else snprintf(out, n, "%lld s", secs < 0 ? 0 : secs);
+}
 static int g_tt_arm = -1, g_tt_arm_n = -1;              /* (2026-12-10, owner: a stage struck by mistake) a strike / ban waits for a second A: the stage armed, at this count of struck */
 static int g_tt_tab, g_tt_row, g_tt_stage_at, g_tt_pick_open, g_tt_pick_at, g_tt_prob_open, g_tt_prob_at, g_tt_dec = -1, g_tt_dec_at, g_tt_ask, g_tt_ask_arg;
 static int g_tt_prow, g_tt_orow;                        /* the players' and the organizer's rows */
@@ -273,7 +286,9 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
                 if (tc && *tc && net_pick_colour() != atoi(tc) - 1) { net_pick_colour_set(atoi(tc) - 1); printf("tourney test: colour %d%c", atoi(tc), 10); } }
             if (!g_t_open && !g_open && match_start_on_main_menu() && !rbn_hs_waiting()) tourney_screen_show(1, "test");
             static const char *torg = getenv("SSBU_TOURNEY_TEST_ORG");      /* (=1: this game organizes: makes one, starts it with 2 players) */
-            if (torg && torg[0] == '1' && !t.n && t.can_create && !t.pending) { net_tourney_create("Night Cup", 3, 5, 5, 3, 3, 10); printf("tourney test: creating one%c", 10); }
+            if (torg && torg[0] == '1' && !t.n && t.can_create && !t.pending) { static const char *tar = getenv("SSBU_TOURNEY_TEST_ARENA"); net_tourney_create("Night Cup", 3, 5, 5, 3, 3, 10, tar && tar[0] == '1' ? 60 : 0); printf("tourney test: creating one%s%c", tar && tar[0] == '1' ? " (an arena)" : "", 10); }
+            else if (torg && torg[0] == '1' && t.focus && t.is_arena && !strcmp(t.tstate, "signup") && !t.pending) { net_tourney_simple(NET_T_START, t.focus); printf("tourney test: starting the arena%c", 10); }
+            else if (t.focus && t.is_arena && !strcmp(t.tstate, "running") && tt_arena_item(&t) >= 0 && t.l_me[tt_arena_item(&t)] == 0 && !t.pending) { net_tourney_simple(NET_T_SIGNUP, t.focus); printf("tourney test: entering the arena%c", 10); }
             else if (torg && torg[0] == '1' && t.focus && !strcmp(t.tstate, "signup") && t.nent >= 2 && t.me >= 0 && !t.pending) { net_tourney_simple(NET_T_START, t.focus); printf("tourney test: starting it%c", 10); }
             else if (!t.focus && t.n) { net_tourney_look(t.list[0].id); printf("tourney test: looking at %d%c", t.list[0].id, 10); }
             else if (t.focus && (!strcmp(t.tstate, "signup") || !strcmp(t.tstate, "checkin")) && t.me < 0 && !t.pending) { net_tourney_simple(NET_T_SIGNUP, t.focus); printf("tourney test: sign up%c", 10); }
@@ -304,10 +319,26 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         if (rbn_hs_waiting()) { tourney_screen_show(0, "both ready: the game finds the rival now"); return; }
         if (net_tourney_start()) { tourney_screen_show(0, "both ready: off to the fight"); return; }
     }
-    if (InterlockedExchange(&g_tt_create_done, 0) == 1 && g_tt_create_name[0]) {
-        net_tourney_create(g_tt_create_name, 3, 5, 5, 3, 3, 5);     /* (2026-12-05, owner: 5 min to show up; the first set 15: the lobby's rule) */
-        printf("menu: tournament screen: creating \"%s\" (best of 3, top 8 and finals best of 5, 3 stocks, 3 bans, no-show 5 min)\n", g_tt_create_name); fflush(stdout);
-        tt_toast("Creating the tournament...");
+    if (InterlockedExchange(&g_tt_create_done, 0) == 1 && g_tt_create_name[0]) { g_tt_fmt = 1; g_tt_fmt_at = 0; down = 0; }      /* (2026-12-12) its format next */
+    if (g_tt_fmt) {
+        if (g_tt_fmt == 1) {
+            if (down & (BIT(B_UP) | BIT(B_DOWN))) g_tt_fmt_at ^= 1;
+            if ((down & BIT(B_A)) && g_tt_fmt_at == 1) g_tt_fmt = 2;
+            else if (down & BIT(B_A)) {
+                net_tourney_create(g_tt_create_name, 3, 5, 5, 3, 3, 5, 0);     /* (2026-12-05, owner: 5 min to show up; the first set 15: the lobby's rule) */
+                printf("menu: tournament screen: creating \"%s\" (a bracket: best of 3, top 8 and finals best of 5, 3 stocks, 3 bans, no-show 5 min)\n", g_tt_create_name); fflush(stdout);
+                tt_toast("Creating the tournament..."); g_tt_fmt = 0;
+            } else if (down & BIT(B_B)) { g_tt_fmt = 0; tt_toast("Not created."); }
+        } else {
+            if (down & BIT(B_LEFT)) g_tt_dur = (g_tt_dur + 2) % 3;
+            if (down & BIT(B_RIGHT)) g_tt_dur = (g_tt_dur + 1) % 3;
+            if (down & BIT(B_A)) {
+                net_tourney_create(g_tt_create_name, 3, 3, 3, 3, 3, 5, k_tt_dur_min[g_tt_dur]);
+                printf("menu: tournament screen: creating \"%s\" (an arena of %d min: best of 3, 3 stocks, 3 bans)\n", g_tt_create_name, k_tt_dur_min[g_tt_dur]); fflush(stdout);
+                tt_toast("Creating the arena..."); g_tt_fmt = 0;
+            } else if (down & BIT(B_B)) g_tt_fmt = 1;
+        }
+        return;
     }
     int org = t.focus && tt_is_org(&t), tabs = org || (t.focus && t.nflags) ? 4 : 3;      /* (lobby 2.9: a mod sees the tab while a set waits for it) */
     if (g_tt_tab >= tabs) g_tt_tab = TT_SET;
@@ -320,6 +351,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             case TA_CANCEL: net_tourney_simple(NET_T_CANCEL, t.focus); break;
             case TA_DQ: net_tourney_dq(t.focus, g_tt_ask_arg); break;
             case TA_CHECKIN_OPEN: net_tourney_simple(NET_T_OPEN_CHECKIN, t.focus); break;
+            case TA_LEAVE_SET: net_tourney_simple(NET_T_LEAVE_SET, t.own_id ? t.own_id : t.focus); break;      /* (2026-12-12) */
             }
             printf("menu: tournament screen: confirmed %d (%d)\n", g_tt_ask, g_tt_ask_arg); fflush(stdout);
             g_tt_ask = TA_NONE;
@@ -405,6 +437,12 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         }
         if (down & BIT(B_ZL)) { tt_ctl_list(); if (!g_hs_ctl_n) tt_toast("No name tags in your save: make one in Smash's Options > Controls."); return; }      /* (2026-12-06) */
         int pre = !strcmp(t.tstate, "signup") || !strcmp(t.tstate, "checkin");
+        int ai = tt_arena_item(&t);                     /* (2026-12-12) an arena: entered, paused and entered again at any time */
+        if (ai >= 0 && t.set < 0 && !strcmp(t.tstate, "running") && !t.pending) {
+            if ((down & BIT(B_A)) && t.l_me[ai] != 1) { net_tourney_simple(NET_T_SIGNUP, t.focus); printf("menu: tournament screen: arena: %s\n", t.l_me[ai] == 2 ? "back from the pause" : "entered"); fflush(stdout); tt_toast(t.l_me[ai] == 2 ? "You are back: your next set appears here." : "You are in: your first set appears here."); }
+            if ((down & BIT(B_Y)) && t.l_me[ai] == 1) { net_tourney_simple(NET_T_WITHDRAW, t.focus); printf("menu: tournament screen: arena: paused\n"); fflush(stdout); tt_toast("Paused: no new sets. A: come back when you want."); }
+        }
+        if (t.set >= 0 && (down & BIT(B_ZR)) && t.leave_secs == 0 && strcmp(t.phase, "playing") && !t.pending) { g_tt_ask = TA_LEAVE_SET; return; }      /* (2026-12-12) a set nobody plays */
         if (pre) {
             if ((down & BIT(B_A)) && t.me < 0) { net_tourney_simple(NET_T_SIGNUP, t.focus); printf("menu: tournament screen: sign up\n"); fflush(stdout); }
             else if ((down & BIT(B_A)) && !strcmp(t.tstate, "checkin") && !t.own_in) { net_tourney_simple(NET_T_CHECKIN, t.focus); printf("menu: tournament screen: check in\n"); fflush(stdout); }
@@ -457,7 +495,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         return;
     }
     if (g_tt_tab == TT_BRACKET) {
-        if (!t.focus || !t.nsets) { if (down & BIT(B_B)) g_tt_tab = TT_SET; return; }
+        if (!t.focus || !t.nsets || t.is_arena) { if (down & BIT(B_B)) g_tt_tab = TT_SET; return; }
         tb_layout(&t);
         static ULONGLONG rep_t; static uint64_t held_dir;
         uint64_t dirs = b & (BIT(B_LEFT) | BIT(B_RIGHT) | BIT(B_UP) | BIT(B_DOWN));
@@ -710,7 +748,7 @@ static void draw_tourney_screen(void) {
             if (lw > 0) hs_logo(dl, ImVec2(W * 0.985f - lw, hy0 - (hy1 - hy0) * 0.12f), lh, 1.0f); }
     }
     /* ---- the tabs */
-    {   static const char *names[4] = {"MY SET", "BRACKET", "PLAYERS", org ? "ORGANIZER" : "MOD"};
+    {   const char *names[4] = {"MY SET", t.is_arena ? "TABLE" : "BRACKET", "PLAYERS", org ? "ORGANIZER" : "MOD"};
         float x = W * 0.035f, y = H * 0.135f, s = H * 0.026f;
         dl->AddText(f, s * 0.8f, ImVec2(x, y + s * 0.22f), dim, "L"); x += s * 1.3f;
         for (int i = 0; i < tabs; i++) {
@@ -756,6 +794,10 @@ static void draw_tourney_screen(void) {
             ImU32 sc = !strcmp(it->state, "running") ? red : !strcmp(it->state, "done") ? dim : green;
             hs_pill(dl, f, rh * 0.26f, a.x + (b.x - a.x) * 0.62f, a.y + rh * 0.42f, st, sc, IM_COL32(10, 10, 20, 255), 0);
             snprintf(tx, sizeof tx, "%d players%s%s", it->players, it->signed_up ? "   -   you are in" : "", it->organizer ? "   -   yours" : "");
+            if (t.l_arena[i]) {                         /* (2026-12-12) an arena: by time, entered at any moment */
+                char sp[32] = ""; if (t.l_left[i] > 0) tt_span(sp, sizeof sp, t.l_left[i]);
+                snprintf(tx, sizeof tx, "ARENA%s%s  -  %d playing%s", sp[0] ? "  -  ends in " : "", sp, t.l_in[i], t.l_me[i] == 1 ? "  -  you are in" : t.l_me[i] == 2 ? "  -  you are paused" : !strcmp(it->state, "running") ? "  -  enter any time" : "");
+            }
             dl->AddText(f, rh * 0.25f, ImVec2(a.x + (b.x - a.x) * 0.72f, a.y + rh * 0.29f), it->signed_up ? gold : dim, tx);
         }
         if (t.n) hs_button(dl, f, bs, &bx, by, "A", "Look");
@@ -765,12 +807,27 @@ static void draw_tourney_screen(void) {
         int pre = !strcmp(t.tstate, "signup") || !strcmp(t.tstate, "checkin");
         if (t.set < 0) {
             float y = v0.y + H * 0.03f, s = H * 0.03f;
-            dl->AddText(f, s * 0.8f, ImVec2(v0.x, y), dim, "Rules: double elimination (lose two sets and you are out)  -  best of 3, top 8 and the finals best of 5");
-            dl->AddText(f, s * 0.8f, ImVec2(v0.x, y + s * 1.2f), dim, "3 stocks, 7:00, items off  -  game 1: strike the starter stages; then the winner bans 3 and the loser picks  -  the games count for your rating");
+            int ai = tt_arena_item(&t);                 /* (2026-12-12) an arena */
+            dl->AddText(f, s * 0.8f, ImVec2(v0.x, y), dim, ai >= 0 || t.is_arena ? "Rules: ARENA: play set after set until the time is over  -  a set won = 1 point  -  the most points wins  -  enter, pause and come back when you want"
+                                                                                 : "Rules: double elimination (lose two sets and you are out)  -  best of 3, top 8 and the finals best of 5");
+            dl->AddText(f, s * 0.8f, ImVec2(v0.x, y + s * 1.2f), dim, ai >= 0 || t.is_arena ? "every set: best of 3, 3 stocks, 7:00, items off  -  game 1: strike the starter stages; then the winner bans 3 and the loser picks  -  the sets count for your rating"
+                                                                                           : "3 stocks, 7:00, items off  -  game 1: strike the starter stages; then the winner bans 3 and the loser picks  -  the games count for your rating");
             y += s * 3.2f;
             const char *head = "", *line = "";
             ImU32 hc = white;
-            if (pre && t.me < 0) { head = "You are not signed up"; line = "A: sign up. The bracket is seeded by rating when it starts."; }
+            static char atx[220]; char sp[32] = "";
+            if (ai >= 0 && t.l_left[ai] > 0) tt_span(sp, sizeof sp, t.l_left[ai]);
+            if (ai >= 0 && pre && t.l_me[ai] == 0) { head = "You are not in yet"; line = "A: enter. You can also enter later, while the arena is on."; }
+            else if (ai >= 0 && pre) { head = "You are in"; line = "Keep the game open: when the arena starts, your first set appears here by itself. Y: leave."; hc = green; }
+            else if (ai >= 0 && !strcmp(t.tstate, "running") && t.l_me[ai] == 0) { head = "The arena is on"; snprintf(atx, sizeof atx, "It ends in %s. A: enter now and play: your first set appears here by itself. R: the table.", sp[0] ? sp : "a moment"); line = atx; hc = gold; }
+            else if (ai >= 0 && !strcmp(t.tstate, "running") && t.l_me[ai] == 2) { head = "You are paused"; snprintf(atx, sizeof atx, "No new sets for you. Your %d point%s stay. A: come back and play (it ends in %s).", t.l_points[ai], t.l_points[ai] == 1 ? "" : "s", sp[0] ? sp : "a moment"); line = atx; hc = amber; }
+            else if (ai >= 0 && !strcmp(t.tstate, "running")) {
+                head = t.l_left[ai] > 0 ? "Looking for your next rival..." : "Time is over: the last sets are ending"; hc = green;
+                snprintf(atx, sizeof atx, "%d point%s  -  %s place  -  %s%s. Your set appears here by itself: keep the game open. Y: pause.", t.l_points[ai], t.l_points[ai] == 1 ? "" : "s",
+                         t.l_place[ai] ? tt_ord(t.l_place[ai]) : "-", sp[0] ? "ends in " : "no new sets", sp);
+                line = atx;
+            }
+            else if (pre && t.me < 0) { head = "You are not signed up"; line = "A: sign up. The bracket is seeded by rating when it starts."; }
             else if (pre && !strcmp(t.tstate, "checkin") && !t.own_in) { head = "Check in now!"; line = "A: check in, or you are left out when the organizer starts."; hc = amber; }
             else if (pre) { head = "You are in"; line = "Keep the game open: when it starts, your first set appears here by itself. Y: withdraw."; hc = green; }
             else if (!strcmp(t.status, "wait")) {
@@ -821,10 +878,14 @@ static void draw_tourney_screen(void) {
                     sy += H * 0.042f;
                 }
             }
-            if (pre && t.me < 0) hs_button(dl, f, bs, &bx, by, "A", "Sign up");
+            if (ai >= 0 && !strcmp(t.tstate, "running")) {
+                if (t.l_me[ai] != 1) hs_button(dl, f, bs, &bx, by, "A", t.l_me[ai] == 2 ? "Come back" : "Enter the arena");
+                else hs_button(dl, f, bs, &bx, by, "Y", "Pause");
+            }
+            else if (pre && t.me < 0) hs_button(dl, f, bs, &bx, by, "A", ai >= 0 ? "Enter the arena" : "Sign up");
             if (pre && !strcmp(t.tstate, "checkin") && t.me >= 0 && !t.own_in) hs_button(dl, f, bs, &bx, by, "A", "Check in");
-            if (pre && t.me >= 0) hs_button(dl, f, bs, &bx, by, "Y", "Withdraw");
-            hs_button(dl, f, bs, &bx, by, "L/R", "Bracket / Players");
+            if (pre && t.me >= 0) hs_button(dl, f, bs, &bx, by, "Y", ai >= 0 ? "Leave" : "Withdraw");
+            hs_button(dl, f, bs, &bx, by, "L/R", t.is_arena ? "Table / Players" : "Bracket / Players");
             hs_button(dl, f, bs, &bx, by, "B", tt_in(&t) && t.own_id == t.focus ? "Close" : "All tournaments");
         } else {                                        /* ---- this player's set */
             char rn[48]; tt_round_name(&t, t.br ? t.br : 'W', t.round, rn, sizeof rn);
@@ -975,9 +1036,53 @@ static void draw_tourney_screen(void) {
                 for (int i = 0; i < t.nlog; i++) { hs_fit(cut, sizeof cut, f, H * 0.019f, v1.x - v0.x, t.log[i]); dl->AddText(f, H * 0.019f, ImVec2(v0.x, ly + H * 0.025f * i), IM_COL32(190, 195, 220, 220), cut); }
             }
             hs_button(dl, f, bs, &bx, by, "Y", "Report a problem");
+            if (t.leave_secs == 0 && strcmp(t.phase, "playing")) hs_button(dl, f, bs, &bx, by, "ZR", "Cancel this set");      /* (2026-12-12) a set nobody plays */
+            else if (t.leave_secs > 0) { char lv[96]; snprintf(lv, sizeof lv, "Rival not playing? You can cancel this set in %d s (ZR).", t.leave_secs); dl->AddText(f, H * 0.02f, ImVec2(v0.x, v1.y - H * 0.03f), dim, lv); }
             hs_button(dl, f, bs, &bx, by, "L/R", "Bracket");
             if (g_tt_arm < 0) hs_button(dl, f, bs, &bx, by, "B", t.ready_me ? "Not ready" : "Close");      /* (armed: B cancels, said above) */
         }
+    } else if (g_tt_tab == TT_BRACKET && t.focus && t.is_arena) {      /* ---- (2026-12-12) an arena's table */
+        float y = v0.y + H * 0.02f, rh = H * 0.043f, x0 = v0.x, tw = (v1.x - v0.x) * 0.66f;
+        long long left = !strcmp(t.tstate, "running") ? t.ar_end - (long long)time(NULL) : 0;
+        char sp[32]; tt_span(sp, sizeof sp, left);
+        snprintf(tx, sizeof tx, "%s", !strcmp(t.tstate, "running") ? (left > 0 ? "ENDS IN " : "TIME IS OVER: THE LAST SETS ARE ENDING") : !strcmp(t.tstate, "done") ? "FINAL TABLE" : "THE ARENA HAS NOT STARTED");
+        if (!strcmp(t.tstate, "running") && left > 0) snprintf(tx + strlen(tx), sizeof tx - strlen(tx), "%s", sp);
+        dl->AddText(F, H * 0.034f, ImVec2(x0, y), gold, tx);
+        dl->AddText(f, H * 0.021f, ImVec2(x0 + tw + W * 0.03f, y + H * 0.008f), dim, "A set won = 1 point. Same points: the better share of sets won.");
+        y += H * 0.06f;
+        const float cx[5] = {0.0f, 0.07f, 0.52f, 0.63f, 0.76f};
+        const char *hd[5] = {"#", "PLAYER", "POINTS", "W - L", "NOW"};
+        for (int k = 0; k < 5; k++) dl->AddText(f, H * 0.02f, ImVec2(x0 + tw * cx[k], y), dim, hd[k]);
+        y += H * 0.032f;
+        if (!t.nar) dl->AddText(f, H * 0.026f, ImVec2(x0, y + H * 0.02f), dim, "Nobody is in yet. MY SET (L): A to enter.");
+        int mine = -1; for (int i = 0; i < t.nar; i++) if (t.me >= 0 && t.own_id == t.focus && t.ar[i].ent == t.me) mine = i;
+        int rows = 13;
+        for (int k = 0; k < t.nar && k < rows; k++) {
+            int i = (k == rows - 1 && mine >= rows) ? mine : k;      /* (this player's own row is always there) */
+            int e = t.ar[i].ent; ImU32 col = i == mine ? gold : t.ar[i].state == 2 || t.ar[i].state == 3 ? dim : white;
+            ImVec2 a(x0 - W * 0.006f, y + rh * k - rh * 0.1f), b(x0 + tw, y + rh * k + rh * 0.82f);
+            if (i == mine) dl->AddRectFilled(a, b, IM_COL32(90, 70, 20, 150), rh * 0.2f); else if (k % 2 == 0) dl->AddRectFilled(a, b, IM_COL32(40, 44, 96, 110), rh * 0.2f);
+            dl->AddText(F, rh * 0.62f, ImVec2(x0, y + rh * k), t.ar[i].place == 1 && t.ar[i].won > 0 ? gold : col, tt_ord(t.ar[i].place));
+            draw_emblem(dl, ImVec2(x0 + tw * cx[1] + rh * 0.3f, y + rh * k + rh * 0.36f), rh * 0.8f, tt_rank(tt_erating(&t, e)));
+            hs_fit(cut, sizeof cut, f, rh * 0.6f, tw * 0.38f, tt_ename(&t, e));
+            dl->AddText(f, rh * 0.6f, ImVec2(x0 + tw * cx[1] + rh * 0.8f, y + rh * k), col, cut);
+            snprintf(tx, sizeof tx, "%d", t.ar[i].won); dl->AddText(F, rh * 0.66f, ImVec2(x0 + tw * cx[2], y + rh * k - rh * 0.03f), col, tx);
+            snprintf(tx, sizeof tx, "%d - %d", t.ar[i].won, t.ar[i].lost); dl->AddText(f, rh * 0.55f, ImVec2(x0 + tw * cx[3], y + rh * k + rh * 0.04f), col, tx);
+            if (t.ar[i].state == 1 && t.ar[i].vs >= 0) { snprintf(tx, sizeof tx, "vs %s", tt_ename(&t, t.ar[i].vs)); hs_fit(cut, sizeof cut, f, rh * 0.5f, tw * 0.24f, tx); dl->AddText(f, rh * 0.5f, ImVec2(x0 + tw * cx[4], y + rh * k + rh * 0.07f), red, cut); }
+            else dl->AddText(f, rh * 0.5f, ImVec2(x0 + tw * cx[4], y + rh * k + rh * 0.07f), t.ar[i].state == 0 ? green : dim, t.ar[i].state == 0 ? "free" : t.ar[i].state == 2 ? "paused" : t.ar[i].state == 1 ? "playing" : "away");
+        }
+        if (t.nar > rows) { snprintf(tx, sizeof tx, "... and %d more", t.nar - rows); dl->AddText(f, H * 0.02f, ImVec2(x0, y + rh * rows), dim, tx); }
+        float rx = x0 + tw + W * 0.03f, ry = v0.y + H * 0.08f;
+        dl->AddText(F, H * 0.026f, ImVec2(rx, ry), gold, "LAST SETS"); ry += H * 0.045f;
+        if (!t.narm) dl->AddText(f, H * 0.021f, ImVec2(rx, ry), dim, "None yet.");
+        for (int k = 0; k < t.narm; k++) {
+            int wa = t.arm[k].winner == t.arm[k].a;
+            snprintf(tx, sizeof tx, "%s %d - %d %s", tt_ename(&t, wa ? t.arm[k].a : t.arm[k].b), wa ? t.arm[k].sa : t.arm[k].sb, wa ? t.arm[k].sb : t.arm[k].sa, tt_ename(&t, wa ? t.arm[k].b : t.arm[k].a));
+            hs_fit(cut, sizeof cut, f, H * 0.021f, (v1.x - rx), tx);
+            dl->AddText(f, H * 0.021f, ImVec2(rx, ry + H * 0.03f * k), white, cut);
+        }
+        hs_button(dl, f, bs, &bx, by, "L/R", "My set / Players");
+        hs_button(dl, f, bs, &bx, by, "B", "Back");
     } else if (g_tt_tab == TT_BRACKET) {
         if (!t.focus || !t.nsets) {
             const char *m = !t.focus ? "Look at a tournament first (MY SET: A on one)." : "The bracket is made when the organizer starts the tournament.";
@@ -1071,13 +1176,35 @@ static void draw_tourney_screen(void) {
         if ((s->live || tt_watching(&t, s)) && t.set < 0 && !tb_has(s, t.me)) hs_button(dl, f, bs, &bx2, by2, "Y", tt_watching(&t, s) ? "Stop watching" : "Spectate");      /* (lobby 2.7) */
     }
     if (g_tt_ask) {
-        const char *q = g_tt_ask == TA_WITHDRAW ? "Withdraw from the tournament?" : g_tt_ask == TA_START ? "Start the tournament now?" : g_tt_ask == TA_CANCEL ? "Cancel the whole tournament?" :
+        const char *q = g_tt_ask == TA_LEAVE_SET ? "Cancel this set?" : g_tt_ask == TA_WITHDRAW ? "Withdraw from the tournament?" : g_tt_ask == TA_START ? "Start the tournament now?" : g_tt_ask == TA_CANCEL ? "Cancel the whole tournament?" :
                         g_tt_ask == TA_DQ ? "Disqualify this player?" : "Open the check-in?";
         tt_box(dl, f, W, H, q, g_tt_ask == TA_CANCEL || g_tt_ask == TA_DQ ? red : gold);
-        const char *t2 = g_tt_ask == TA_START ? "The bracket is made now (seeded by rating): nobody else can sign up." : g_tt_ask == TA_CANCEL ? "Every set ends; the games already played still count for the ratings." :
+        const char *t2 = g_tt_ask == TA_LEAVE_SET ? "Nobody played a game of it: nothing changes in your ranking, and you are free to play again." : g_tt_ask == TA_START && t.is_arena ? "The clock starts now. Players can enter while it runs." : g_tt_ask == TA_START ? "The bracket is made now (seeded by rating): nobody else can sign up." : g_tt_ask == TA_CANCEL ? "Every set ends; the games already played still count for the ratings." :
                          g_tt_ask == TA_DQ ? tt_ename(&t, g_tt_ask_arg) : g_tt_ask == TA_WITHDRAW ? "You can sign up again while the sign-ups are open." : "Who does not check in is left out at the start.";
         float ts2 = H * 0.024f; dl->AddText(f, ts2, ImVec2((W - hs_w(f, ts2, t2)) * 0.5f, H * 0.33f + H * 0.1f), white, t2);
         float bx2 = W * 0.36f, by2 = H * 0.67f - H * 0.06f; hs_button(dl, f, H * 0.026f, &bx2, by2, "A", "Yes"); hs_button(dl, f, H * 0.026f, &bx2, by2, "B", "No");
+    }
+    if (g_tt_fmt) {                                     /* (2026-12-12) Create: the format, then an arena's duration */
+        tt_box(dl, f, W, H, g_tt_fmt == 1 ? "Which kind of tournament?" : "How long is the arena?", gold);
+        float ts2 = H * 0.024f, yy = H * 0.33f + H * 0.085f;
+        if (g_tt_fmt == 1) {
+            const char *o[2] = {"BRACKET", "ARENA"};
+            const char *d2[2] = {"Double elimination: lose two sets and you are out. Everyone signs up before it starts.",
+                                 "By time: everyone plays set after set, a set won = 1 point. Players enter whenever they want."};
+            for (int k = 0; k < 2; k++) {
+                ImU32 c = k == g_tt_fmt_at ? gold : dim;
+                snprintf(tx, sizeof tx, "%s %s", k == g_tt_fmt_at ? ">" : " ", o[k]);
+                dl->AddText(F, H * 0.034f, ImVec2(W * 0.3f, yy + H * 0.085f * k), c, tx);
+                dl->AddText(f, H * 0.02f, ImVec2(W * 0.3f + H * 0.03f, yy + H * 0.085f * k + H * 0.04f), k == g_tt_fmt_at ? white : dim, d2[k]);
+            }
+            float bx2 = W * 0.36f, by2 = H * 0.67f - H * 0.06f; hs_button(dl, f, H * 0.026f, &bx2, by2, "Up/Down", "Choose"); hs_button(dl, f, H * 0.026f, &bx2, by2, "A", "OK"); hs_button(dl, f, H * 0.026f, &bx2, by2, "B", "Cancel");
+        } else {
+            snprintf(tx, sizeof tx, "<   %d hour%s   >", k_tt_dur_min[g_tt_dur] / 60, k_tt_dur_min[g_tt_dur] == 60 ? "" : "s");
+            dl->AddText(F, H * 0.045f, ImVec2((W - hs_w(F, H * 0.045f, tx)) * 0.5f, yy + H * 0.01f), gold, tx);
+            const char *t3 = "After creating it: ORGANIZER tab > Start (the clock starts then), or set a start time on the web page.";
+            dl->AddText(f, ts2 * 0.9f, ImVec2((W - hs_w(f, ts2 * 0.9f, t3)) * 0.5f, yy + H * 0.09f), white, t3);
+            float bx2 = W * 0.36f, by2 = H * 0.67f - H * 0.06f; hs_button(dl, f, H * 0.026f, &bx2, by2, "Left/Right", "Duration"); hs_button(dl, f, H * 0.026f, &bx2, by2, "A", "Create the arena"); hs_button(dl, f, H * 0.026f, &bx2, by2, "B", "Back");
+        }
     }
     if (g_tt_prob_open) {
         tt_box(dl, f, W, H, "Report a problem to the organizer", amber);

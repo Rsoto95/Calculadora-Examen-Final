@@ -1464,6 +1464,9 @@ class TourneyMixin:
                         out.append(self.t_next_line(own, e))
                 else:
                     out += self.t_set_lines(own, e, sid)
+                    lv = own.leave_left(sid)                 # (2026-12-12) "lv <s>": this one-set match can be cancelled then
+                    if lv is not None:
+                        out.append("lv %d" % lv)
             elif own.state == "done":
                 place = next((pl for pl, x in own.standings() if x == e), 0)
                 out.append("me %d -1 done %d" % (e, place))
@@ -5302,20 +5305,25 @@ function createForm() {
   if (!me) return "";
   const bo = (n, v) => "<label>" + n + "<select id=" + v[0] + ">" + [1, 3, 5, 7].map(x => "<option" + (x === v[1] ? " selected" : "") + ">" + x + "</option>").join("") + "</select></label>";
   return "<details class=panel><summary><b>Crear un torneo</b></summary><p class=sub>Ten el juego abierto y conectado a este servidor: el torneo se crea para tu versión del juego.</p><div class=grid>" +
-    "<label>Nombre<input id=f_name maxlength=40></label>" + bo("Sets (mejor de)", ["f_bo", 3]) + bo("Top 8 (mejor de)", ["f_b8", 5]) + bo("Finales (mejor de)", ["f_bf", 5]) +
+    "<label>Nombre<input id=f_name maxlength=40></label>" +
+    "<label>Formato<select id=f_kind><option value=bracket selected>Bracket (doble eliminación)</option><option value=arena>Arena (por tiempo: entras cuando quieras)</option></select></label>" +
+    "<label class=fa style='display:none'>Duración del arena<select id=f_dur><option value=60>1 hora</option><option value=120>2 horas</option><option value=180 selected>3 horas</option><option value=240>4 horas</option></select></label>" +
+    bo("Sets (mejor de)", ["f_bo", 3]).replace("<label>", "<label class=fb>") + bo("Top 8 (mejor de)", ["f_b8", 5]).replace("<label>", "<label class=fb>") + bo("Finales (mejor de)", ["f_bf", 5]).replace("<label>", "<label class=fb>") +
     "<label>Bans desde el game 2<select id=f_bans><option selected>3</option></select></label>" +
     "<label>Stocks<select id=f_stocks>" + [1, 2, 3, 4, 5].map(x => "<option" + (x === 3 ? " selected" : "") + ">" + x + "</option>").join("") + "</select></label>" +
-    "<label>Check-in<select id=f_ci><option value=1 selected>Sí</option><option value=0>No</option></select></label>" +
+    "<label class=fb>Check-in<select id=f_ci><option value=1 selected>Sí</option><option value=0>No</option></select></label>" +
     "<label>Cuenta para el ladder<select id=f_rated><option value=1 selected>Sí</option><option value=0>No</option></select></label>" +
     "<label>Empieza (día y hora; vacío: lo empiezas tú)<input id=f_start type=datetime-local></label>" +
-    "<label>Primer set: tiempo para presentarse (minutos)<input id=f_nf type=number min=0 value=15></label>" +
-    "<label>Sets siguientes: tiempo para presentarse (minutos)<input id=f_ns type=number min=0 value=5></label>" +
+    "<label class=fb>Primer set: tiempo para presentarse (minutos)<input id=f_nf type=number min=0 value=15></label>" +
+    "<label class=fb>Sets siguientes: tiempo para presentarse (minutos)<input id=f_ns type=number min=0 value=5></label>" +
     "<label>Tiempo para tachar (segundos)<input id=f_tf type=number min=0 value=60></label>" +
     "<label>Premio 1º (puntos de ranking; vacío: sin premio)<input id=f_p1 type=number min=0 max=500></label>" +
     "<label>Premio 2º (puntos)<input id=f_p2 type=number min=0 max=500></label>" +
     "<label>Premio 3º (puntos)<input id=f_p3 type=number min=0 max=500></label>" +
     "<label>Banner en el juego (con hora de inicio)<select id=f_ad><option value=1 selected>Sí</option><option value=0>No</option></select></label>" +
-    "</div><p><button class=main id=f_go>Crear</button></p></details>";
+    "</div><p class='sub fa' style='display:none'>Arena: desde la hora de inicio y durante el tiempo elegido, cada jugador juega set tras set (mejor de 3) contra quien esté libre. " +
+    "Un set ganado = 1 punto; gana quien tenga más puntos al final. Se puede entrar, pausar y volver en cualquier momento. Los sets cuentan para el ladder.</p>" +
+    "<p><button class=main id=f_go>Crear</button></p></details>";
 }
 // (2026-12-08, owner: "the banner reusable for other announcements") the main menu's banners: the organizers write them here
 const AD_STYLES = [["gold", "Dorado"], ["red", "Rojo"], ["blue", "Azul"], ["green", "Verde"], ["purple", "Morado"]];
@@ -5363,8 +5371,13 @@ function wireAds(l) {
 function wireCreate() {
   const b = document.getElementById("f_go"); if (!b) return;
   const v = x => document.getElementById(x).value;
+  const fk = document.getElementById("f_kind"), show = () => {       // (2026-12-12) the format: each one's own fields
+    document.querySelectorAll(".fb").forEach(x => x.style.display = fk.value === "arena" ? "none" : "");
+    document.querySelectorAll(".fa").forEach(x => x.style.display = fk.value === "arena" ? "" : "none");
+  };
+  fk.onchange = show; show();
   b.onclick = async () => {
-    const r = await act("create", {name: v("f_name"), bo: +v("f_bo"), bo_top8: +v("f_b8"), bo_finals: +v("f_bf"), bans: +v("f_bans"), stocks: +v("f_stocks"),
+    const r = await act("create", {name: v("f_name"), kind: v("f_kind"), duration_min: +v("f_dur"), bo: +v("f_bo"), bo_top8: +v("f_b8"), bo_finals: +v("f_bf"), bans: +v("f_bans"), stocks: +v("f_stocks"),
                                    checkin: v("f_ci") === "1", rated: v("f_rated") === "1", noshow: Math.round(+v("f_ns") * 60),
                                    noshow_first: Math.round(+v("f_nf") * 60), turn_for: +v("f_tf"),
                                    start_at: v("f_start") ? Math.floor(new Date(v("f_start")).getTime() / 1000) : 0,
@@ -5375,7 +5388,12 @@ function wireCreate() {
 function orgPanel(t) {
   const btn = (a, label, cls) => "<button class='" + (cls || "") + "' data-a=" + a + ">" + label + "</button> ";
   let h = "<div class=panel><h2>Organizar</h2>";
-  if (t.state === "signup") {
+  const ar = t.kind === "arena";                       // (2026-12-12)
+  if (ar && t.state === "signup") {
+    h += "<p class=sub>Arena: al empezar corre el reloj. Los jugadores entran desde el juego (menú Torneo) antes o mientras está en juego.</p>" + btn("start", "Empezar el arena ahora", "main");
+  } else if (ar && t.state === "running") {
+    h += "<p class=sub>Los sets se arman y se juegan solos. Al acabarse el tiempo no se arman más: los que están en juego terminan y cuentan. En Cancelar se termina antes (sin campeón).</p>";
+  } else if (t.state === "signup") {
     h += "<p class=sub>Los jugadores se inscriben desde el juego (aparece un aviso al abrirlo). " + (t.rules.checkin ?
          "Abre el check-in unos 30 minutos antes: quien no confirme queda fuera al empezar." : "Sin check-in: juegan todos los inscritos.") + "</p>";
     if (t.rules.checkin) h += btn("open_checkin", "Abrir check-in", "main");
@@ -5387,7 +5405,7 @@ function orgPanel(t) {
   } else if (t.state === "running") {
     h += "<p class=sub>Los sets se juegan solos. En el bracket puedes marcar un resultado o pedir que un set se juegue de nuevo; en Jugadores, descalificar (DQ).</p>";
   }
-  if (t.state === "signup" || t.state === "checkin") {
+  if (!ar && (t.state === "signup" || t.state === "checkin")) {
     h += " Seeding: <select id=sm>" + [["rating", "por rating"], ["pods", "por grupos de rating (sin repetir cruces)"], ["random", "al azar"], ["manual", "manual"]].map(x =>
          "<option value=" + x[0] + (t.seed_mode === x[0] ? " selected" : "") + ">" + x[1] + "</option>").join("") + "</select> ";
   }
@@ -5396,7 +5414,7 @@ function orgPanel(t) {
       const pad = x => String(x).padStart(2, "0"), d = t.start_at ? new Date(t.start_at * 1000) : null;
       const loc = d ? d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes()) : "";
       h += "<p class=sub style='margin-top:10px'>Empieza solo el <input id=st type=datetime-local value='" + loc + "'> <button class=small id=stb>Guardar hora</button> " +
-           "<button class=small id=stc>Sin hora (lo empiezo yo)</button>. Si a esa hora hay menos de 2 inscritos, se cancela.</p>";
+           "<button class=small id=stc>Sin hora (lo empiezo yo)</button>. " + (ar ? "El arena empieza a esa hora aunque todavía no haya nadie." : "Si a esa hora hay menos de 2 inscritos, se cancela.") + "</p>";
       const pz = t.prizes || [], pv = i => pz[i] ? pz[i] : "";
       h += "<p class=sub style='margin-top:10px'>Premios en puntos de ranking (se suman solos al terminar): 1º <input id=pz1 type=number min=0 max=500 style='width:70px' value='" + pv(0) +
            "'> 2º <input id=pz2 type=number min=0 max=500 style='width:70px' value='" + pv(1) + "'> 3º <input id=pz3 type=number min=0 max=500 style='width:70px' value='" + pv(2) +
@@ -5513,6 +5531,30 @@ async function load() {
       bracket(t, "W", "Set", false);
     wire(t);
     if (t.state === "running") timer = setTimeout(autoLoad, 5000);
+    return;
+  }
+  if (t.kind === "arena") {                          // (2026-12-12) an arena: its clock and its table, no bracket
+    const a = t.arena || {table: [], matches: []}, left = a.end_at ? a.end_at - t.now : 0;
+    const span = x => x >= 3600 ? Math.floor(x / 3600) + " h " + String(Math.floor(x % 3600 / 60)).padStart(2, "0") + " min" : Math.max(1, Math.ceil(x / 60)) + " min";
+    const clock = t.state === "running" ? (left > 0 ? "termina en " + span(left) : "se acabó el tiempo: terminan los últimos sets") :
+                  t.state === "signup" ? "dura " + span(a.duration || 0) : "";
+    m.innerHTML = "<p><a href='../tournaments'>&larr; Torneos</a></p><h1>" + esc(t.name) + "</h1><p class=sub>ARENA &middot; " + esc(ST[t.state] || t.state) + whenTxt(t) + (clock ? " &middot; <b>" + clock + "</b>" : "") +
+      " &middot; organiza " + esc(t.organizer) + " &middot; sets al mejor de " + t.rules.bo + " &middot; " + t.rules.stocks + " stocks &middot; " + t.rules.bans + " bans</p>" +
+      "<p class=sub>Se juega dentro del juego (menú Torneo): entras cuando quieras mientras está en juego, juegas set tras set contra quien esté libre y puedes pausar y volver. " +
+      "Un set ganado = 1 punto; gana quien tenga más puntos al final (empate: mejor porcentaje de sets ganados).</p>" +
+      ((t.prizes || []).length ? "<p class=prz>Premios: " + t.prizes.map((p, i) => p ? "<b>" + ["1º", "2º", "3º"][i] + "</b> +" + p + " pts" : "").filter(x => x).join(" &middot; ") +
+        ((t.prizes_paid || []).length ? " &middot; entregados: " + t.prizes_paid.map(w => esc(w.name) + " +" + w.points).join(", ") : "") + "</p>" : "") +
+      (org ? orgPanel(t) : "") +
+      "<h2>" + (t.state === "done" ? "Tabla final" : "Tabla") + " (" + a.table.length + ")</h2>" +
+      (a.table.length ? "<table class=ent><tr><th>#</th><th>Jugador</th><th>Puntos</th><th>Ganados - perdidos</th><th>Racha</th><th></th></tr>" +
+        a.table.map(r => "<tr><td class=n>" + r.place + "</td><td>" + esc(r.name) + "<span class=fis>" + (mn[r.name] || []).map(fi).join("") + "</span></td><td><b>" + r.won + "</b></td><td>" + r.won + " - " + r.lost +
+          "</td><td>" + (r.streak > 1 ? r.streak + " seguidos" : "") + "</td><td class=sub>" + (r.paused && t.state === "running" ? "en pausa" : "") + "</td></tr>").join("") + "</table>"
+        : "<p class=sub>Todavía no entra nadie.</p>") +
+      "<h2>Últimos sets</h2>" + (a.matches.length ? "<ul>" + a.matches.map(x => { const wa = x.winner === x.a, sc = x.score || [0, 0];
+          return "<li><b>" + esc(wa ? x.a : x.b) + "</b> " + (wa ? sc[0] : sc[1]) + " - " + (wa ? sc[1] : sc[0]) + " " + esc(wa ? x.b : x.a) + "</li>"; }).join("") + "</ul>" : "<p class=sub>Ninguno todavía.</p>") +
+      "<h2>Escenarios</h2><p>Para empezar: " + t.stages.starters.map(esc).join(", ") + "<br>Counterpicks: " + t.stages.counterpicks.map(esc).join(", ") + "</p>";
+    wire(t);
+    if (["running", "signup"].includes(t.state)) timer = setTimeout(autoLoad, 5000);
     return;
   }
   m.innerHTML = "<p><a href='../tournaments'>&larr; Torneos</a></p><h1>" + esc(t.name) + "</h1><p class=sub>" + esc(ST[t.state] || t.state) + whenTxt(t) + " &middot; organiza " + esc(t.organizer) +
