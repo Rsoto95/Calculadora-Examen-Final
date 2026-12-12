@@ -798,5 +798,87 @@ class PrizesAndAnnouncementsTest(unittest.TestCase):
         self.assertNotIn("Torneo: Test", [x["title"] for x in T.ads_for(mine, [t], 9000)])     # (the organizer's replaces it)
 
 
+class StuckSetTest(unittest.TestCase):
+    """(2026-12-12, owner: "la partida te puede quedar ahi colgando y eso no te deja jugar ranked rooms") a one-set match
+    (Ranked queue, moneymatch) nobody plays ends by itself, and a player can cancel it before its first game"""
+    def setUp(self):
+        self.clock = [1000.0]
+        self.t = T.Tournament(1, "Moneymatch: Chino vs Hitboy", "", {"kind": "ladder", "bo": 5, "bo_top8": 5, "bo_finals": 5,
+                                                                    "checkin": False, "noshow": 120, "noshow_first": 120, "turn_for": 60},
+                              salt=1, now=lambda: self.clock[0])
+        for i, n in enumerate(("Chino", "Hitboy")):
+            self.t.sign_up("p%d" % i, n, 1400 - i)
+        self.t.start()
+
+    def wait(self, secs, step=10):
+        out = []
+        for _ in range(int(secs // step)):
+            self.clock[0] += step
+            out += self.t.sweep()
+        return out
+
+    def test_nobody_comes_the_match_is_cancelled(self):
+        self.t.proc(0)
+        self.assertEqual(self.wait(110), [(0, "a stage step timed out: battle_field")])     # (the clock's own strike)
+        self.assertEqual(self.t.state, "running")
+        self.assertIn((0, "no-show of both: the match is cancelled"), self.wait(20))
+        self.assertEqual(self.t.state, "cancelled")
+        self.assertEqual(self.t.games_played(0), 0)
+
+    def test_one_comes_it_wins_by_no_show(self):
+        self.t.proc(0)
+        self.t.seen_at_setup(0, 1)
+        self.wait(130)
+        self.assertEqual((self.t.state, self.t.results["0"]["by"], self.t.view[0]["winner"]), ("done", "noshow", 1))
+
+    def test_the_clocks_steps_are_no_progress(self):
+        t = self.t
+        p = t.proc(0)
+        t.stage_step(0, t.view[0]["p"][p["turn"]], "battle_field")
+        self.assertEqual(t.stalled(0), 0)
+        t.seen_at_setup(0, 0), t.seen_at_setup(0, 1)        # (both came: the no-show rule is over, only "stalled" is left)
+        self.wait(300)
+        self.assertEqual(t.state, "running")
+        self.assertEqual(t.stalled(0), 300)                 # (the stage steps the clock made meanwhile did not reset it)
+
+    def test_no_stall_during_a_fight(self):
+        t = self.t
+        p = t.proc(0)
+        a, b = t.view[0]["p"]
+        while p["phase"] in ("strike", "ban", "pick"):
+            t.stage_step(0, (a, b)[p["turn"]], [s for s in p["pool"] if s not in p["struck"]][0])
+        for side in (0, 1):
+            t.ready(0, (a, b)[side], 0xc100000000000000 + side, confirm=True)
+        self.assertTrue(t.go(0) and t.playing(0))
+        self.clock[0] += 400
+        self.assertIsNone(t.stalled(0))
+        t.game_result(0, 0)
+        self.assertEqual((t.stalled(0), t.games_played(0)), (0, 1))
+
+    def test_a_player_cancels_before_the_first_game(self):
+        t = self.t
+        self.assertEqual(t.leave_left(0), 60)
+        with self.assertRaises(T.Error):
+            t.leave_set(0, 0)
+        self.clock[0] += 61
+        t.leave_set(0, 0)
+        self.assertEqual(t.state, "cancelled")
+
+    def test_no_cancel_after_a_game(self):
+        t = self.t
+        play_game(t, 0, 1)
+        self.clock[0] += 61
+        self.assertIsNone(t.leave_left(0))
+        with self.assertRaises(T.Error):
+            t.leave_set(0, 0)
+        self.assertEqual(t.state, "running")
+
+    def test_a_brackets_set_is_not_cancelled_by_a_player(self):
+        t = make(4)
+        t.start()
+        sid = next(i for i, v in enumerate(t.view) if v["state"] == "ready")
+        self.assertIsNone(t.leave_left(sid))
+
+
 if __name__ == "__main__":
     unittest.main()

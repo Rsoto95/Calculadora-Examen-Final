@@ -21,6 +21,7 @@ No network, no game content (stage and fighter names are the game's public inter
 Python 3.8+, standard library only."""
 import hashlib
 import json
+import os
 import random
 import time
 import zlib
@@ -143,6 +144,7 @@ class Tournament:
         self.created = now()
         self.view = []                # (resolve) per set: {"p": [a, b], "state", "winner", "loser"}
         self.ready_at = {}            # set id (str) -> when it became ready (the no-show rule; not saved: a restart starts it again)
+        self.progress_at = {}         # (2026-12-12) set id (str) -> the last step a PLAYER made in it (stalled; not saved)
 
     # ---- sign-up and seeding
     def changed(self):
@@ -571,9 +573,54 @@ class Tournament:
             raise Error("not your set")
         return p.index(entrant)
 
-    def stage_step(self, sid, entrant, stage):
-        """a strike, ban or pick of stage by entrant in set sid"""
+    # ---- (2026-12-12, owner: "la partida te puede quedar ahi colgando y eso no te deja jugar ranked rooms") a one-set
+    # match (Ranked queue, moneymatch) nobody plays must end by itself: moneymatch 2 (Chino / Hitboy) stayed "ready" for 24
+    # minutes while one game kept closing and coming back, nobody chose a fighter, and the Ranked Room refused the other
+    # player 97 times. touch: a step a PLAYER made (not the clock's); stalled: seconds since the last one while the set
+    # waits for its players (not during a fight, a cut game's choice, a review or a disconnection's wait: their own clocks)
+    LEAVE_AFTER = int(os.environ.get("SSBU_SET_LEAVE_AFTER", "60"))      # s after a one-set match was made that a player may cancel it (no game played yet)
+
+    def touch(self, sid):
+        self.progress_at[str(sid)] = self.now()
+
+    def stalled(self, sid):
+        v = self.view[sid]
+        p = self.procs.get(str(sid))
+        if self.state != "running" or v["state"] not in ("ready", "playing"):
+            return None
+        if p is not None and (p.get("phase") in ("playing", "review", "cut") or p.get("dc_wait")):
+            return None
+        return self.now() - self.progress_at.setdefault(str(sid), self.now())
+
+    def games_played(self, sid):
+        r = self.results.get(str(sid)) or {}
+        return sum(1 for g in r.get("games", []) if g.get("winner") in (0, 1))
+
+    def leave_left(self, sid):
+        """seconds until a player may cancel the one-set match (0: now); None: it may not be cancelled (a game was played,
+        a fight is on, or it is a bracket's set)"""
+        p = self.procs.get(str(sid)) or {}
+        if not self.is_ladder() or self.state != "running" or self.games_played(sid) or p.get("phase") == "playing":
+            return None
+        return max(0, int(self.LEAVE_AFTER - (self.now() - self.created)))
+
+    def leave_set(self, sid, entrant):
+        """entrant cancels its one-set match before its first game (nothing is rated; the lobby gives a moneymatch's
+        stakes back)"""
+        self.side_of(sid, entrant)
+        left = self.leave_left(sid)
+        if left is None:
+            raise Error("this set cannot be cancelled any more: a game of it was played")
+        if left:
+            raise Error("you can cancel this set in %d s" % left)
+        self.set_log(sid, "%s cancelled the set before its first game" % self.entrants[entrant]["name"])
+        self.cancel()
+
+    def stage_step(self, sid, entrant, stage, auto=False):
+        """a strike, ban or pick of stage by entrant in set sid (auto: the clock made it for the player)"""
         side = self.side_of(sid, entrant)
+        if not auto:
+            self.touch(sid)
         p = self.proc(sid)
         if p is None or p["phase"] not in ("strike", "ban", "pick"):
             raise Error("no stage to choose now")
@@ -634,7 +681,7 @@ class Tournament:
             if self.turn_left(i) == 0:
                 rest = [x for x in p["pool"] if x not in p["struck"]]
                 if rest:
-                    self.stage_step(i, v["p"][p["turn"]], rest[0])
+                    self.stage_step(i, v["p"][p["turn"]], rest[0], auto=True)
                     out.append((i, "a stage step timed out: %s" % rest[0]))
             left = self.noshow_left(i)
             if left is None:
@@ -643,7 +690,12 @@ class Tournament:
                 w = left[1]
                 rnd = w is None                          # (2026-12-05, owner: neither came: one goes on, at random)
                 if rnd and self.is_ladder():             # (a ladder match counts for the rating: no winner by chance there)
-                    continue
+                    # (2026-12-12) ... and it does not wait for ever either: nobody came, the match is cancelled (no
+                    # rating; a moneymatch's stakes go back) and both players are free again
+                    self.set_log(i, "neither player showed up in time: the set is cancelled")
+                    self.cancel()
+                    out.append((i, "no-show of both: the match is cancelled"))
+                    return out
                 if rnd:
                     w = random.SystemRandom().randrange(2)
                 r = self.results.setdefault(key, {"players": v["p"], "games": [], "winner": None})
@@ -1020,6 +1072,7 @@ class Tournament:
         if v["state"] not in ("ready", "playing"):
             raise Error("that set is not being played")
         key = str(sid)
+        self.touch(sid)
         r = self.results.setdefault(key, {"players": v["p"], "games": [], "winner": None, "by": "games"})
         p = self.procs.get(key) or {}
         r["games"].append({"winner": winner, "stage": stage or p.get("stage"), "chara": chara, "at": self.now()})

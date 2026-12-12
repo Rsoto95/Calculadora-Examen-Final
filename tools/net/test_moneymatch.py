@@ -14,6 +14,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 os.environ["SSBU_LADDER_GONE_FOR"] = "1"
+os.environ["SSBU_MONEY_NOSHOW"] = "4"                               # (2026-12-12: a moneymatch nobody comes to: cancelled in 4 s)
+os.environ["SSBU_SET_LEAVE_AFTER"] = "1"
 import ssbu_lobby as L  # noqa: E402
 import shop as S  # noqa: E402
 import test_ladder_queue as Q  # noqa: E402
@@ -116,6 +118,34 @@ class MoneymatchTest(Q.LadderQueueTest):
         time.sleep(2.0)
         a.view(0)
         self.assertEqual((self.balance("Rober"), self.balance("napky")), (1000, 1000), "".join(self.lines[-20:]))
+
+    def test_nobody_plays_it_both_are_free_again(self):
+        """(2026-12-12, Chino / Hitboy: the set stayed for 24 minutes and the Ranked Room refused both) nobody comes to the
+        set: it is cancelled at its no-show time, the stakes go back, and the Ranked Room takes the players again"""
+        a, b = self.ready_player("Rober"), self.ready_player("napky")
+        self.offer(a, b, 5, 300)
+        hall(b, L.H_MONEY_ACCEPT, a.ip)
+        hall(a, L.H_SIT, 1)                                         # (its set waits: no station meanwhile, and it is told how long)
+        self.assertIn("se cancela solo en", mm(a, 0.6)["msg"], "".join(self.lines[-20:]))
+        time.sleep(5.0)
+        hall(a, L.H_STAY)
+        v = mm(a)
+        self.assertIn("te devolvimos", v["msg"], "".join(self.lines[-20:]))
+        self.assertEqual((self.balance("Rober"), self.balance("napky")), (1000, 1000))
+        self.assertEqual(v["active"][0], 0)
+        self.assertIn("no-show of both: the match is cancelled", "".join(self.lines))
+
+    def test_a_player_cancels_it(self):
+        a, b = self.ready_player("Rober"), self.ready_player("napky")
+        self.offer(a, b, 3, 200)
+        hall(b, L.H_MONEY_ACCEPT, a.ip)
+        mm(b, 0.3)
+        _, v = a.view(0, L.T_LEAVE_SET)                             # (not in its first second: no dodging a set just made)
+        time.sleep(1.2)
+        a.view(0, L.T_LEAVE_SET)
+        time.sleep(0.5)
+        self.assertEqual((self.balance("Rober"), self.balance("napky")), (1000, 1000), "".join(self.lines[-20:]))
+        self.assertIn("cancelled it before its first game", "".join(self.lines))
 
     def test_decline_and_rules(self):
         a, b = self.ready_player("Rober"), self.ready_player("napky", coins=100)

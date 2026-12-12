@@ -289,7 +289,8 @@ HALL_READY_FOR = int(os.environ.get("SSBU_LOBBY_HALL_READY_FOR", "60"))         
 HALL_BACK_FOR = 180                           # 2.3: s after its match started that a game not back yet is taken as back (an older build never says it)
 (H_LEAVE, H_STAY, H_LOOK, H_MAKE, H_CHALLENGE, H_ACCEPT, H_DECLINE, H_SIT, H_STAND, H_CANCEL, H_READY, H_NOT_READY,
  H_QUEUE, H_UNQUEUE, H_BACK, H_MONEY, H_MONEY_ACCEPT, H_MONEY_DECLINE, H_MONEY_CANCEL) = range(19)     # 3.5: 15..18 moneymatches
-MONEY_RULES = {"kind": "ladder", "money": 1, "checkin": False, "bans": 3, "stocks": 3, "noshow": 120, "noshow_first": 120,
+_MM_NOSHOW = int(os.environ.get("SSBU_MONEY_NOSHOW", "120"))     # (the tests: seconds)
+MONEY_RULES = {"kind": "ladder", "money": 1, "checkin": False, "bans": 3, "stocks": 3, "noshow": _MM_NOSHOW, "noshow_first": _MM_NOSHOW,
                "turn_for": 60, "organizer_name": "Moneymatch"}     # (+ bo, bo_top8, bo_finals = the challenge's; cid, coins)
 HS_OUT, HS_IN, HS_NONE, HS_FULL = range(4)   # HALL_STATE status: not in a hall, in one, no hall with that code, no room (hall / halls full)
 HP_FREE, HP_SEATED, HP_MATCHED, HP_PLAYING, HP_QUEUED = range(5)   # a player in a hall: free, alone at a station, its station is full (go and fight), playing
@@ -311,7 +312,7 @@ ARENA_TURN_FOR, ARENA_PLAY_FOR, ARENA_WATCH_FOR, ARENA_LIST = 120.0, 900.0, 3.0,
 TOURNEY, TOURNEY_STATE, TOURNEY_DOC = 29, 30, 31   # 1.7 tournaments (tournament.py; 26 is the games' own RB_DIRECT, net_relay.c)
 (T_LOOK, T_SIGNUP, T_WITHDRAW, T_CREATE, T_START, T_CANCEL, T_SEEDMODE, T_MOVE, T_DQ, T_RESULT, T_STAGE, T_READY,
  T_UNREADY, T_CHECKIN, T_OPEN_CHECKIN, T_LADDER_JOIN, T_LADDER_LEAVE,
- T_DECIDE, T_PROBLEM, T_HOLD, T_WATCH, T_CUT, T_MOD) = range(23)       # 2.6 (2026-12-05): the organizer decides a game (sid u16, side i8: -1 again) / holds a set (sid u16); a player reports a problem (reason u8)
+ T_DECIDE, T_PROBLEM, T_HOLD, T_WATCH, T_CUT, T_MOD, T_LEAVE_SET) = range(24)       # 2.6 (2026-12-05): the organizer decides a game (sid u16, side i8: -1 again) / holds a set (sid u16); a player reports a problem (reason u8)
 # 2.7 (2026-12-05, owner: "pick a set in the bracket and watch it, as in the Ranked rooms"): T_WATCH (set u16; 0xFFFF stops)
 # any player of the tournament's build watches that set from its next game on (see t_watch_set)
 T_PLAY_FOR = 9 * 60.0            # 2.6: s a game is "playing" with no result from either game (7:00 + 2 min): it is played again
@@ -323,6 +324,10 @@ LADDER_RULES = {"kind": "ladder", "bo": 3, "bo_top8": 3, "bo_finals": 3, "bans":
 LADDER_RESULT_FOR = 180.0     # s: the game shows the last ladder set's result (rating before / after) this long
 LADDER_DC_FRAMES = 2 * 60 * 60  # (2026-11-03) a ladder game cut by a disconnection after 2 min of fight (frames):
 LADDER_DC_SILENT = 5.0          #   the player whose game lost the lobby too (gone, or silent this many s) loses the set
+# (2026-12-12) T_LEAVE_SET (23): a player cancels its one-set match (Ranked queue, moneymatch) before its first game.
+# LADDER_STALL_FOR s with no step made by a player (a game that keeps closing and coming back never is "gone"): the match
+# ends by itself (no game played: cancelled; else the player still here, or the one ahead, wins it)
+LADDER_STALL_FOR = float(os.environ.get("SSBU_LADDER_STALL_FOR", "300"))
 LADDER_GONE_FOR = float(os.environ.get("SSBU_LADDER_GONE_FOR", "180"))   # s: a ladder player's game gone this long: the other wins the set (both gone: no set, no rating)
 T_PLAYER_OPS = (T_STAGE, T_READY, T_UNREADY, T_PROBLEM, T_CUT)
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
@@ -705,8 +710,27 @@ class TourneyMixin:
                         gone.append(e)
                 else:
                     self.lq_gone.pop(key, None)
-            if not gone or any(r["tid"] == t.id for r in self.t_reports.values()):
+            if any(r["tid"] == t.id for r in self.t_reports.values()):
                 continue                            # (a game's result is waited for: it decides first, lq_dc_loser)
+            if not gone:
+                st = t.stalled(0)
+                if st is None or st < LADDER_STALL_FOR:
+                    continue
+                here = [e for e in (0, 1) if self.t_client(t, e) is not None]
+                sc = t.score(0)
+                names = [t.entrants[e]["name"] for e in t.view[0]["p"]]
+                if not t.games_played(0) or (len(here) != 1 and sc[0] == sc[1]):
+                    t.set_log(0, "nobody made a step for %d min: the set is cancelled" % (LADDER_STALL_FOR // 60))
+                    t.cancel()
+                    self.say("ladder: match %d (%s vs %s): no step for %d s: cancelled" % (t.id, names[0], names[1], st))
+                else:
+                    w = t.view[0]["p"].index(here[0]) if len(here) == 1 else (0 if sc[0] > sc[1] else 1)
+                    t.set_log(0, "nobody made a step for %d min: %s wins the set" % (LADDER_STALL_FOR // 60, names[w]))
+                    t.override(0, w, by="left")
+                    self.say("ladder: match %d: no step for %d s: %s wins the set" % (t.id, st, names[w]))
+                self.lq_told_cancel(t)
+                self.t_changed(t, now)
+                continue
             if len(gone) == 2:
                 t.cancel()
                 self.say("ladder: match %d cancelled: both games left" % t.id)
@@ -717,6 +741,16 @@ class TourneyMixin:
             for e in (0, 1):
                 self.lq_gone.pop((t.id, e), None)
             self.t_changed(t, now)
+
+    def lq_told_cancel(self, t):
+        """(2026-12-12) a one-set match cancelled by the clock or by a player: both are told in the Ranked Room (a
+        moneymatch's own words come from t_money: the stakes back)"""
+        if t.state != "cancelled" or t.rules.get("money"):
+            return
+        for e in (0, 1):
+            x = self.t_client(t, e)
+            if x is not None:
+                self.mm_say(x, "Tu set contra %s se cancelo. Tu ranking no cambia: ya puedes jugar otra vez." % t.entrants[1 - e]["name"])
 
     def lq_sweep(self, now):
         """pair the waiting players of each build: the one waiting longest with the closest rating among the others"""
@@ -962,12 +996,22 @@ class TourneyMixin:
             c.t_focus = t.id
             self.say("tournament %d \"%s\" made by %s" % (t.id, name, c.ladder_why))
             return self.t_changed(t, now)
+        if op == T_LEAVE_SET:                         # (2026-12-12) out of a one-set match nobody plays (no game played yet)
+            a = self.t_active(c)
+            if a is None:
+                return "you have no set to play now"
+            t, e, sid = a
+            t.leave_set(sid, e)
+            self.say("ladder: match %d: %s cancelled it before its first game" % (t.id, c.ladder_why))
+            self.lq_told_cancel(t)
+            return self.t_changed(t, now)
         if op in T_PLAYER_OPS:
             a = self.t_active(c)
             if a is None:
                 return "you have no set to play now"
             t, e, sid = a
             t.seen_at_setup(sid, e)                      # (2026-12-10) any step of the set-up (a strike too) says this player is here: no no-show
+            t.touch(sid)                                 # (2026-12-12) ... and that the set moves (stalled)
             if op == T_STAGE:
                 sid2, n = struct.unpack_from(">HB", args, 0)
                 if sid2 != sid:
@@ -1655,6 +1699,8 @@ class TourneyMixin:
             done = t.sweep()
             for sid, what in done:
                 self.say("tournament %d: set %d: %s" % (t.id, sid, what))
+            if done and t.is_ladder():
+                self.lq_told_cancel(t)
             if done:
                 self.t_changed(t, now)
         for seed, rep in list(self.t_reports.items()):
@@ -3457,8 +3503,13 @@ class Lobby(TourneyMixin):
             opp = t.entrants[o[0]]["name"] if o else "?"
             if now - getattr(c, "t_block_said", -99) >= 5:     # (once per 5 s: not a popup per press of A)
                 c.t_block_said = now
-                self.mm_say(c, ("Moneymatch pendiente contra %s: juegalo antes de jugar en la Ranked Room." if t.rules.get("money")
-                                else "Te toca tu set del torneo contra %s: juegalo antes de jugar aqui (espectar si puedes).") % opp)
+                # (2026-12-12) ... and when it ends by itself if nobody plays it: the player is never held without a way out
+                ns, stl = (t.noshow_left(sid), t.stalled(sid)) if t.is_ladder() else (None, None)
+                left = ns[0] if ns is not None else max(0, int(LADDER_STALL_FOR - stl)) if stl is not None else None
+                tail = " Si nadie juega se cancela solo en %d s." % left if left is not None else ""
+                self.mm_say(c, ("Moneymatch pendiente contra %s: juegalo en Tournament." if t.rules.get("money")
+                                else "Set de Ranked pendiente contra %s: juegalo en Tournament." if t.is_ladder()
+                                else "Te toca tu set del torneo contra %s: juegalo antes de jugar aqui (espectar si puedes).") % opp + tail)
             return self.hall_send(c, now)
         if op == H_LOOK and h is None:
             return self.hall_list_send(c)
