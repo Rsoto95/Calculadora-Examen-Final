@@ -157,6 +157,86 @@ PLAY_DEFAULTS = {
 }
 
 
+NOTICED = set()
+
+
+def notice(kind, title, text, config_dir=None):
+    """(2026-12-12, owner: "pon un mensaje para estos casos para que sepan que paso y que tienen que hacer asi no me
+    preguntan") Something the player must know and do, said where it is seen: in this window, and on Windows in a message
+    box over everything, before the game opens (the black window is behind the game, nobody reads it). The box comes once
+    a day per kind (config\\notices.json), the text here at every start. SSBU_NO_NOTICE=1: the text only (tests)."""
+    if kind in NOTICED:
+        return
+    NOTICED.add(kind)
+    try:
+        import acceso
+        line = acceso.plain(text)
+    except Exception:
+        line = text.encode('ascii', 'replace').decode('ascii')
+    print('=' * 78 + '\n' + line + '\n' + '=' * 78, flush=True)
+    if os.name != 'nt' or os.environ.get('SSBU_NO_NOTICE') or os.environ.get('SSBU_PLAY_UPDATED'):
+        return
+    try:
+        stamp = os.path.join(config_dir or os.path.join(REPO, 'config'), 'notices.json')
+        try:
+            with open(stamp, encoding='utf-8') as f:
+                seen = json.load(f)
+        except (OSError, ValueError):
+            seen = {}
+        today = time.strftime('%Y-%m-%d')
+        if not isinstance(seen, dict) or seen.get(kind) == today:
+            return
+        seen[kind] = today
+        os.makedirs(os.path.dirname(stamp), exist_ok=True)
+        with open(stamp, 'w', encoding='utf-8') as f:
+            json.dump(seen, f)
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x30 | 0x10000 | 0x40000)   # warning, set foreground, topmost
+    except Exception as e:
+        print('(the notice window could not be shown: %s)' % e)
+
+
+def no_access_notice():
+    """this copy has no access to the project server: why, and what the player does (acceso.no_access_text)"""
+    try:
+        import acceso
+        if acceso.REFUSED in (None, 'unknown'):
+            notice('no_access', *acceso.no_access_text())
+    except Exception as e:
+        print('(no access to the project server: %s)' % e)
+
+
+def old_game_notice(version, config_dir=None):
+    """(2026-12-12) a friend's new installation was made with the 13.0.4 update: the server puts together the players of
+    one game version only, so his Ranked Room was empty ("no me agarra el online") and nothing told him why"""
+    notice('game_%s' % version, 'Latam Smash Club: tu Smash es %s / your Smash is %s' % (version, version),
+           'TU JUEGO ES SMASH %s. EL CLUB JUEGA EN 13.0.5\n'
+           '\n'
+           'Qué pasa: esta instalación se hizo con la actualización %s de Smash. El servidor solo junta a jugadores con '
+           'la misma versión: en la Ranked Room y en los torneos vas a estar solo, aunque los demás estén conectados.\n'
+           '\n'
+           'QUÉ HACER:\n'
+           '1. Si tienes otra instalación con 13.0.5 (la que usabas antes), juega desde esa.\n'
+           '2. Si no: actualiza tu Smash a 13.0.5 y saca su archivo de actualización (.nsp o .nsz). Cierra el juego, abre '
+           '"Install SSBU.bat", en Update elige ese archivo con Browse... y haz clic en Resume. El juego se arma de '
+           'nuevo, como la primera vez.\n'
+           '\n'
+           'Mientras tanto puedes jugar sin conexión. Los pasos completos están en la guía de instalación (LEEME - Guia '
+           'de instalacion.pdf).\n'
+           '\n'
+           '--- English ---\n'
+           'YOUR GAME IS SMASH %s. THE CLUB PLAYS ON 13.0.5\n'
+           'This installation was made with the %s update. The server only puts together players of the same version: '
+           'your Ranked Room and tournaments stay empty.\n'
+           'WHAT TO DO:\n'
+           '1. If you have another installation with 13.0.5 (the one you used before), play from that one.\n'
+           '2. If not: update your Smash to 13.0.5 and dump its update file (.nsp or .nsz). Close the game, open '
+           '"Install SSBU.bat", choose that file in Update with Browse... and click Resume. The game is built again, '
+           'as the first time.\n'
+           'You can play offline meanwhile. Full steps: README - Install guide (English).pdf.'
+           % (version, version, version, version), config_dir)
+
+
 def auto_update(gini):
     """(fork, 2026-10-30) "Play SSBU.bat" brings the game up to date by itself: when the project server's branch has a newer commit
     than the one update.py last installed (build\\update_manifest.json), the installer runs as its Resume does (update.py,
@@ -176,8 +256,8 @@ def auto_update(gini):
     try:                                              # (2026-12-10) the project's private server: this copy's access first
         import acceso                                 # (the friends who played online get it by themselves: acceso.alta)
         if not acceso.ensure():
-            print('Update check skipped: this copy has no access to the project server yet (ask the admin for a user, then\n'
-                  '  python scripts\\acceso.py --login YOUR_USER). Playing the installed version.')
+            print('Update check skipped: this copy has no access to the project server yet. Playing the installed version.')
+            no_access_notice()
             return False
         want = update.remote_sha(update.DEFAULT_REPO, update.channel_branch(), timeout=8) or ''
     except Exception as e:                            # no internet or the server down: play what is installed
@@ -540,6 +620,7 @@ def runtime_only_update(work):
             import acceso                             # (2026-12-10) the package is on the private server: this copy's access
             if not acceso.ensure():                   # (a git checkout never asked for it before: its update loops)
                 print('The game program cannot be downloaded: this copy has no access to the project server yet.')
+                no_access_notice()
                 return False
             print('Downloading the game program only: %s' % url, flush=True)
             data = update.http(url, timeout=300)
@@ -998,6 +1079,8 @@ def main():
         fw = ensure_firewall(os.path.abspath(exe), a.build, gini)
         if fw:
             env['SSBU_FIREWALL'] = fw                 # 'blocked' / 'missing': the game tells the player on screen
+    if a.play and state.get('game_version') == '13.0.4' and env.get('SSBU_ONLINE', '') not in ('off', '0', 'no', 'false'):
+        old_game_notice('13.0.4', os.path.dirname(gini))
     os.makedirs(a.userdata, exist_ok=True)
     os.makedirs(os.path.join(a.build, 'cache'), exist_ok=True)
     # (2026-12-05) replays: the game writes each online fight's replay into <build>/replays/outbox; replay_agent uploads it

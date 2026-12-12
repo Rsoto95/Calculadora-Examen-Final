@@ -42,7 +42,55 @@ UA = 'ssbu-recomp-acceso'
 
 
 def say(msg=''):
-    print(str(msg).encode('ascii', 'replace').decode('ascii'), flush=True)
+    print(plain(msg), flush=True)
+
+
+def plain(msg):
+    """msg for the console: accents taken off (a cmd window's code page shows them as other characters)"""
+    import unicodedata
+    return unicodedata.normalize('NFKD', str(msg)).encode('ascii', 'ignore').decode('ascii')
+
+
+# (2026-12-12, owner: "pon un mensaje para estos casos para que sepan que paso y que tienen que hacer asi no me preguntan")
+# A friend's game was a new installation (an identity the server had never seen): all it said was "Access refused: esta
+# copia del juego no esta en la lista: pidele acceso al admin", and he asked the owner. REFUSED = why the server said no
+# in this run ('unknown' / 'banned' / 'key'), so it is asked once only and run.py can tell the player in a window.
+REFUSED = None
+REFUSED_ID = ''
+
+
+def no_access_text(code=''):
+    """(title, text) for the player whose copy has no access: what happened and what to do, Spanish then English"""
+    code = code or REFUSED_ID or '(el nombre de tu PC)'
+    return ('Latam Smash Club: esta copia no tiene acceso / this copy has no access',
+            'ESTA COPIA DEL JUEGO NO TIENE ACCESO AL SERVIDOR DEL CLUB\n'
+            '\n'
+            'Qué pasó: el servidor no conoce esta instalación. Pasa cuando es una instalación nueva (otra carpeta, otra PC, '
+            'Windows reinstalado) o cuando este juego nunca jugó en línea en el servidor del club antes del 10 de diciembre.\n'
+            '\n'
+            'Puedes jugar sin conexión con la versión que tienes. Sin acceso no llegan las actualizaciones y no puedes '
+            'entrar a la Ranked Room.\n'
+            '\n'
+            'QUÉ HACER (una sola vez):\n'
+            '1. Si tienes el usuario y la contraseña de tu invitación: cierra el juego, abre "Install SSBU.bat", haz clic '
+            'en Resume y escríbelos en la ventanita "Latam Smash Club - access".\n'
+            '2. Si tienes otra instalación que sí funciona: tu usuario y tu contraseña salen ahí en F1 > About (úsalos en '
+            'el paso 1), o copia su archivo config\\acceso.json a la carpeta config de esta.\n'
+            '3. Si no tienes ninguno: pide un link de invitación a un miembro del club, o escríbele al organizador con tu '
+            'nombre del ranking y este código: %s\n'
+            '\n'
+            '--- English ---\n'
+            'THIS COPY OF THE GAME HAS NO ACCESS TO THE CLUB SERVER\n'
+            'The server does not know this installation: it is a new one (another folder, another PC, Windows installed '
+            'again), or it never played online on the club server before December 10. You can play offline; updates and '
+            'the Ranked Room need the access.\n'
+            'WHAT TO DO (once):\n'
+            '1. With the user and password of your invitation: close the game, open "Install SSBU.bat", click Resume and '
+            'type them in the small window "Latam Smash Club - access".\n'
+            '2. With another installation that works: F1 > About shows your user and password there (use them in step 1), '
+            'or copy its file config\\acceso.json into this one\'s config folder.\n'
+            '3. With neither: ask a club member for an invitation link, or write to the organizer with your ranking name '
+            'and this code: %s' % (code, code))
 
 
 def load():
@@ -169,12 +217,17 @@ def ladder_identity(ini_paths=None):
 
 def alta(ini_paths=None, quiet=False):
     """this copy's access from its ladder identity; True when config\\acceso.json has it now"""
+    global REFUSED, REFUSED_ID
     if token():
         return True
+    if REFUSED:                                       # (2026-12-12) the server said no in this run: not asked (and said) again
+        return False
     ident = ladder_identity(ini_paths)
     if ident is None:
+        REFUSED = 'unknown'
         if not quiet:
-            say('This copy has no ladder identity yet (it never played online): ask the admin for a user and a password.')
+            say('This copy has no ladder identity yet (it never played online).')
+            say(no_access_text()[1])
         return False
     pid, key = ident
     try:
@@ -189,8 +242,17 @@ def alta(ini_paths=None, quiet=False):
             say('The project server could not be reached (%s): try again later.' % e)
         return False
     if st != 200 or not js.get('token'):
-        if not quiet:
-            say('Access refused: %s' % (js.get('error') or 'HTTP %d' % st))
+        err = str(js.get('error') or 'HTTP %d' % st)
+        if st == 403 and (js.get('code') == 'unknown_id' or 'no esta en la lista' in err or 'no tiene acceso' in err):
+            REFUSED, REFUSED_ID = 'unknown', pid.hex()[:8]
+            if not quiet:
+                say('Access refused: the server does not know this copy of the game.')
+                say(no_access_text()[1])
+        else:
+            if st == 403:                             # a blocked account, a key that does not match: asked once
+                REFUSED = 'banned' if 'bloquead' in err else 'key'
+            if not quiet:
+                say('Access refused: %s' % err)
         return False
     save({'usuario': js['usuario'], 'password': js.get('password', ''), 'token': js['token'], 'desde': 'alta',
           'fecha': time.strftime('%Y-%m-%d %H:%M:%S')})

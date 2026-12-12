@@ -160,6 +160,20 @@ class Gitea:
         return js['sha1']
 
 
+UNKNOWN_ID_TEXT = (
+    'esta copia del juego no tiene acceso al servidor del club.\n'
+    '  QUE PASO: el servidor no conoce esta instalacion. Pasa cuando es una instalacion nueva (otra carpeta, otra PC,\n'
+    '  Windows reinstalado) o cuando este juego nunca jugo en linea en el servidor del club antes del 10 de diciembre.\n'
+    '  Puedes jugar sin conexion; sin acceso no llegan las actualizaciones y no puedes entrar a la Ranked Room.\n'
+    '  QUE HACER (una sola vez):\n'
+    '  1. Si tienes el usuario y la contrasena de tu invitacion: cierra el juego, abre "Install SSBU.bat", haz clic en\n'
+    '     Resume y escribelos en la ventanita "Latam Smash Club - access".\n'
+    '  2. Si tienes otra instalacion que si funciona: tu usuario y tu contrasena salen ahi en F1 > About (usalos en el\n'
+    '     paso 1), o copia su archivo config\\acceso.json a la carpeta config de esta.\n'
+    '  3. Si no tienes ninguno: pide un link de invitacion a un miembro del club, o escribele al organizador con tu\n'
+    '     nombre del ranking y este codigo: %s')
+
+
 class Alta:
     def __init__(self, confianza, cuentas_path, pendientes_path, gitea, now=time.time, club_secret=None, invitados_path=None):
         self.conf = confianza
@@ -219,7 +233,10 @@ class Alta:
         if ent is None:
             self.pending(pid.hex(), addr, 'id desconocido')
             say('alta: unknown id %s.. from %s: pending' % (pid.hex()[:8], addr))
-            return 403, {'error': 'esta copia del juego no esta en la lista: pidele acceso al admin'}
+            # (2026-12-12, owner: "pon un mensaje para estos casos para que sepan que paso y que tienen que hacer asi no me
+            # preguntan") the text is all a copy without access ever shows (its scripts cannot update): why, and the steps.
+            # 'code' lets a newer scripts/acceso.py say it in its own words (and in a window)
+            return 403, {'code': 'unknown_id', 'error': UNKNOWN_ID_TEXT % pid.hex()[:8]}
         if not hmac.compare_digest(proof_of(bytes.fromhex(ent['key']), nonce), proof):
             say('alta: wrong proof for id %s.. from %s' % (pid.hex()[:8], addr))
             return 403, {'error': 'la llave no coincide'}

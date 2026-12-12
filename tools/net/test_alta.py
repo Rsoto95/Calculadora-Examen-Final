@@ -82,8 +82,12 @@ class AltaTest(unittest.TestCase):
         self.assertNotIn('token', b)
 
     def test_unknown_id_is_pending(self):
-        st, _ = self.ask('dd' * 16, KEY1)
+        st, b = self.ask('dd' * 16, KEY1)
         self.assertEqual(st, 403)
+        self.assertEqual(b['code'], 'unknown_id')                # (2026-12-12) why, the steps and the code the owner needs
+        self.assertIn('QUE HACER', b['error'])
+        self.assertIn('dddddddd', b['error'])
+        b['error'].encode('ascii')
         self.assertIn('dd' * 16, A.load_json(self.pend, {}))
         self.assertEqual(self.g.users, {})
 
