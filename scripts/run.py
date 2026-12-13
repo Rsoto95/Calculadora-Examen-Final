@@ -206,6 +206,76 @@ def no_access_notice():
         print('(no access to the project server: %s)' % e)
 
 
+def not_built_notice(build):
+    """(2026-12-12, owner: "a varios amigos les ha salido este mensaje" / "pon un mensaje que diga que hacer mas claro para
+    que asi no me esten preguntando") "Play SSBU.bat" and no game to start. Two cases, each with its steps: nothing was
+    ever installed there (a fresh ZIP, or Play opened from another copy than the installed one), or an install exists and
+    the game program is gone (Windows Defender removes the unsigned exe; or the install stopped before the end)."""
+    if os.path.isdir(os.path.join(build, 'work')):
+        notice('files_missing', 'Latam Smash Club: faltan archivos del juego / game files are missing',
+               'FALTAN ARCHIVOS DEL JUEGO\n'
+               '\n'
+               'Qué pasa: casi siempre es WINDOWS DEFENDER (el antivirus). Borra el programa del juego porque se arma en '
+               'tu PC y no está firmado. No es un virus. También pasa si la instalación se cortó antes de terminar.\n'
+               '\n'
+               'QUÉ HACER:\n'
+               '1. Abre "Seguridad de Windows" > Protección contra virus y amenazas > Historial de protección. Si aparece '
+               'ssbu_native.exe (o algo de esta carpeta): Acciones > Restaurar / Permitir.\n'
+               '2. En Protección contra virus y amenazas > Administrar la configuración > Exclusiones > Agregar '
+               'exclusión > Carpeta, agrega estas carpetas:\n'
+               '   %s\n'
+               '   %s\n'
+               '3. Haz doble clic en "Install SSBU.bat" y luego clic en Resume. Espera a que termine SIN errores.\n'
+               '4. Vuelve a abrir "Play SSBU.bat".\n'
+               '\n'
+               'Si no aparece nada en el historial, haz solo los pasos 3 y 4.\n'
+               '\n'
+               '--- English ---\n'
+               'GAME FILES ARE MISSING\n'
+               '\n'
+               'Usually Windows Defender (the antivirus) removed the game program: it is built on your PC and not signed. '
+               'It is not a virus.\n'
+               '1. Windows Security > Virus & threat protection > Protection history: restore / allow ssbu_native.exe.\n'
+               '2. Manage settings > Exclusions > Add an exclusion > Folder: add the two folders above.\n'
+               '3. Double-click "Install SSBU.bat", click Resume and wait until it ends without errors.\n'
+               '4. Open "Play SSBU.bat" again.' % (REPO, build))
+    else:
+        notice('not_installed', 'Latam Smash Club: falta instalar el juego / the game is not installed yet',
+               'EL JUEGO TODAVÍA NO ESTÁ INSTALADO\n'
+               '\n'
+               'Qué pasa: no es un error. Esta carpeta trae el instalador, no el juego ya armado: hay que instalarlo '
+               'una vez antes de jugar.\n'
+               '\n'
+               'QUÉ HACER:\n'
+               '1. Cierra esta ventana.\n'
+               '2. Haz doble clic en "Install SSBU.bat". Está en esta misma carpeta:\n'
+               '   %s\n'
+               '3. Sigue los pasos del instalador y espera a que termine SIN errores (tarda un rato y ocupa unos 25 GB).\n'
+               '4. Vuelve a abrir "Play SSBU.bat".\n'
+               '\n'
+               'IMPORTANTE: Windows Defender (el antivirus) suele borrar el juego. Antes de instalar, agrega esta carpeta '
+               'en Seguridad de Windows > Protección contra virus y amenazas > Administrar la configuración > '
+               'Exclusiones.\n'
+               '\n'
+               'Si YA lo habías instalado: abre "Play SSBU.bat" desde la MISMA carpeta donde instalaste, no desde un ZIP '
+               'que volviste a descargar o descomprimir.\n'
+               '\n'
+               'Los pasos completos están en la guía de instalación (LEEME - Guia de instalacion.pdf).\n'
+               '\n'
+               '--- English ---\n'
+               'THE GAME IS NOT INSTALLED YET\n'
+               '\n'
+               'This is not an error: this folder has the installer, not the built game.\n'
+               '1. Close this window.\n'
+               '2. Double-click "Install SSBU.bat" (in this same folder) and wait until it ends without errors '
+               '(it takes a while and about 25 GB).\n'
+               '3. Open "Play SSBU.bat" again.\n'
+               'Add this folder to the Windows Defender exclusions before installing. If you had already installed it, '
+               'open "Play SSBU.bat" from the SAME folder you installed in.\n'
+               '\n'
+               '(looked in / se buscó en: %s)' % (REPO, build))
+
+
 def old_game_notice(version, config_dir=None):
     """(2026-12-12) a friend's new installation was made with the 13.0.4 update: the server puts together the players of
     one game version only, so his Ranked Room was empty ("no me agarra el online") and nothing told him why"""
@@ -879,7 +949,7 @@ def main():
         if a.play:
             a.userdata = a.userdata or os.path.join(a.build, 'saves')
             if not (os.path.isfile(os.path.join(a.build, 'work', 'ssbu_native.exe')) and os.path.isfile(os.path.join(a.build, 'state.json'))):
-                print('The game is not built yet (looked in %s): double-click "Install SSBU.bat" first.' % a.build)
+                not_built_notice(a.build)
                 return 1
             gone = [f for f in ('ssbu_game_eh_o1.dll', 'SDL3.dll', 'ssbu_glslang.dll') if not os.path.isfile(os.path.join(a.build, 'work', f))]
             if gone:
