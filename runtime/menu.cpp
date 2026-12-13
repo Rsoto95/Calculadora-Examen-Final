@@ -240,6 +240,20 @@ extern "C" void menu_toast(const char *text, int ms) {
     ReleaseSRWLockExclusive(&g_toast_lock);
 }
 static int toast_on(void) { return (ULONGLONG)g_toast_until > GetTickCount64(); }
+/* (2026-12-13, owner: "necesita salir este tipo de mensajes en la pantalla cuando haya lag ... quien lo esta causando") the lag
+ * note of an online fight (net_session.c lg_show): one short line at the top, 3 s, red when this player's own PC or
+ * connection is the cause, gold otherwise. Takes no input. */
+static SRWLOCK g_lagn_lock = SRWLOCK_INIT;
+static char g_lagn[200];
+static volatile LONG64 g_lagn_until;
+static volatile LONG g_lagn_mine;
+extern "C" void menu_lag_note(const char *text, int ms, int mine) {
+    AcquireSRWLockExclusive(&g_lagn_lock);
+    snprintf(g_lagn, sizeof g_lagn, "%s", text ? text : "");
+    InterlockedExchange(&g_lagn_mine, mine ? 1 : 0);
+    InterlockedExchange64(&g_lagn_until, (LONG64)GetTickCount64() + (ms > 0 ? ms : 3000));
+    ReleaseSRWLockExclusive(&g_lagn_lock);
+}
 /* net_stats.h: the default answer until the online code defines net_stats_get itself */
 extern "C" void net_stats_get_default(NetStats *o) { memset(o, 0, sizeof *o); o->state = NET_OFFLINE; o->ping_ms = -1; }
 #ifdef _WIN32
@@ -5750,6 +5764,18 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextUnformatted(text);
         ImGui::End();
+    }
+    if ((ULONGLONG)g_lagn_until > GetTickCount64()) {    /* (2026-12-13) the lag note (menu_lag_note), top centre, above the popup */
+        char text[200];
+        AcquireSRWLockShared(&g_lagn_lock); snprintf(text, sizeof text, "%s", g_lagn); ReleaseSRWLockShared(&g_lagn_lock);
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.006f + (g_open ? ImGui::GetFrameHeight() : 0.0f)), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+        ImGui::SetNextWindowBgAlpha(0.80f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ImGui::GetFontSize() * 0.7f, ImGui::GetFontSize() * 0.25f));
+        ImGui::Begin("##lagnote", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::TextColored(g_lagn_mine ? ImVec4(1.0f, 0.45f, 0.35f, 1.0f) : ImVec4(1.0f, 0.82f, 0.30f, 1.0f), "%s", text);
+        ImGui::End();
+        ImGui::PopStyleVar();
     }
     MFS("notices");
     if (g_open && !osk_active()) draw_menu(width, height);

@@ -2222,6 +2222,11 @@ int net_room_refusal(uint32_t host, char *why, size_t n) {
 void input_mark(const char *what);                      /* nnhid.c */
 static SRWLOCK g_mm_lock = SRWLOCK_INIT;
 static NetMatch g_mm = {MM_IDLE};
+/* (2026-12-13) the lag notes of net_session.c: the rival's name, this game's ping to the lobby and how long ago the lobby
+ * last answered one (a ping goes out every second: over ~1.7 s = this player's own connection is not answering) */
+const char *net_rb_peer_name(void) { static char out[33]; AcquireSRWLockShared(&g_mm_lock); memcpy(out, g_mm.peer_name, 32); ReleaseSRWLockShared(&g_mm_lock); out[32] = 0; return out; }
+int net_lobby_ping_ms(void) { return g_joined ? (int)g_ping : -1; }
+int net_lobby_pong_age_ms(void) { return g_joined && g_last_pong ? (int)(ms_now() - g_last_pong) : -1; }
 static volatile LONG g_mm_want, g_mm_cancel;            /* searching / matched (MATCH op 1 every 2 s); cancels left to send */
 static uint32_t g_mm_id;
 static volatile LONG g_mm_kind = 1;                     /* (R3 net3) MATCH op of the search: 1 a Local Wireless search, 2 a rollback-match search */

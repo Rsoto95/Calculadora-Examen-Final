@@ -30,6 +30,9 @@ void net_stats_get(NetStats *o) { memset(o, 0, sizeof *o); o->state = NET_OFFLIN
 int net_rooms_get(NetRoom *out, int max, int *state) { (void)out; (void)max; if (state) *state = 0; return 0; }
 const char *net_build_id(void) { return ""; }
 const char *net_my_name(void) { return ""; }
+const char *net_rb_peer_name(void) { return ""; }      /* (2026-12-13) net_session.c's lag notes */
+int net_lobby_ping_ms(void) { return -1; }
+int net_lobby_pong_age_ms(void) { return -1; }
 int net_hall_fighter_name(int idx, char out[33]) { (void)idx; out[0] = 0; return 0; }
 const char *net_mods_text(void) { return "none"; }
 uint32_t net_match_host(void) { return 0; }

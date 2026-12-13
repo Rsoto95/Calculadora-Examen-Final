@@ -1005,6 +1005,191 @@ static volatile LONG64 g_ask_until;
 static volatile LONG g_hold;
 static uint8_t my_mode(void) { return (uint8_t)((g_lockstep ? 0x80 : 0) | (g_started && g_ask_until > 0 && g_cur <= g_ask_until ? 0x40 : 0)
                                                 | (g_started && g_cur >= 300 ? 0x10 | (g_hold ? 0x20 : 0) : 0) | (g_my_lockd & 0x3f)); }
+/* ---------------------------------------------------------------- lag notes
+ * (2026-12-13, owner: "necesita salir este tipo de mensajes en la pantalla cuando haya lag si es problema de red tiene que salir
+ * quien lo esta causando y si es otro problema tambien") one short line at the top of the fight (menu.cpp menu_lag_note) that
+ * says what was felt and who caused it. That day the owner's game waited 53 times (33.6 s) in one match for OBEDDD's pads
+ * while the round trip stayed at 29 ms: OBEDDD's game stood still ~3 s each time, and nothing on screen said so.
+ *   PAUSE   this game waited SSBU_LAG_PAUSE_MS (250) or more for the other player's pads (rollback_controller.c: rbn_lag_wait).
+ *           Whose: the other game's pings and its answers to ours come from threads of their own (ping_thread, rbn_rx), so
+ *           while they kept arriving the path was fine both ways and the other game itself stood still: the other PC. A
+ *           silence of 60 % of the wait (or no answer to a ping of ours sent during it): the connection; this player's own
+ *           when the lobby did not answer its ping either (one a second: over 1.7 s), else the other player's when its game
+ *           says so (LAG report), else "between the two".
+ *   FREEZE  a real pass of this game took that long (rbn_lag_work): this PC. Said here and reported to the other game.
+ *   LAG     3 felt lag spikes (spike_end) in 10 s, or one of 1.5 s, not within 5 s of a pause or freeze.
+ *   SLOW    60 of 300 real passes over 20 ms (hitch.c's pass profile turns on at the same mark): this PC does not hold 60 fps.
+ * RB_MSG_LAG (6 bytes: type, match tag, sequence, kind 1 froze / 2 connection / 3 slow, ms) is a game's own report about
+ * itself, sent 3 times; an older game drops it (rb_msg_parse knows no type 5) and is judged from its pings alone. At most one
+ * note every 5 s (a report that corrects the cause replaces the text); the match's sum goes to the log and, from 2 s of
+ * pauses on, to a popup after the fight. A spectator gets none. SSBU_LAG_NOTES=0: off (2: also in the loop test). */
+int net_lobby_ping_ms(void), net_lobby_pong_age_ms(void); const char *net_rb_peer_name(void);      /* net_relay.c */
+void menu_lag_note(const char *text, int ms, int mine); void menu_popup(const char *title, const char *text);
+#define RB_MSG_LAG 5
+enum { LGC_NONE = 0, LGC_PEER_PC, LGC_MY_PC, LGC_PEER_NET, LGC_MY_NET, LGC_PATH, LGC_N };
+enum { LGK_PAUSE = 0, LGK_LAG, LGK_FREEZE, LGK_SLOW };
+static int g_lg_env = -1; static double g_lg_pause_ms = 250.0;
+static int lg_active(void) {
+    if (g_lg_env < 0) { const char *e = getenv("SSBU_LAG_NOTES"); g_lg_env = e && e[0] ? atoi(e) : 1;
+                        e = getenv("SSBU_LAG_PAUSE_MS"); if (e && atof(e) >= 50.0) g_lg_pause_ms = atof(e); }
+    return g_lg_env > 0 && g_started && !g_spec && (!g_loop || g_lg_env == 2);
+}
+/* (receive thread) */
+static volatile LONG64 g_lg_rx_us, g_lg_wait_t0;
+static volatile LONG g_lg_wait_gap, g_lg_wait_pongs, g_lg_rep_new, g_lg_rep_kind, g_lg_rep_ms, g_lg_rep_seq = -1;
+static void lg_rx(int type, uint64_t echo_us) {         /* any rollback message of the other game */
+    uint64_t t = now_us(), prev = (uint64_t)InterlockedExchange64(&g_lg_rx_us, (LONG64)t), t0 = (uint64_t)g_lg_wait_t0;
+    if (!t0) return;
+    uint64_t from = prev > t0 ? prev : t0;
+    if (t > from && (LONG)(t - from) > g_lg_wait_gap) InterlockedExchange(&g_lg_wait_gap, (LONG)(t - from));
+    if (type == RB_MSG_PONG && echo_us >= t0) InterlockedIncrement(&g_lg_wait_pongs);      /* (our ping left during the wait and came back) */
+}
+static void lg_rx_report(const uint8_t *p) {
+    if ((LONG)p[2] == g_lg_rep_seq) return;             /* (sent 3 times) */
+    InterlockedExchange(&g_lg_rep_seq, p[2]); InterlockedExchange(&g_lg_rep_kind, p[3]); InterlockedExchange(&g_lg_rep_ms, p[4] | p[5] << 8);
+    InterlockedExchange(&g_lg_rep_new, 1);
+}
+/* (game thread) */
+static uint8_t g_lg_txb[6], g_lg_seq; static int g_lg_tx_left; static uint64_t g_lg_tx_at;
+static double g_lg_tot_ms[LGC_N]; static int g_lg_tot_n[LGC_N];
+static struct { uint64_t at; int kind, cause, shown; double ms; } g_lg_last;
+static uint64_t g_lg_shown_at, g_lg_event_at, g_lg_peer_net_at, g_lg_peer_pc_at, g_lg_my_net_at, g_lg_mynet_t0, g_lg_slow_at, g_lg_tick_at, g_lg_spk_at[3];
+static int g_lg_ping_base, g_lg_win_n, g_lg_win_slow;
+static void lg_reset(void) {
+    InterlockedExchange64(&g_lg_wait_t0, 0); InterlockedExchange(&g_lg_rep_new, 0); InterlockedExchange(&g_lg_rep_seq, -1);
+    g_lg_tx_left = 0; memset(g_lg_tot_ms, 0, sizeof g_lg_tot_ms); memset(g_lg_tot_n, 0, sizeof g_lg_tot_n); memset(&g_lg_last, 0, sizeof g_lg_last);
+    g_lg_shown_at = g_lg_event_at = g_lg_peer_net_at = g_lg_peer_pc_at = g_lg_my_net_at = g_lg_mynet_t0 = g_lg_slow_at = g_lg_tick_at = 0; memset(g_lg_spk_at, 0, sizeof g_lg_spk_at);
+    g_lg_ping_base = g_lg_win_n = g_lg_win_slow = 0;
+}
+static int lg_within(uint64_t at, uint64_t now, uint64_t us) { return at && now - at < us; }
+static void lg_send(int kind, double ms) {
+    if (g_loop) return;
+    int v = ms > 65535.0 ? 65535 : ms < 0 ? 0 : (int)ms;
+    g_lg_txb[0] = RB_MSG_LAG; g_lg_txb[1] = pads_tag(); g_lg_txb[2] = ++g_lg_seq; g_lg_txb[3] = (uint8_t)kind; g_lg_txb[4] = (uint8_t)(v & 255); g_lg_txb[5] = (uint8_t)(v >> 8);
+    net_rb_send(g_lg_txb, 6); g_lg_tx_left = 2; g_lg_tx_at = now_us();
+}
+static void lg_cause(char *c, size_t n, int cause, int capital) {
+    const char *p = net_rb_peer_name(); if (!p || !p[0]) p = "tu rival";
+    switch (cause) {
+    case LGC_PEER_PC: snprintf(c, n, "PC de %s", p); break;
+    case LGC_MY_PC: snprintf(c, n, capital ? "Tu PC" : "tu PC"); break;
+    case LGC_PEER_NET: snprintf(c, n, "%snternet de %s", capital ? "I" : "i", p); break;
+    case LGC_MY_NET: snprintf(c, n, capital ? "Tu internet" : "tu internet"); break;
+    default: snprintf(c, n, "%sonexi\xc3\xb3n entre t\xc3\xba y %s", capital ? "C" : "c", p); break;
+    }
+}
+static void lg_text(char *t, size_t n, int kind, int cause, double ms) {
+    char c[96]; lg_cause(c, sizeof c, cause, 0);
+    const char *p = net_rb_peer_name(); if (!p || !p[0]) p = "tu rival";
+    if (kind == LGK_PAUSE) snprintf(t, n, cause == LGC_PEER_PC ? "PAUSA %.1f s: %s (se congel\xc3\xb3)" : "PAUSA %.1f s: %s", ms / 1000.0, c);
+    else if (kind == LGK_FREEZE && cause == LGC_MY_PC) snprintf(t, n, "Tu PC se congel\xc3\xb3 %.1f s", ms / 1000.0);
+    else if (kind == LGK_FREEZE) snprintf(t, n, "PC de %s se congel\xc3\xb3 %.1f s", p, ms / 1000.0);
+    else if (kind == LGK_SLOW && cause == LGC_MY_PC) snprintf(t, n, "Tu PC va lento: no llega a 60 fps");
+    else if (kind == LGK_SLOW) snprintf(t, n, "%s va lento: su PC no llega a 60 fps", p);
+    else snprintf(t, n, "LAG: %s", c);
+}
+static void lg_show(int kind, int cause, double ms, int refine) {
+    uint64_t t = now_us(); char txt[200]; lg_text(txt, sizeof txt, kind, cause, ms);
+    int show = refine ? g_lg_last.shown : (!g_lg_shown_at || t - g_lg_shown_at >= 5000000);
+    if (!refine) { g_lg_tot_n[cause]++; if (kind == LGK_PAUSE || kind == LGK_FREEZE) g_lg_tot_ms[cause] += ms; }
+    g_lg_last.at = t; g_lg_last.kind = kind; g_lg_last.cause = cause; g_lg_last.ms = ms; g_lg_last.shown = show;
+    if (kind == LGK_PAUSE || kind == LGK_FREEZE) g_lg_event_at = t;
+    printf("[rbnet] lag note at frame %lld%s%s: %s\n", (long long)g_cur, refine ? " (the cause corrected by the other game's report)" : "", show ? "" : " (NOT shown: another one under 5 s ago)", txt); fflush(stdout);
+    if (show) { g_lg_shown_at = t; menu_lag_note(txt, 3000, cause == LGC_MY_PC || cause == LGC_MY_NET); }
+}
+static void lg_refine(int cause) {                      /* the last note's cause, corrected */
+    int old = g_lg_last.cause; if (old == cause) return;
+    g_lg_tot_n[old]--; g_lg_tot_n[cause]++;
+    if (g_lg_last.kind == LGK_PAUSE || g_lg_last.kind == LGK_FREEZE) { g_lg_tot_ms[old] -= g_lg_last.ms; g_lg_tot_ms[cause] += g_lg_last.ms; }
+    lg_show(g_lg_last.kind, cause, g_lg_last.ms, 1);
+}
+/* rollback_controller.c: this game begins (1) / ends (0) a wait for the other player's pads */
+void rbn_lag_wait(int on) {
+    if (on) {
+        if (!lg_active() || g_lg_wait_t0 || g_cur < 120) return;
+        InterlockedExchange(&g_lg_wait_gap, 0); InterlockedExchange(&g_lg_wait_pongs, 0); InterlockedExchange64(&g_lg_wait_t0, (LONG64)now_us());
+        return;
+    }
+    uint64_t t0 = (uint64_t)InterlockedExchange64(&g_lg_wait_t0, 0), t = now_us();
+    if (!t0 || !lg_active()) return;
+    double d = (t - t0) / 1000.0;
+    if (d < g_lg_pause_ms) return;
+    uint64_t rx = (uint64_t)g_lg_rx_us, from = rx > t0 ? rx : t0;
+    double gap = g_lg_wait_gap / 1000.0; if ((t - from) / 1000.0 > gap) gap = (t - from) / 1000.0;
+    int pongs = g_lg_wait_pongs, age = net_lobby_pong_age_ms(), cause;
+    int silent = gap >= 200.0 && gap >= d * 0.6, oneway = !silent && pongs == 0 && d >= 500.0;
+    if (g_loop) cause = LGC_PATH;                       /* (the loop test has no other game) */
+    else if (lg_within(g_lg_peer_pc_at, t, 3000000)) cause = LGC_PEER_PC;
+    else if (!silent && !oneway) cause = LGC_PEER_PC;
+    else if (age > 1700 || lg_within(g_lg_my_net_at, t, 3000000)) cause = LGC_MY_NET;
+    else if (lg_within(g_lg_peer_net_at, t, 3000000)) cause = LGC_PEER_NET;
+    else cause = LGC_PATH;
+    printf("[rbnet] lag: waited %.0f ms for the other player's pads at frame %lld: the other game's longest silence in it %.0f ms, %d answers to pings of ours sent in it, the lobby answered %d ms ago (ping %d ms)\n",
+           d, (long long)g_cur, gap, pongs, age, net_lobby_ping_ms());
+    lg_show(LGK_PAUSE, cause, d, 0);
+}
+/* rollback_controller.c: the work of a real pass of this game (its rollbacks left out) */
+void rbn_lag_work(double ms) {
+    if (!lg_active() || g_cur < 120) return;
+    uint64_t t = now_us();
+    if (ms >= g_lg_pause_ms) { lg_send(1, ms); lg_show(LGK_FREEZE, LGC_MY_PC, ms, 0); }
+    g_lg_win_n++; if (ms > 20.0) g_lg_win_slow++;
+    if (g_lg_win_n >= 300) {
+        if (g_lg_win_slow >= 60 && !lg_within(g_lg_slow_at, t, 20000000)) { g_lg_slow_at = t; lg_send(3, 0); lg_show(LGK_SLOW, LGC_MY_PC, 0, 0); }
+        g_lg_win_n = g_lg_win_slow = 0;
+    }
+}
+static void lg_spike(double ms) {                       /* spike_end: a lag spike that was felt */
+    if (!lg_active()) return;
+    uint64_t t = now_us();
+    if (lg_within(g_lg_event_at, t, 5000000)) return;   /* (the tail of a pause or freeze: the two games meeting again) */
+    g_lg_spk_at[2] = g_lg_spk_at[1]; g_lg_spk_at[1] = g_lg_spk_at[0]; g_lg_spk_at[0] = t;
+    if (ms < 1500.0 && !lg_within(g_lg_spk_at[2], t, 10000000)) return;
+    memset(g_lg_spk_at, 0, sizeof g_lg_spk_at);
+    lg_show(LGK_LAG, lg_within(g_lg_my_net_at, t, 5000000) ? LGC_MY_NET : lg_within(g_lg_peer_net_at, t, 5000000) ? LGC_PEER_NET : lg_within(g_lg_peer_pc_at, t, 5000000) ? LGC_PEER_PC : LGC_PATH, ms, 0);
+}
+static void lg_tick(void) {                             /* rbn_drain: every safe point (and while waiting) */
+    if (!lg_active()) return;
+    uint64_t t = now_us();
+    if (g_lg_tx_left > 0 && t - g_lg_tx_at >= 50000) { net_rb_send(g_lg_txb, 6); g_lg_tx_left--; g_lg_tx_at = t; }
+    if (t - g_lg_tick_at >= 100000 && !g_loop) {        /* this player's own connection, from the lobby's answers */
+        g_lg_tick_at = t;
+        int age = net_lobby_pong_age_ms(), ping = net_lobby_ping_ms();
+        if (age > 1700) { if (!g_lg_mynet_t0) g_lg_mynet_t0 = t; g_lg_my_net_at = t; }
+        else if (g_lg_mynet_t0) { lg_send(2, (t - g_lg_mynet_t0) / 1000.0 + 1700.0); g_lg_mynet_t0 = 0; g_lg_my_net_at = t; }
+        if (age >= 0 && age <= 1700 && ping > 0) {
+            if (!g_lg_ping_base || ping < g_lg_ping_base) g_lg_ping_base = ping;
+            if (ping >= g_lg_ping_base + 40) { if (!lg_within(g_lg_my_net_at, t, 3000000)) lg_send(2, 0); g_lg_my_net_at = t; }
+        }
+    }
+    if (InterlockedExchange(&g_lg_rep_new, 0)) {        /* the other game's report about itself */
+        int kind = g_lg_rep_kind; double ms = g_lg_rep_ms; int recent = lg_within(g_lg_last.at, t, 3000000);
+        printf("[rbnet] lag: the other game reports: %s (%.0f ms)\n", kind == 1 ? "its PC stood still" : kind == 2 ? "its connection (the lobby did not answer it, or its ping to the lobby rose)" : kind == 3 ? "its PC does not hold 60 fps" : "?", ms); fflush(stdout);
+        if (kind == 1) {
+            g_lg_peer_pc_at = t;
+            if (g_lg_wait_t0) { }                       /* (this game is still waiting: said when the wait ends) */
+            else if (recent && g_lg_last.kind == LGK_PAUSE) lg_refine(LGC_PEER_PC);
+            else if (ms >= g_lg_pause_ms) lg_show(LGK_FREEZE, LGC_PEER_PC, ms, 0);
+        } else if (kind == 2) {
+            g_lg_peer_net_at = t;
+            if (recent && (g_lg_last.kind == LGK_PAUSE || g_lg_last.kind == LGK_LAG) && g_lg_last.cause == LGC_PATH) lg_refine(LGC_PEER_NET);
+        } else if (kind == 3 && !lg_within(g_lg_slow_at, t, 20000000)) { g_lg_slow_at = t; lg_show(LGK_SLOW, LGC_PEER_PC, 0, 0); }
+    }
+}
+static void lg_report(FILE *o) {
+    double tot = 0; int n = 0, top = LGC_PEER_PC;
+    for (int c = 1; c < LGC_N; c++) { tot += g_lg_tot_ms[c]; n += g_lg_tot_n[c]; if (g_lg_tot_ms[c] > g_lg_tot_ms[top] || (g_lg_tot_ms[c] == g_lg_tot_ms[top] && g_lg_tot_n[c] > g_lg_tot_n[top])) top = c; }
+    if (!n) return;
+    fprintf(o, "[rbnet] report: lag notes %d (pauses and freezes %.1f s in all): the other PC %d (%.1f s), this PC %d (%.1f s), the other player's connection %d (%.1f s), this player's connection %d (%.1f s), between the two %d (%.1f s)\n",
+            n, tot / 1000.0, g_lg_tot_n[LGC_PEER_PC], g_lg_tot_ms[LGC_PEER_PC] / 1000.0, g_lg_tot_n[LGC_MY_PC], g_lg_tot_ms[LGC_MY_PC] / 1000.0, g_lg_tot_n[LGC_PEER_NET], g_lg_tot_ms[LGC_PEER_NET] / 1000.0,
+            g_lg_tot_n[LGC_MY_NET], g_lg_tot_ms[LGC_MY_NET] / 1000.0, g_lg_tot_n[LGC_PATH], g_lg_tot_ms[LGC_PATH] / 1000.0);
+    if (tot >= 2000.0 && g_lg_env > 0) {
+        char c[96], t[240]; lg_cause(c, sizeof c, top, 1);
+        snprintf(t, sizeof t, "Pausas en esta pelea: %.1f s en total.\nCausa principal: %s.", tot / 1000.0, c);
+        menu_popup("Lag", t);
+    }
+}
+
 static void send_msg(const RbMsg *m) {
     uint8_t b[RB_PADS_HEAD + RB_MAX_PADS_PER_MSG * RB_PAD_WIRE + 2];
     size_t n = rb_msg_build(b, sizeof b - 2, m);
@@ -1016,6 +1201,7 @@ static void send_msg(const RbMsg *m) {
 void rbn_rx(const uint8_t *p, int n) {
     if (rbn_on() > 0 && n > 0 && hs_rx(p, n)) return;  /* the match handshake */
     if (rbn_on() <= 0 || n <= 0 || n > RQ_MAX) { InterlockedIncrement64(&g_rx_bad); return; }
+    if (p[0] == RB_MSG_LAG) { if (n == 6 && g_started && p[1] == pads_tag()) lg_rx_report(p); return; }      /* (2026-12-13) the other game's own lag report */
     if (p[0] == RB_MSG_PADS && n >= RB_PADS_HEAD + 2 && (n - RB_PADS_HEAD) % RB_PAD_WIRE == 2) {     /* (hs12) the match tag, (hs14) then the mode byte, at the end */
         if (!g_started || p[n - 2] != pads_tag()) { InterlockedIncrement64(&g_rx_oldmatch); return; }      /* (between matches: the other game sends them again) */
         InterlockedExchange(&g_peer_mode, p[n - 1]);    /* (before it is queued: rbn_drain sees it with the message that starts the match) */
@@ -1036,6 +1222,7 @@ void rbn_rx(const uint8_t *p, int n) {
     }
     if (p[0] == RB_MSG_PING) {                          /* answered at once on this thread (the round trip excludes the frame wait) */
         RbMsg m, r; if (!rb_msg_parse(p, (size_t)n, &m)) { InterlockedIncrement64(&g_rx_bad); return; }
+        lg_rx(RB_MSG_PING, 0);
         memset(&r, 0, sizeof r); r.type = RB_MSG_PONG; r.frame = (int32_t)g_cur; r.echo_us = m.time_us;
         {   uint64_t t = now_us(), t0 = (uint64_t)g_cur_t_us; uint64_t into = t0 && t >= t0 ? t - t0 : 0;
             r.time_us = PONG_PHASE_MARK | (into < 1000000 ? into : 999999); }      /* (the time into this game's frame) */
@@ -1043,6 +1230,7 @@ void rbn_rx(const uint8_t *p, int n) {
     }
     if (p[0] == RB_MSG_PONG) {                          /* the round trip at once (also before the match: the delay is chosen from it) */
         RbMsg m; if (!rb_msg_parse(p, (size_t)n, &m)) { InterlockedIncrement64(&g_rx_bad); return; }
+        lg_rx(RB_MSG_PONG, m.echo_us);
         long rtt = (long)(now_us() - m.echo_us);
         if (rtt <= 0 || rtt >= 5000000) return;
         int dropped = 0;
@@ -1075,6 +1263,7 @@ void rbn_rx(const uint8_t *p, int n) {
         if (dropped) { printf("[rbnet] round trip: the direct path answers now: %d round trip(s) measured through the lobby dropped, measured again (now %.1f ms)\n", dropped, rtt / 1000.0); fflush(stdout); }
         return;
     }
+    lg_rx(p[0], 0);
     AcquireSRWLockExclusive(&g_rq_lock);
     if (!g_rq) g_rq = calloc(RQ_N, sizeof *g_rq);
     LONG next = (g_rq_head + 1) % RQ_N;
@@ -1284,7 +1473,7 @@ static void ahead_for_match(void) {
 }
 static long long g_rpl_ck_upto;                         /* (2026-12-05) replay.c: the settled checksums handed so far */
 void rbn_start(long long f0) {
-    g_f0 = f0; g_started = 1; g_match_n++; g_last_tag = pads_tag();
+    g_f0 = f0; g_started = 1; g_match_n++; g_last_tag = pads_tag(); lg_reset();
     { void rpl_rec_start(long long f0_); g_rpl_ck_upto = 0; rpl_rec_start(f0); }      /* (2026-12-05) a replay of this match (an agreed one: replay.c) */
     if (g_hlog) { fprintf(g_hlog, "m %d id %08x\n", g_match_n, g_match_id); fflush(g_hlog); }      /* (rbn_cmp.py: frames are per match) */
     g_remote = g_spec ? 0 : 1 - g_local;              /* (2026-11-02) a spectator: both players remote (g_local -1) */
@@ -1571,6 +1760,7 @@ void rbn_drain(long long cur) {
     if (cur != g_cur) InterlockedExchange64(&g_cur_t_us, (LONG64)now_us());
     InterlockedExchange64(&g_cur, cur);
     delay_adjust(cur);
+    lg_tick();                                          /* (2026-12-13) the lag notes */
     if (g_loop && g_started) {                          /* loop test: the bot's pad of frame f arrives at frame f + delay - lat */
         static long long lat2_from = -2; static int lat2;          /* (hs15, test) SSBU_RB_NET_LOOP_LAT2=<frame>,<lat>: the lateness changes at that frame */
         if (lat2_from == -2) { const char *e = getenv("SSBU_RB_NET_LOOP_LAT2"); lat2_from = -1; if (e && *e) sscanf(e, "%lld,%d", &lat2_from, &lat2); }
@@ -1636,6 +1826,7 @@ static void spike_end(long long cur) {
     long long mis = g_stat_mis - g_spk.mis0;
     if (!mis && g_spk.worst < 4.0) { g_spk_small++; return; }
     g_spk_n++; g_spk_ms += ms; if (ms > g_spk_long) g_spk_long = ms;
+    lg_spike(ms);
     int n; long mid = rtt_mid_us(&n);
     if (g_spk_lines++ < 200) {
         printf("[rbnet] lag spike at frame %lld (%.1f s into the fight): %.0f ms long, %lld of the other player's pads late (worst %.1f ms), %lld wrong guesses; round trip up to %.0f ms (usual %.0f ms); input delay %d -> %d\n",
@@ -1898,6 +2089,7 @@ void rbn_report(FILE *o, long long frames) {
     fprintf(o, "[rbnet] report: pads given %lld, predicted %lld (%.1f%%), mispredictions %lld; finalized frames %lld; checksums compared %lld, DESYNCS %lld (first %lld)\n",
             g_stat_padget, g_stat_pred, g_stat_padget ? 100.0 * g_stat_pred / g_stat_padget : 0.0, g_stat_mis, g_hfinal_upto, g_check_ok + g_desync, g_desync, g_desync_first);
     lt_report(o);
+    lg_report(o);
     opp_learn();
     opp_path_learn(o);
     fprintf(o, "[rbnet] report: pad check of the final simulations: %lld pad values differ from the final ones (first frame %lld)\n", g_padcheck_bad, g_padcheck_first);

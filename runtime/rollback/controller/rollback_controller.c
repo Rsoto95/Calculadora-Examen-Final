@@ -68,7 +68,7 @@ int rb_maybe_rebase(long long i, Ctx *c);      /* snapshot_ring.c (OPTION 1) */
 int rbn_handshake_wanted(void); long rbn_setup_round(void);      /* (2026-11-07) net_session.c: a fight with no set-up of its own (a replay) is local */
 int rbn_on(void); void rbn_init(void); void rbn_start(long long f0); int rbn_started(void); int rbn_local_player(void); int rbn_ahead(void);
 void rbn_local_pad(long long f, RbPad now); RbPad rbn_pad(int player, long long f);
-void rbn_drain(long long cur); int rbn_take_mismatch(void); long long rbn_confirmed(void); int rbn_peer_gone(void);
+void rbn_drain(long long cur); int rbn_take_mismatch(void); long long rbn_confirmed(void); int rbn_peer_gone(void); void rbn_lag_wait(int on);
 void rbn_pass_hash(long long f); void rbn_finalize(long long cur); double rbn_pace_extra(long long f); void rbn_report(FILE *o, long long frames);
 int rbn_delay(void); int rbn_rtt_ms(void); double rbn_offset_ms(void); void rbn_resend(void); void rbn_status(char *out, size_t n); void rbn_hello(void); int rbn_peer_started(void); void rbn_choose_delay(void);
 
@@ -667,6 +667,7 @@ static void rbg_step_body(Ctx *c) {
     /* the next pass is a real one (frame i + 1): pending wrong guesses first, then the other player, then the tick */
     double tw = now_ms();
     if (g_rbg_tick0 > 0) rbg_sw_frame(i, tw);
+    if (g_rbg_tick0 > 0) { void rbn_lag_work(double ms); double rbt = rbg_sw_rb_now() - g_sw_rb0; rbn_lag_work(tw - g_rbg_tick0 - (rbt > 0 ? rbt : 0)); }      /* (2026-12-13) net_session.c's lag notes: a pass that stood still */
     if (g_rbg_tick0 > 0 && g_rbg_nw < RBG_NT) { g_rbg_work[g_rbg_nw] = (float)(tw - g_rbg_tick0); g_rbg_wcyc[g_rbg_nw] = (float)((rgs_cyc_now() - g_rbg_cyc_go) / 1e6); g_rbg_wk[g_rbg_nw] = (unsigned char)(g_rbg_tick_k > 255 ? 255 : g_rbg_tick_k); g_rbg_nw++; }
     g_rbg_tick0 = 0;
     int stalled = 0; double ts = 0;
@@ -700,7 +701,7 @@ static void rbg_step_body(Ctx *c) {
             } }
         int m = rbn_take_mismatch();
         if (m > 0 && m <= i) { if (g_rbg_noring) { g_rbg_miss++; if (g_rbg_miss <= 10) LOG("r1: RB NET: wrong guess at frame %d WITHOUT the ring: cannot be rolled back (desync)\n", m); }
-                               else { if (stalled) { g_rbg_stall_ms += now_ms() - ts; } if (rbg_rollback(c, i, m)) return; } }
+                               else { if (stalled) { g_rbg_stall_ms += now_ms() - ts; } rbn_lag_wait(0); if (rbg_rollback(c, i, m)) return; } }
         rbg_fallback_watch();                       /* failures piling up: no rollback for the rest of the match, once no guess is outstanding */
         if (g_rbg_fb_why && !g_rbg_noring && m == 0 && rbn_confirmed() >= i) rbg_fallback_go(i);
         /* (hs14) the ring short of pool memory (its last capture given up): no frame on a guess until a capture succeeds */
@@ -727,7 +728,7 @@ static void rbg_step_body(Ctx *c) {
         if (g_rgs_next - rbn_confirmed() <= (g_rbg_noring || g_rg_short ? 0 : rbn_ahead())) break;
         if (!g_rbg_noring && g_rg_short && g_rgs_next - rbn_confirmed() <= rbn_ahead() && !stalled) g_rbg_short_waits++;
         if (rbn_peer_gone()) { if (!g_rbg_gone++) LOG("r1: RB NET: no message from the other player for 5 s at frame %lld: going on alone (guesses)\n", i); break; }
-        if (!stalled) { stalled = 1; ts = now_ms(); g_rbg_stalls++; r1_ring_let_go(); InterlockedExchange(&g_rbg_owe, 0); }      /* (waiting for the other player: no tick waits for a pass that is not running) */
+        if (!stalled) { stalled = 1; ts = now_ms(); g_rbg_stalls++; r1_ring_let_go(); InterlockedExchange(&g_rbg_owe, 0); if (!rbn_spectating()) rbn_lag_wait(1); }      /* (waiting for the other player: no tick waits for a pass that is not running) */
         if (rbn_spectating() && rbn_spec_wait(now_ms() - ts)) {     /* (2026-11-02) a spectator: a notice after 1 s; after 30 s this view is given up */
             g_rbg_stall_ms += now_ms() - ts; stalled = 0;
             LOG("r1: RB NET: spectator: no pads from the fighters at frame %lld: this view is given up (player 1 walks off)\n", i);
@@ -752,6 +753,7 @@ static void rbg_step_body(Ctx *c) {
         rbg_wait_until(now_ms() + 0.5);
     }
     if (stalled) { g_rbg_stall_ms += now_ms() - ts; rbn_spec_wait_done(now_ms() - ts); }
+    rbn_lag_wait(0);                                    /* (2026-12-13) net_session.c's lag notes: the wait is over: how long, and who */
     r1_ring_let_go();
     rbn_finalize(g_rbg_pend > 0 && g_rbg_pend - 1 < i ? g_rbg_pend - 1 : i);      /* (R3 pub1) a refused load: its frames are not final yet */
     if (g_rbg_pace) {
