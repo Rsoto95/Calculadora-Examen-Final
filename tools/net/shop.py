@@ -123,6 +123,24 @@ def week_start(t):
 
 PERIOD = PERIOD_DAYS * 24 * 3600.0
 GIFT_PERIOD = GIFT_DAYS * 24 * 3600.0
+# (2026-12-14, owner: "vamos a hacer dailies osea que si la gente juega 5 partidas al dia le da 200 soto coins") THE DAILY:
+# DAILY_GAMES counted ranked games in a day pay DAILY_COINS once (the ledger's key: reason "daily", ref the day). The day
+# changes at DAILY_RESET_H UTC (midnight in the owner's time, UTC-6). A game counts when it ended normally, or when the
+# rival left it (not for the one who left), and never against an account of the same home (two accounts of one house
+# would farm it).
+DAILY_GAMES = 5
+DAILY_COINS = 200
+DAILY_RESET_H = 6
+DAILY_FROM = "2026-12-14"         # the first day paid
+
+
+def daily_start(t):
+    """the start of the daily's day t is in"""
+    return ((t - DAILY_RESET_H * 3600.0) // 86400.0) * 86400.0 + DAILY_RESET_H * 3600.0
+
+
+def daily_key(t):
+    return time.strftime("%Y-%m-%d", time.gmtime(t - DAILY_RESET_H * 3600.0))
 
 
 def gift_start(t):
@@ -213,6 +231,58 @@ class Shop:
                 n += 1
         if n:
             self.db.commit()
+        return n
+
+    # ---- (2026-12-14) the daily
+    def daily_games(self, acc, start):
+        """acc's games of the day that starts at `start` that count for the daily (at most DAILY_GAMES are looked for)"""
+        n, homes = 0, {}
+        for p1, p2, state, winner in self.db.execute("SELECT p1, p2, state, winner FROM games WHERE state IN ('ok', 'left') AND at >= ? AND at < ?"
+                                                     " AND (p1 = ? OR p2 = ?) ORDER BY at", (start, start + 86400.0, acc, acc)).fetchall():
+            p1, p2 = bytes(p1), bytes(p2)
+            mine = 0 if p1 == acc else 1
+            if state == "left" and winner != mine:
+                continue                                 # (the one who left a game gets nothing for it)
+            other = p2 if mine == 0 else p1
+            if other not in homes:
+                homes[other] = self.same_home(acc, other)
+            if homes[other]:
+                continue
+            n += 1
+            if n >= DAILY_GAMES:
+                break
+        return n
+
+    def daily_pay(self, acc, t=None):
+        """the day of t (now): acc's games and, with DAILY_GAMES of them, its coins (once). -> (day, games, paid 0/1, paid now)"""
+        t = self.now() if t is None else t
+        day, start = daily_key(t), daily_start(t)
+        if day < DAILY_FROM:
+            return day, 0, 0, False
+        if self.db.execute("SELECT 1 FROM coin_ledger WHERE account = ? AND reason = 'daily' AND ref = ?", (acc, day)).fetchone():
+            return day, DAILY_GAMES, 1, False
+        n = self.daily_games(acc, start)
+        if n < DAILY_GAMES:
+            return day, n, 0, False
+        if self.db.execute("SELECT banned FROM players WHERE id = ?", (acc,)).fetchone() in (None, (1,)):
+            return day, n, 0, False
+        now_ = self.move(acc, DAILY_COINS, "daily", day, "daily del %s" % day)
+        self.db.commit()
+        return day, DAILY_GAMES, 1, now_
+
+    def daily_all(self):
+        """(hourly) the players who finished today's or yesterday's daily and whose game did not ask since: paid here"""
+        t, n = self.now(), 0
+        for when in (t - 86400.0, t):
+            start = daily_start(when)
+            if daily_key(when) < DAILY_FROM:
+                continue
+            accs = set()
+            for p1, p2 in self.db.execute("SELECT p1, p2 FROM games WHERE state IN ('ok', 'left') AND at >= ? AND at < ?", (start, start + 86400.0)).fetchall():
+                accs.add(bytes(p1)), accs.add(bytes(p2))
+            for acc in accs:
+                if self.daily_pay(acc, when)[3]:
+                    n += 1
         return n
 
     def mains(self, acc=None, days=MAINS_DAYS):
@@ -443,6 +513,9 @@ class Shop:
             out += self.clean_files()
             out += self.alerts()
         out += self.invite_rewards()
+        n = self.daily_all()
+        if n:
+            out.append("shop: daily: %d account(s) got %d coins" % (n, DAILY_COINS))
         for (cid,) in self.db.execute("SELECT id FROM challenges WHERE state = 'held' AND made < ?", (t - CHALLENGE_MAX_S,)).fetchall():
             self.refund_challenge(cid, "not finished in 2 hours")
             out.append("moneymatch %d: not finished in 2 hours: both stakes back" % cid)
@@ -747,6 +820,15 @@ class Shop:
         t = self.now()
         out = ["bal %d %d" % (self.balance(acc), self.held(acc)), "wk %s %d" % (wk, left),
                "gf %d" % max(0, int(gift_start(t) + GIFT_PERIOD - t))]      # (2026-12-10) seconds to the next 1000 coins
+        # (2026-12-14) the daily: "dly <day> <games> <needed> <coins> <paid 0/1> <seconds to the next day>" (paid here too:
+        # the game asks every minute, so the coins come within a minute of the fifth game)
+        day, n, paid, now_ = self.daily_pay(acc, t)
+        if now_:
+            self.log("shop: daily %s: %s got %d coins" % (day, acc.hex()[:8], DAILY_COINS))
+        if day >= DAILY_FROM:
+            out.append("dly %s %d %d %d %d %d" % (day, n, DAILY_GAMES, DAILY_COINS, paid, max(0, int(daily_start(t) + 86400.0 - t))))
+            if now_:
+                out[0] = "bal %d %d" % (self.balance(acc), self.held(acc))
         for iid in items:
             it = self.item(iid)
             out.append("it %d %d %s %d %d %s %s %d %d|%s|%s|%s" % (iid, it["price"], it["rarity"], int(self.owns(acc, iid)), it["size"], it["sha256"],

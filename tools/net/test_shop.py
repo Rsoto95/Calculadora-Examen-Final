@@ -61,6 +61,43 @@ class ShopTest(unittest.TestCase):
             self.ld.db.execute("INSERT INTO games (seed, at, state, p1, p2, winner) VALUES (?, ?, 'ok', ?, ?, 0)", (k + hash(acc) % 1000 * 100, self.clock(), acc, b"Z" * 16))
         self.ld.db.commit()
 
+    # ---- (2026-12-14) the daily: 5 counted games in a day pay 200 coins once
+    def test_daily(self):
+        sh, db = self.shop, self.ld.db
+        self.clock.t = 1797314400.0 + 3600                         # 2026-12-15 07:00 UTC: an hour into the day "2026-12-15"
+        self.assertEqual(S.daily_key(self.clock()), "2026-12-15")
+        dly = lambda acc: [x for x in sh.lines(acc) if x.startswith("dly ")][0].split()
+        self.assertEqual(dly(self.a)[1:6], ["2026-12-15", "0", "5", "200", "0"])
+        bal = sh.balance(self.a)
+        def game(p1, p2, state="ok", winner=0, at=None):
+            db.execute("INSERT INTO games (seed, at, state, p1, p2, winner) VALUES (?, ?, ?, ?, ?, ?)", (int.from_bytes(os.urandom(4), "big"), self.clock() if at is None else at, state, p1, p2, winner))
+            db.commit()
+        for k in range(4):
+            game(self.a, self.b)
+        game(self.a, self.b, at=self.clock() - 2 * 3600)           # (yesterday's: not today's)
+        game(self.a, self.b, "left", 1)                            # (Ana left it: nothing for her; Beto's 5th)
+        self.assertEqual(dly(self.a)[2], "4")
+        self.assertEqual(sh.balance(self.a), bal)
+        self.assertEqual(dly(self.b)[1:6], ["2026-12-15", "5", "5", "200", "1"])
+        self.assertEqual(sh.balance(self.b), 200)
+        game(self.b, self.a)
+        self.assertEqual(dly(self.a)[1:6], ["2026-12-15", "5", "5", "200", "1"])
+        self.assertEqual(sh.balance(self.a), bal + 200)
+        self.assertEqual(dly(self.a)[5], "1")                      # (asked again: paid once)
+        self.assertEqual(sh.balance(self.a), bal + 200)
+        self.assertEqual(sh.daily_all(), 0)
+        self.clock.t += 86400                                      # the next day: from zero
+        self.assertEqual(dly(self.a)[1:6], ["2026-12-16", "0", "5", "200", "0"])
+        c = self.account(b"C" * 16, "Caro", 3)                     # five games yesterday, its game never asked: the hourly job pays
+        for k in range(5):
+            game(c, self.b, at=self.clock() - 3600 * 3)
+        self.assertEqual(sh.daily_all(), 1)
+        self.assertEqual(sh.balance(c), 200)
+        d = self.account(b"D" * 16, "Dani", 1)                     # the same machine as Ana: their games count for neither
+        for k in range(5):
+            game(d, self.a)
+        self.assertEqual(dly(d)[2], "0")
+
     # ---- the ledger
     def test_gift_once_a_period(self):
         self.assertEqual(self.shop.monthly_gift(), 0)            # (no ranked games: no gift)
@@ -228,7 +265,7 @@ class ShopTest(unittest.TestCase):
         self.shop.accept(self.b, self.a)
         self.clock.t += S.CHALLENGE_MAX_S + 1
         self.shop.hourly()
-        self.assertEqual((self.shop.balance(self.b), self.shop.held(self.b)), (500 + S.GIFT_MONTHLY, 0))     # (the hour's gift too)
+        self.assertEqual((self.shop.balance(self.b), self.shop.held(self.b)), (500 + S.GIFT_MONTHLY + S.DAILY_COINS, 0))     # (the hour's gift too, and the daily: 10 games that day)
 
     def test_same_home_blocked(self):
         c = self.account(b"C" * 16, "Ceci", 3)

@@ -333,6 +333,10 @@ typedef struct {
 } NetShop;
 typedef struct { int kind, coins; char name[33]; } NetShopNote;      /* kind 1: my friend joined the club; 2: they played 10 ranked (coins) */
 int net_capture_ok(void);                 /* (2026-12-10) the owner lets this player stream: display.c capture guard */
+/* (2026-12-14) the daily (lobby "dly" line): the day (its key), this player's counted games of it, how many pay, the coins,
+ * paid already, seconds to the next day, the balance. net_daily_get: 1 known (a lobby with dailies, joined). */
+typedef struct { int known; char day[12]; int games, need, coins, paid, left_s, balance; } NetDaily;
+int net_daily_get(NetDaily *out);
 int net_shop_notes(NetShopNote *out, int max);  /* (2026-12-10) the lobby's one-time news, taken (never blocks)  */
 void net_shop_get(NetShop *out);
 void net_shop_watch(void);                      /* the Shop / Locker screen is open: it looks every 2 s */

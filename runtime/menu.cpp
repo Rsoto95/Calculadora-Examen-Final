@@ -119,7 +119,8 @@ static volatile LONG g_rs_open;                         /* (2026-12-05) the Repl
 extern "C" int rpl_play_paused(void);                   /* (replay.c) a replay paused: the redraw thread keeps the bar (its keys) alive */
 extern "C" int rpl_play_active(void);                   /* (replay.c) 2: a replay plays */
 static void rs_show(int on, const char *why);
-static int guide_on(void);                               /* (2026-12-10) shop_intro.inc: a guide is up */
+static int guide_on(void);
+static int daily_on(void);                               /* (2026-12-14) daily.inc: the daily's chip or celebration is up */                               /* (2026-12-10) shop_intro.inc: a guide is up */
 extern "C" void menu_guide_open(int g);
 static void set_open(int on);
 extern "C" int menu_input_blocked(void) { return g_enabled > 0 && (g_open || g_guard || g_hall_open || g_room_open || g_t_open || g_rs_open || guide_on()); }
@@ -4837,6 +4838,7 @@ static void draw_rr_hint(void) {
     hs_button(dl, f, t2, &x, y, "Y", hold);
 }
 #include "replay_screen.inc"                   /* (2026-12-05) the Replays screen and the bar of a replay playing (every platform) */
+#include "daily.inc"                           /* (2026-12-14) the daily: the main menu's chip, the coins' celebration */
 #include "shop_intro.inc"                      /* (2026-12-10) the first-time guides: SotoCoins and the shop, the moneymatch */
 static int guide_on(void) { return g_gd_open >= 0; }
 #ifdef _WIN32
@@ -5659,9 +5661,9 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
 #ifdef _WIN32
     /* (2026-12-06, Chino) the full-screen pages draw by themselves: the Tournament screen was skipped here (a black screen) for
      * a player in no Ranked Room, whose hall HUD did not keep the frame on */
-    if (!g_open && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
+    if (!g_open && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !daily_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
 #else
-    if (!g_open && !osk_active() && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
+    if (!g_open && !osk_active() && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !daily_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
 #endif
     if (!g_im_ready) im_init(height);
     ImGuiIO &io = ImGui::GetIO();
@@ -5721,6 +5723,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     draw_room_page(); MFS("room_page");
     draw_replay_screen(); MFS("replay_screen");
     draw_shop_intro(); MFS("guides");
+    draw_daily(); MFS("daily");
     if (S.stats) draw_stats();
     MFS("stats");
     draw_left_warning(); MFS("left_warning");            /* (2026-12-09) over the screens above */

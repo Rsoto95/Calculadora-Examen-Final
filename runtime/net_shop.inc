@@ -17,6 +17,17 @@ static NetShop g_sh;                                    /* (g_sh_lock) */
 static NetShopNote g_sh_notes[8]; static int g_sh_nnotes;     /* (g_sh_lock) the lobby's "ivt" news not shown yet */
 /* (2026-12-10, owner: "Kaine me ayuda a stremear ... deberia de tener acceso a stremear") the lobby's "cap 1" line: this
  * account may stream (shop.py streamers.txt, kept by the owner on the server); display.c's capture guard lets capture through */
+static NetDaily g_dly; static uint64_t g_dly_at;        /* (g_sh_lock) (2026-12-14) the daily, and when the lobby said it */
+int net_daily_get(NetDaily *o) {
+    AcquireSRWLockShared(&g_sh_lock);
+    *o = g_dly; uint64_t at = g_dly_at; o->balance = g_sh.balance;
+    ReleaseSRWLockShared(&g_sh_lock);
+    if (!o->known || !g_joined) { o->known = 0; return 0; }
+    uint64_t t = ms_now();
+    if (t - at > 180000) { o->known = 0; return 0; }    /* (three minutes without the lobby's word: not shown) */
+    o->left_s -= (int)((t - at) / 1000); if (o->left_s < 0) o->left_s = 0;
+    return 1;
+}
 static volatile LONG g_capture_ok;
 int net_capture_ok(void) { return (int)g_capture_ok; }
 int net_shop_notes(NetShopNote *out, int max) {
@@ -421,12 +432,14 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
     memset(&s, 0, sizeof s); s.known = 1;
     uint32_t ups[16]; int nup = 0;
     NetShopNote notes[8]; int nnote = 0, cap = 0;
+    NetDaily dly; memset(&dly, 0, sizeof dly); int dly_news = 0;      /* (2026-12-14) the daily */
     char *ctx = NULL;
     for (char *ln = strtok_s(text, "\n", &ctx); ln; ln = strtok_s(NULL, "\n", &ctx)) {
         if (!strncmp(ln, "off ", 4)) snprintf(s.off, sizeof s.off, "%s", ln + 4);
         else if (!strncmp(ln, "bal ", 4)) sscanf(ln + 4, "%d %d", &s.balance, &s.held);
         else if (!strncmp(ln, "wk ", 3)) sscanf(ln + 3, "%15s %d", s.week, &s.week_left);
         else if (!strncmp(ln, "gf ", 3)) s.gift_left = atoi(ln + 3);
+        else if (!strncmp(ln, "dly ", 4)) dly.known = sscanf(ln + 4, "%11s %d %d %d %d %d", dly.day, &dly.games, &dly.need, &dly.coins, &dly.paid, &dly.left_s) == 6;      /* (2026-12-14) */
         else if ((!strncmp(ln, "it ", 3) || !strncmp(ln, "inv ", 4)) && s.n < NET_SHOP_ITEMS) sh_item(&s.items[s.n++], ln + (ln[1] == 't' ? 3 : 4), ln[1] == 't');
         else if (!strncmp(ln, "eq ", 3) && s.neq < 96) { NetSkinRef *e = &s.eq[s.neq]; if (sscanf(ln + 3, "%23s %u", e->fighter, &e->id) == 2) s.neq++; }
         else if (!strncmp(ln, "rv ", 3) && s.nrv < 96) { NetSkinRef *e = &s.rv[s.nrv]; e->seat = -1; if (sscanf(ln + 3, "%23s %u %u %64s %d", e->fighter, &e->id, &e->size, e->sha, &e->on_server) == 5) s.nrv++; }
@@ -457,6 +470,10 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
     AcquireSRWLockExclusive(&g_sh_lock);
     int was_off = g_sh.known && g_sh.off[0];
     for (int i = 0; i < nnote && g_sh_nnotes < 8; i++) g_sh_notes[g_sh_nnotes++] = notes[i];
+    if (dly.known) {
+        if (!g_dly.known || g_dly.games != dly.games || g_dly.paid != dly.paid || strcmp(g_dly.day, dly.day)) dly_news = 1;
+        g_dly = dly; g_dly_at = ms_now();
+    } else if (!s.off[0]) g_dly.known = 0;
     if (g_sh_pending && seq == g_sh_seq) g_sh_pending = 0;
     else if (!s.msg[0]) snprintf(s.msg, sizeof s.msg, "%s", g_sh.msg);      /* (a look: the last answer stays on the screen) */
     s.ver = g_sh.ver + 1;
@@ -467,6 +484,7 @@ static void shop_parse(uint16_t seq, char *text) {      /* (client thread) a who
         if (changed) { g_sk_nmine = s.neq; memcpy(g_sk_mine, s.eq, sizeof s.eq[0] * (size_t)s.neq); sk_mine_save(); }
     }
     ReleaseSRWLockExclusive(&g_sh_lock);
+    if (dly_news) say("shop: daily %s: %d of %d games, %s (+%d coins)", dly.day, dly.games, dly.need, dly.paid ? "paid" : "not paid yet", dly.coins);
     if (s.off[0] && !was_off) say("shop: off on this server: %s", s.off);
     for (int k = 0; k < s.n; k++) if (s.items[k].owned && s.items[k].on_server && s.items[k].sha[0]) net_skin_fetch(s.items[k].id, s.items[k].size, s.items[k].sha);   /* (what I own comes once) */
     {   int menu_skins_on(void); if (menu_skins_on())       /* (F1 skins off: the rivals' never downloaded) */
