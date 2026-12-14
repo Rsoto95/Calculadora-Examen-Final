@@ -144,6 +144,7 @@ class Tournament:
         self.created = now()
         self.view = []                # (resolve) per set: {"p": [a, b], "state", "winner", "loser"}
         self.ready_at = {}            # set id (str) -> when it became ready (the no-show rule; not saved: a restart starts it again)
+        self.arena = {"end_at": 0, "rows": {}, "matches": []}       # (2026-12-12) an arena's table (is_arena)
         self.progress_at = {}         # (2026-12-12) set id (str) -> the last step a PLAYER made in it (stalled; not saved)
 
     # ---- sign-up and seeding
@@ -157,6 +158,8 @@ class Tournament:
         return -1
 
     def sign_up(self, pid, name, rating=None):
+        if self.is_arena():                           # (an arena is entered at any time until its end)
+            return self.arena_join(pid, name, rating)
         if self.state not in ("signup", "checkin"):
             raise Error("sign-ups are closed")
         i = self.find(pid)
@@ -173,6 +176,10 @@ class Tournament:
         i = self.find(pid)
         if i < 0:
             raise Error("not signed up")
+        if self.is_arena() and self.state == "running":
+            return self.arena_pause(pid)
+        if self.is_arena():
+            self.arena["rows"].pop(pid, None)
         if self.state in ("signup", "checkin"):
             del self.entrants[i]
             self.changed()
@@ -306,10 +313,127 @@ class Tournament:
         self.seed_mode = "manual"
         self.changed()
 
+    # ---- (2026-12-12, owner: "un modelo de torneos que usan en ajedrez ... el torneo dura 3 horas ... el que gane mas
+    # durante esas 3 horas gana el torneo ... te podes meter a mitad del torneo y empezar a jugarlo, solo que tiene hora de
+    # inicio y hora final"; "un modo torneo que cuando lo estes creando podas elegir entre este o el otro") the ARENA: a
+    # tournament of rules["kind"] "arena" has no bracket. From its start to its end (rules["duration"] s later) the lobby
+    # pairs its free players, again and again, into one-set matches (ladder-kind tournaments of their own, played and rated
+    # as a Ranked set: best of 3). A set won is a point; the most points at the end wins (then the share of sets won, then
+    # the fewer lost). A player enters at any time, and pauses or comes back when it wants.
+    ARENA_REMATCH_AFTER = 30      # s a free player waits before it may meet its last opponent again (nobody else is free)
+
+    def is_arena(self):
+        return self.rules.get("kind") == "arena"
+
+    def arena_row(self, pid):
+        return self.arena["rows"].setdefault(pid, {"w": 0, "l": 0, "streak": 0, "last": None, "out": False, "since": self.now()})
+
+    def arena_join(self, pid, name, rating=None):
+        """pid enters the arena (before or during it), or comes back from a pause"""
+        if self.state in ("done", "cancelled"):
+            raise Error("this arena is over")
+        i = self.find(pid)
+        if i < 0:
+            if len(self.entrants) >= MAX_ENTRANTS:
+                raise Error("the arena is full (%d players)" % MAX_ENTRANTS)
+            self.entrants.append({"pid": pid, "name": name, "rating": rating, "dq": False, "in": True})
+        else:
+            if self.entrants[i]["dq"]:
+                raise Error("the organizer took you out of this arena")
+            self.entrants[i]["name"] = name
+        row = self.arena_row(pid)
+        if row["out"] or i < 0:
+            row["out"], row["since"] = False, self.now()
+        self.changed()
+
+    def arena_pause(self, pid):
+        """pid plays no new set until it enters again (its points stay)"""
+        if self.find(pid) < 0:
+            raise Error("not in this arena")
+        row = self.arena_row(pid)
+        if not row["out"]:
+            row["out"] = True
+            self.changed()
+
+    def arena_left(self):
+        """seconds until the arena's end (0: over; None: not started)"""
+        return max(0, int(self.arena["end_at"] - self.now())) if self.state == "running" and self.is_arena() else None
+
+    def arena_free(self, pid):
+        """pid is free for its next set from now"""
+        self.arena_row(pid)["since"] = self.now()
+
+    def arena_pairs(self, free):
+        """[(pid a, pid b)]: the next sets among the free players (pids): the one with the most points first (then the one
+        waiting longest), against the free player with the closest points; not its last opponent again, unless nobody
+        else is free after ARENA_REMATCH_AFTER s of waiting. Nothing once the time is over."""
+        if not self.arena_left():
+            return []
+        rows = self.arena["rows"]
+        now = self.now()
+        ok = [p for p in free if self.find(p) >= 0 and not self.entrants[self.find(p)]["dq"] and not self.arena_row(p)["out"]]
+        ok.sort(key=lambda p: (-rows[p]["w"], rows[p]["since"]))
+        out = []
+        while len(ok) >= 2:
+            a = ok.pop(0)
+            fresh = [x for x in ok if rows[a]["last"] != x and rows[x]["last"] != a]
+            pool = fresh or (ok if now - rows[a]["since"] >= self.ARENA_REMATCH_AFTER else [])
+            if not pool:
+                continue
+            b = min(pool, key=lambda x: (abs(rows[x]["w"] - rows[a]["w"]), rows[x]["since"]))
+            ok.remove(b)
+            out.append((a, b))
+        return out
+
+    def arena_record(self, tid, a, b, winner, score=(0, 0)):
+        """the set tid between pids a and b is over: winner (a pid) gets the point; None: it was cancelled (no point)"""
+        if any(m["tid"] == tid for m in self.arena["matches"]):
+            return
+        self.arena["matches"].append({"tid": tid, "a": a, "b": b, "winner": winner, "score": list(score), "at": int(self.now())})
+        ra, rb = self.arena_row(a), self.arena_row(b)
+        if winner in (a, b):
+            w, l = (ra, rb) if winner == a else (rb, ra)
+            w["w"], w["streak"] = w["w"] + 1, max(0, w["streak"]) + 1
+            l["l"], l["streak"] = l["l"] + 1, min(0, l["streak"]) - 1
+            ra["last"], rb["last"] = b, a
+        ra["since"] = rb["since"] = self.now()
+        self.changed()
+
+    def arena_table(self):
+        """[(place, entrant, row)], the best first: points (sets won), then the share of sets won, then the fewer lost;
+        the same three: the same place. Players taken out by the organizer are not in it."""
+        rows = []
+        for i, en in enumerate(self.entrants):
+            if en["dq"]:
+                continue
+            r = self.arena_row(en["pid"])
+            n = r["w"] + r["l"]
+            rows.append(((-r["w"], -(r["w"] / n if n else 0.0), r["l"]), i, r))
+        rows.sort(key=lambda x: (x[0], x[1]))
+        out, place = [], 0
+        for k, (key, i, r) in enumerate(rows):
+            if k == 0 or key != rows[k - 1][0]:
+                place = k + 1
+            out.append((place, i, r))
+        return out
+
+    def arena_finish(self):
+        if self.state == "running":
+            self.state = "done"
+            self.changed()
+
     # ---- the bracket
     def start(self):
         if self.state not in ("signup", "checkin"):
             raise Error("already started")
+        if self.is_arena():                           # (no bracket, no minimum: the players come while it runs)
+            self.sets, self.results, self.procs, self.state = [], {}, {}, "running"
+            self.arena["end_at"] = self.now() + (int(os.environ.get("SSBU_ARENA_TEST_S") or 0)      # (the tests: seconds)
+                                                 or max(600, min(12 * 3600, int(self.rules.get("duration") or 3 * 3600))))
+            for en in self.entrants:
+                self.arena_row(en["pid"])["since"] = self.now()
+            self.changed()
+            return
         if getattr(self, "rating_of", None):           # (2026-12-09) the seeds by the ratings of now (the lobby sets rating_of)
             self.refresh_ratings(self.rating_of)
         if self.seed_mode == "pods" and self.state in ("signup", "checkin"):
@@ -439,6 +563,9 @@ class Tournament:
         """the winner (entrant), once the tournament is over"""
         if self.state != "done":
             return None
+        if self.is_arena():                           # (the top of the table, when it won a set at least)
+            tb = self.arena_table()
+            return tb[0][1] if tb and tb[0][2]["w"] > 0 else None
         if len(self.view) == 1:                       # (a ladder match)
             return self.view[0]["winner"]
         g1, g2 = self.view[-2], self.view[-1]
@@ -447,6 +574,8 @@ class Tournament:
     def standings(self):
         """[(place, entrant)] of the players placed so far: the champion, then by how late they were knocked out (a
         loss in the losers bracket or the grand final); players knocked out in the same round share a place"""
+        if self.is_arena():                           # (the final table: the players who played a set; nobody is "out" before)
+            return [(pl, i) for pl, i, r in self.arena_table() if r["w"] + r["l"] > 0] if self.state == "done" else []
         if len(self.sets) == 1:                       # (a ladder match: the winner, then the loser)
             v = self.view[0]
             return [(1, v["winner"]), (2, v["loser"])] if v["state"] in ("done", "forfeit") and v["loser"] not in (None, BYE) else []
@@ -476,6 +605,8 @@ class Tournament:
     def dq(self, i):
         if not 0 <= i < len(self.entrants):
             raise Error("no such player")
+        if self.is_arena():
+            self.arena_row(self.entrants[i]["pid"])["out"] = True
         if self.state in ("signup", "checkin"):
             del self.entrants[i]
         else:
@@ -1092,7 +1223,8 @@ class Tournament:
     def to_dict(self):
         return {"id": self.id, "name": self.name, "organizer": self.organizer, "rules": self.rules, "state": self.state,
                 "entrants": self.entrants, "seed_mode": self.seed_mode, "salt": self.salt, "sets": self.sets,
-                "results": self.results, "procs": self.procs, "version": self.version, "created": self.created}
+                "results": self.results, "procs": self.procs, "version": self.version, "created": self.created,
+                "arena": self.arena}
 
     @classmethod
     def from_dict(cls, d, now=time.time):
@@ -1101,6 +1233,8 @@ class Tournament:
             setattr(t, k, d[k])
         for e in t.entrants:
             e.setdefault("in", False)
+        if d.get("arena"):
+            t.arena = d["arena"]
         if t.sets:
             t.resolve()
         return t

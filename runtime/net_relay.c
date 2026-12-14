@@ -3194,6 +3194,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     a->w_tid = 0; a->w_set = -1; a->w_go = a->w_game = a->w_on = 0; a->w_seat = 255; a->w_gid = 0; a->w_names[0] = 0; a->sp_gid = 0; a->sp_n = 0;
     a->cut_secs = -1; a->cut_culprit = 0; a->cut_mine = a->cut_theirs = -1; a->cut_cmine = a->cut_ctheirs = 0; a->cut_why[0] = 0; a->spw_n = a->spw_secs = 0;
     a->nads = 0;
+    memset(a->l_arena, 0, sizeof a->l_arena); a->leave_secs = -1;
     int focus = 0; char *ctx = NULL;
     for (char *line = strtok_s(text, "\n", &ctx); line; line = strtok_s(NULL, "\n", &ctx)) {
         char *rest = strchr(line, ' '); if (rest) *rest++ = 0; else rest = line + strlen(line);
@@ -3216,6 +3217,11 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
         else if (!strcmp(line, "score")) sscanf(rest, "%d %d %d %d", &a->mine, &a->theirs, &a->need, &a->game);
         else if (!strcmp(line, "rules")) sscanf(rest, "%d", &a->rule_stocks);
         else if (!strcmp(line, "phase")) { if (sscanf(rest, "%7s %d %d %d", a->phase, &a->my_turn, &a->left, &a->turn_secs) < 4) a->turn_secs = -1; }
+        else if (!strcmp(line, "ar")) {                  /* (2026-12-12) an arena of the list */
+            int id, left, me, pts, place, in; long long end;
+            if (sscanf(rest, "%d %d %lld %d %d %d %d", &id, &left, &end, &me, &pts, &place, &in) == 7)
+                for (int k = 0; k < a->n; k++) if (a->list[k].id == id) { a->l_arena[k] = 1; a->l_left[k] = left; a->l_me[k] = me; a->l_points[k] = pts; a->l_place[k] = place; a->l_in[k] = in; }
+        } else if (!strcmp(line, "lv")) a->leave_secs = atoi(rest);      /* (2026-12-12) this one-set match can be cancelled */
         else if (!strcmp(line, "mt")) {                  /* (2026-11-02) the player's own tournament: id, state, checked in, name */
             if (sscanf(rest, "%d %11s %d", &a->own_id, a->own_state, &a->own_in) == 3) t_rest(rest, 3, a->own_name, sizeof a->own_name);
         }
@@ -3267,7 +3273,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
             if (strcmp(hex, "-")) { a->their_chara = strtoull(hex, NULL, 16); t_rest(rest, 3, a->their_chara_name, sizeof a->their_chara_name); }
         } else if (!strcmp(line, "go")) sscanf(rest, "%d", &a->go);
     }
-    if (focus != a->focus) { a->focus = focus; a->version = 0; a->nent = a->nsets = a->nplaces = a->nprizes = 0; a->tstate[0] = 0; }
+    if (focus != a->focus) { a->focus = focus; a->version = 0; a->nent = a->nsets = a->nplaces = a->nprizes = 0; a->tstate[0] = 0; a->is_arena = a->nar = a->narm = 0; }
     if (a->own_id != focus) a->me = a->set = -1;          /* ("me" is about the player's own tournament: not another one the list looks at) */
     if (ack == g_t_seq) a->pending = 0;
     NetTourney now = *a;
@@ -3355,6 +3361,11 @@ static void tourney_doc_parse(int tid, uint32_t ver, char *text) {   /* (client 
                     break; }
         case 'X': { int sid; if (sscanf(rest, "%d", &sid) == 1) for (int k = 0; k < d.nsets; k++) if (d.sets[k].id == sid) d.sets[k].flag = 1; break; }   /* (2.6) waits for the organizer */
         case 'R': if (d.nplaces < NET_T_MAX && sscanf(rest, "%d %d", &d.places[d.nplaces][0], &d.places[d.nplaces][1]) == 2) d.nplaces++; break;
+        case 'A':                                       /* (2026-12-12) an arena: "AT" its end, "A" a row of its table, "AM" a set played */
+            if (line[1] == 'T') { if (sscanf(line + 2, "%lld %d", &d.ar_end, &d.ar_dur) >= 1) d.is_arena = 1; }
+            else if (line[1] == 'M') { if (d.narm < 12 && sscanf(line + 2, "%d %d %d %d %d", &d.arm[d.narm].a, &d.arm[d.narm].b, &d.arm[d.narm].winner, &d.arm[d.narm].sa, &d.arm[d.narm].sb) == 5) d.narm++; }
+            else if (line[1] == ' ' && d.nar < NET_T_MAX) { if (sscanf(rest, "%d %d %d %d %d %d %d", &d.ar[d.nar].ent, &d.ar[d.nar].place, &d.ar[d.nar].won, &d.ar[d.nar].lost, &d.ar[d.nar].streak, &d.ar[d.nar].state, &d.ar[d.nar].vs) == 7) d.nar++; }
+            break;
         }
     }
     AcquireSRWLockExclusive(&g_t_lock);
@@ -3369,6 +3380,8 @@ static void tourney_doc_parse(int tid, uint32_t ver, char *text) {   /* (client 
         g_t.nsets = d.nsets; memcpy(g_t.sets, d.sets, sizeof d.sets);
         g_t.ngames = d.ngames; memcpy(g_t.games, d.games, sizeof d.games);
         g_t.nplaces = d.nplaces; memcpy(g_t.places, d.places, sizeof d.places);
+        g_t.is_arena = d.is_arena; g_t.ar_end = d.ar_end; g_t.ar_dur = d.ar_dur;
+        g_t.nar = d.nar; memcpy(g_t.ar, d.ar, sizeof d.ar); g_t.narm = d.narm; memcpy(g_t.arm, d.arm, sizeof d.arm);
     }
     ReleaseSRWLockExclusive(&g_t_lock);
 }
@@ -3401,8 +3414,9 @@ void net_tourney_peek(NetTourney *o) {
     if (!g_joined) o->known = 0;
 }
 void net_tourney_look(int tid) { InterlockedExchange(&g_t_focus_want, tid); g_t_tx = 0; }
-void net_tourney_create(const char *name, int bo, int bo_top8, int bo_finals, int bans, int stocks, int noshow_min) {
-    uint8_t a[1 + 32 + 6]; memset(a, 0, sizeof a);   /* (2026-11-03) + the no-show minutes (0: never); an older lobby ignores it */
+void net_tourney_create(const char *name, int bo, int bo_top8, int bo_finals, int bans, int stocks, int noshow_min, int arena_min) {
+    uint8_t a[1 + 32 + 8]; memset(a, 0, sizeof a);      /* (2026-12-12) + the format (1: an arena) and its duration in units of 10 min */
+    if (arena_min > 0) { a[39] = 1; a[40] = (uint8_t)(arena_min / 10 < 1 ? 1 : arena_min / 10 > 72 ? 72 : arena_min / 10); }   /* (2026-11-03) + the no-show minutes (0: never); an older lobby ignores it */
     a[0] = 3; memcpy(a + 1, name, strlen(name) < 32 ? strlen(name) : 32);
     a[33] = (uint8_t)bo; a[34] = (uint8_t)bo_top8; a[35] = (uint8_t)bo_finals; a[36] = (uint8_t)bans; a[37] = (uint8_t)stocks;
     a[38] = (uint8_t)(noshow_min < 0 ? 0 : noshow_min > 120 ? 120 : noshow_min);

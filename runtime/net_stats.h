@@ -230,12 +230,24 @@ typedef struct {
      * at (rating points of the 1st, 2nd, 3rd places; nprizes 0: none) */
     int nads; NetAd ads[NET_ADS];
     int nprizes, prizes[3];
+    /* (2026-12-12, owner: an arena, the chess clubs' tournament by time; tools/net/tournament.py kind "arena") the list's
+     * arenas ("ar" lines; l_arena 1: the item is one): seconds left (-1 not started), this player in it (0 no, 1 in, 2
+     * paused), its points and place, the players in. The arena looked at (the doc's AT / A / AM lines; is_arena): its end
+     * (epoch s) and duration, its table in order (entrant, place, sets won / lost, streak, state 0 free / 1 playing /
+     * 2 paused / 3 not in the game, the entrant it plays or -1) and its last sets. leave_secs: this player's one-set
+     * match (Ranked, moneymatch, an arena's) can be cancelled in that many seconds ("lv"; 0 now, -1 it cannot) */
+    int l_arena[NET_T_LIST], l_left[NET_T_LIST], l_me[NET_T_LIST], l_points[NET_T_LIST], l_place[NET_T_LIST], l_in[NET_T_LIST];
+    int is_arena, ar_dur; long long ar_end;
+    int nar; struct { int ent, place, won, lost, streak, state, vs; } ar[NET_T_MAX];
+    int narm; struct { int a, b, winner, sa, sb; } arm[12];
+    int leave_secs;
 } NetTourney;
 void net_tourney_get(NetTourney *out);           /* never blocks; while the Tournament screen asks, the lobby is asked every second. (big: keep it static) */
 void net_tourney_peek(NetTourney *out);          /* the same, without asking the lobby more often */
 void net_tourney_look(int tid);
-void net_tourney_create(const char *name, int bo, int bo_top8, int bo_finals, int bans, int stocks, int noshow_min);   /* noshow_min: 0 = never */
-enum { NET_T_SIGNUP = 1, NET_T_WITHDRAW = 2, NET_T_START = 4, NET_T_CANCEL = 5, NET_T_CHECKIN = 13, NET_T_OPEN_CHECKIN = 14 };
+void net_tourney_create(const char *name, int bo, int bo_top8, int bo_finals, int bans, int stocks, int noshow_min, int arena_min);   /* noshow_min: 0 = never; arena_min: 0 a bracket, else an arena of that many minutes */
+enum { NET_T_SIGNUP = 1, NET_T_WITHDRAW = 2, NET_T_START = 4, NET_T_CANCEL = 5, NET_T_CHECKIN = 13, NET_T_OPEN_CHECKIN = 14,
+       NET_T_LEAVE_SET = 23 };     /* (2026-12-12) cancel this player's one-set match before its first game */
 void net_tourney_simple(int op, int tid);        /* NET_T_* */
 void net_tourney_seed_mode(int tid, int mode);   /* 0 rating, 1 random, 2 manual */
 void net_tourney_move(int tid, int from, int to);
