@@ -1280,6 +1280,13 @@ class TourneyMixin:
         focus = self.tourneys.get(c.t_focus) if self.tourneys is not None and c.t_focus else None
         if focus not in ts:
             focus = mine[-1] if mine else None
+        # (2026-12-13, owner: "cuando acepto una Money match me manda a la match de el torneo y no puedo jugar") the game
+        # shows its set and sends its strikes / ready only for the tournament looked at (net_relay.c: own_id != focus hides
+        # "me"), and a ladder-kind set (Ranked queue, moneymatch) is in no list: the focus stayed on the last tournament
+        # the player was in, so all 3 moneymatches so far ended "no game was played". Its running set is the one looked at.
+        lm = self.lq_ladder_match(c) if self.tourneys is not None else None
+        if lm is not None:
+            focus = lm
         shown = (mine + [t for t in reversed(ts) if t not in mine])[:T_LIST]
         for t in sorted(shown, key=lambda t: t.id):
             out.append("t %d %s %d %d %d %s" % (t.id, t.state, len(t.entrants), 1 if pid and t.find(pid) >= 0 else 0,
@@ -1409,6 +1416,8 @@ class TourneyMixin:
         body = t_bytes(self.t_state(c))[:1400]
         self.send(hdr(TOURNEY_STATE) + struct.pack(">H", c.t_seq or 0) + body, c.at)
         t = self.tourneys.get(c.t_focus) if self.tourneys is not None and c.t_focus else None
+        if self.tourneys is not None:
+            t = self.lq_ladder_match(c) or t        # (2026-12-13: t_state looks at the running ladder-kind set: its document)
         if t is None and self.tourneys is not None:
             a = self.t_active(c)
             pid = self.t_pid(c)
@@ -3096,7 +3105,10 @@ class Lobby(TourneyMixin):
                     self.say("moneymatch: %s challenges %s (BO%d, %d coins)" % (c.ladder_why, o.ladder_why, bo, coins))
         elif op == H_MONEY_ACCEPT and o is not None:
             got = sh.accept(c.ladder_id, o.ladder_id)
-            if isinstance(got, str):
+            lm = self.lq_ladder_match(c) if isinstance(got, str) else None
+            if lm is not None and lm.rules.get("money") and lm.find(self.t_pid(o) or "") >= 0:
+                pass                                # (2026-12-13) the accept sent again (the game repeats it): their set is on already
+            elif isinstance(got, str):
                 self.mm_say(c, got)
                 self.mm_say(o, "%s no pudo aceptar: %s" % (c.ladder_why, got))
             else:
