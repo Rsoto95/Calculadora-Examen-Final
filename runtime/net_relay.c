@@ -3471,6 +3471,11 @@ static int tourney_pick(uint64_t *chara, char *stage, int n) {
 int net_tourney_start(void) {                           /* (menu.cpp) both ready: the fight now (1: asked for) */
     int match_start_now(void);
     if (rbn_hs_waiting() || nnhid_pilot_on() || !net_tourney_turn()) return 0;
+    /* (2026-12-13, owner: "baniamos stage y todo pero no pudimos continuar", moneymatch 4) a moneymatch starts in the Ranked
+     * Room and this game stayed a member of it: the handshake went the room's way (parked, waiting for a station: "lobby
+     * joined, no other player in the room") and never searched the set's rival. A set's game is played out of the room,
+     * as a tournament's. */
+    if (g_hall_in) { say("tournament: this game leaves the Ranked Room to play its set"); net_hall_op(NET_HALL_LEAVE, 0, ""); }
     if (!match_start_now()) return 0;
     InterlockedExchange(&g_t_in_match, 1);
     say("tournament: both ready: the game goes from the main menu straight to the fight");
