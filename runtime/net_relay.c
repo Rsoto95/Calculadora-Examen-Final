@@ -3280,8 +3280,14 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     }
     if (now.set >= 0 && (old.set != now.set || old.game != now.game)) say("tournament: set %d, game %d against %s", now.set, now.game, now.opp);
     if (now.set >= 0 && old.set < 0 && old.known && now.me >= 0) {      /* (2026-12-10, owner: "a warning that it is his turn") */
-        snprintf(m, sizeof m, "Your tournament match against %s is ready.\nOpen the Tournament screen to play it.\nUntil it is over you cannot play in the Ranked Room (watching is fine).", now.opp);
-        menu_popup("TOURNAMENT: YOUR TURN", m);
+        if (!strncmp(now.own_name, "Moneymatch:", 11)) m[0] = 0;      /* (2026-12-13) a moneymatch: the lobby's own word and its screen say it */
+        else snprintf(m, sizeof m, "Your tournament match against %s is ready.\nOpen the Tournament screen to play it.\nUntil it is over you cannot play in the Ranked Room (watching is fine).", now.opp);
+        if (m[0]) menu_popup("TOURNAMENT: YOUR TURN", m);
+    }
+    if (old.known && old.set >= 0 && !strncmp(old.own_name, "Moneymatch:", 11) && (now.set < 0 || now.own_id != old.own_id)) {      /* (2026-12-13) a moneymatch over: no tournament words */
+        say("tournament: the moneymatch against %s is over (%d - %d at the lobby's last word)", old.opp, old.mine, old.theirs);
+        snprintf(m, sizeof m, "Your moneymatch against %s is over.\nEnter the Ranked Room to see the result and your SotoCoins.", old.opp);
+        menu_popup("Moneymatch", m);
     }
     /* (2026-12-11, Lenzzz: "when your next tournament match comes you sometimes don't find out") a set over while the
      * next rival is already waiting goes straight from one set to the other: no "no set" in between, so no popup above,

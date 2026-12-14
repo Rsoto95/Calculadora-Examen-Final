@@ -57,6 +57,20 @@ extern "C" int menu_tourney_open(void) {                /* any thread (match_sta
     InterlockedIncrement(&g_tt_req);
     return 1;
 }
+/* (2026-12-13, owner: "no deberia de abrir una match de torneo las money matches deberia de ser una match completamente
+ * aparte"; he chose "its own screen" over a second set engine) a moneymatch's set shows as its own MONEYMATCH screen: its
+ * title, the rival, best of and coins, no tabs, bracket, players or tournament words. The set's steps (strikes, bans,
+ * fighter, ready, problems) are the same code as a tournament set's. 1: the set looked at is this player's moneymatch;
+ * *coins: its stake (0 unknown: the name is cut at 32 bytes, so the Ranked Room's last word is asked first). */
+static int tt_money(const NetTourney *t, int *coins) {
+    if (!t->known || !t->own_id || t->own_id != t->focus || strncmp(t->own_name, "Moneymatch:", 11)) return 0;
+    if (coins) {
+        static NetHall h; net_hall_get(&h);
+        const char *p = strrchr(t->own_name, '(');
+        *coins = h.mm_known && h.mm_coins > 0 ? h.mm_coins : p && strchr(p, ')') ? atoi(p + 1) : 0;
+    }
+    return 1;
+}
 static int tt_in(const NetTourney *t) {                 /* this player is in a tournament that is not over */
     return t->known && (t->set >= 0 || (t->own_id && strcmp(t->own_state, "done") && strcmp(t->own_state, "cancelled")));
 }
@@ -310,6 +324,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         tt_toast("Creating the tournament...");
     }
     int org = t.focus && tt_is_org(&t), tabs = org || (t.focus && t.nflags) ? 4 : 3;      /* (lobby 2.9: a mod sees the tab while a set waits for it) */
+    if (tt_money(&t, NULL)) tabs = 1;                    /* (2026-12-13) a moneymatch: its set only */
     if (g_tt_tab >= tabs) g_tt_tab = TT_SET;
     /* ---- the questions first */
     if (g_tt_ask) {
@@ -691,14 +706,26 @@ static void draw_tourney_screen(void) {
     char tx[256], cut[200];
     hs_background(dl, W, H);
     int org = t.focus && tt_is_org(&t), tabs = org || (t.focus && t.nflags) ? 4 : 3;      /* (lobby 2.9: a mod sees the tab while a set waits for it) */
+    int mm_coins = 0; const int money = tt_money(&t, &mm_coins);      /* (2026-12-13) a moneymatch: its own screen */
+    if (money) tabs = 1;
     /* ---- the header */
     {   const float hy0 = H * 0.022f, hy1 = H * 0.118f, k = (hy1 - hy0) * 0.45f;
         dl->AddRectFilledMultiColor(ImVec2(0, hy0), ImVec2(W, hy1), IM_COL32(0, 0, 0, 170), IM_COL32(0, 0, 0, 120), IM_COL32(0, 0, 0, 120), IM_COL32(0, 0, 0, 170));
-        hs_slant(dl, ImVec2(-k, hy0), ImVec2(W * 0.36f, hy1), k, IM_COL32(236, 54, 62, 255), IM_COL32(150, 16, 30, 255));
+        if (money) hs_slant(dl, ImVec2(-k, hy0), ImVec2(W * 0.36f, hy1), k, IM_COL32(40, 170, 96, 255), IM_COL32(12, 84, 48, 255));
+        else hs_slant(dl, ImVec2(-k, hy0), ImVec2(W * 0.36f, hy1), k, IM_COL32(236, 54, 62, 255), IM_COL32(150, 16, 30, 255));
         hs_slant(dl, ImVec2(W * 0.36f - k * 0.2f, hy0), ImVec2(W * 0.375f, hy1), k, IM_COL32(255, 200, 70, 255), IM_COL32(230, 140, 20, 255));
         float ts = H * 0.062f;
-        hs_text_outline(dl, F, ts, ImVec2(W * 0.035f, (hy0 + hy1 - ts) * 0.5f), white, IM_COL32(110, 0, 10, 255), "TOURNAMENT");
-        if (t.focus && t.name[0]) {
+        hs_text_outline(dl, F, ts, ImVec2(W * 0.035f, (hy0 + hy1 - ts) * 0.5f), white, money ? IM_COL32(0, 60, 30, 255) : IM_COL32(110, 0, 10, 255), money ? "MONEYMATCH" : "TOURNAMENT");
+        if (money) {
+            float ns = H * 0.034f;
+            if (t.set >= 0 && t.opp[0]) snprintf(tx, sizeof tx, "Against %s", t.opp); else snprintf(tx, sizeof tx, "Moneymatch");
+            hs_fit(cut, sizeof cut, F, ns, W * 0.36f, tx);
+            hs_text(dl, F, ns, ImVec2(W * 0.405f, hy0 + H * 0.012f), white, cut);
+            int o = snprintf(tx, sizeof tx, "Best of %d", t.set_bo ? t.set_bo : 3);
+            if (mm_coins > 0) o += snprintf(tx + o, sizeof tx - (size_t)o, "   -   %d SotoCoins each", mm_coins);
+            snprintf(tx + o, sizeof tx - (size_t)o, "   -   3 stocks, 7:00, no items   -   it counts for your rating");
+            dl->AddText(f, H * 0.021f, ImVec2(W * 0.405f, hy0 + H * 0.058f), dim, tx);
+        } else if (t.focus && t.name[0]) {
             float ns = H * 0.034f; hs_fit(cut, sizeof cut, F, ns, W * 0.36f, t.name);
             hs_text(dl, F, ns, ImVec2(W * 0.405f, hy0 + H * 0.012f), white, cut);
             const char *st = !strcmp(t.tstate, "signup") ? "Sign-ups open" : !strcmp(t.tstate, "checkin") ? "Check-in open" : !strcmp(t.tstate, "running") ? "In progress" : !strcmp(t.tstate, "done") ? "Finished" : !strcmp(t.tstate, "cancelled") ? "Cancelled" : t.tstate;
@@ -710,7 +737,8 @@ static void draw_tourney_screen(void) {
             if (lw > 0) hs_logo(dl, ImVec2(W * 0.985f - lw, hy0 - (hy1 - hy0) * 0.12f), lh, 1.0f); }
     }
     /* ---- the tabs */
-    {   static const char *names[4] = {"MY SET", "BRACKET", "PLAYERS", org ? "ORGANIZER" : "MOD"};
+    if (money) { if (t.err[0]) { float es = H * 0.021f; hs_fit(cut, sizeof cut, f, es, W * 0.6f, t.err); dl->AddText(f, es, ImVec2(W * 0.965f - hs_w(f, es, cut), H * 0.143f), amber, cut); } }
+    else {   static const char *names[4] = {"MY SET", "BRACKET", "PLAYERS", org ? "ORGANIZER" : "MOD"};
         float x = W * 0.035f, y = H * 0.135f, s = H * 0.026f;
         dl->AddText(f, s * 0.8f, ImVec2(x, y + s * 0.22f), dim, "L"); x += s * 1.3f;
         for (int i = 0; i < tabs; i++) {
@@ -763,7 +791,11 @@ static void draw_tourney_screen(void) {
         hs_button(dl, f, bs, &bx, by, "B", "Close");
     } else if (g_tt_tab == TT_SET) {                   /* ---- the tournament looked at: this player's place in it */
         int pre = !strcmp(t.tstate, "signup") || !strcmp(t.tstate, "checkin");
-        if (t.set < 0) {
+        if (money && t.set < 0) {                       /* (2026-12-13) between the lobby's words: nothing of a tournament */
+            hs_text_outline(dl, F, H * 0.05f, ImVec2(v0.x, v0.y + H * 0.06f), white, IM_COL32(20, 20, 50, 255), "Getting your moneymatch...");
+            dl->AddText(f, H * 0.026f, ImVec2(v0.x, v0.y + H * 0.135f), white, "Its stage steps appear here by themselves.");
+            hs_button(dl, f, bs, &bx, by, "B", "Close");
+        } else if (t.set < 0) {
             float y = v0.y + H * 0.03f, s = H * 0.03f;
             dl->AddText(f, s * 0.8f, ImVec2(v0.x, y), dim, "Rules: double elimination (lose two sets and you are out)  -  best of 3, top 8 and the finals best of 5");
             dl->AddText(f, s * 0.8f, ImVec2(v0.x, y + s * 1.2f), dim, "3 stocks, 7:00, items off  -  game 1: strike the starter stages; then the winner bans 3 and the loser picks  -  the games count for your rating");
@@ -833,6 +865,7 @@ static void draw_tourney_screen(void) {
             {   float y = v0.y, s = H * 0.03f;
                 int fresh = g_tt_new_set == t.set && g_tt_new_until && GetTickCount64() < g_tt_new_until;
                 if (fresh) snprintf(tx, sizeof tx, "NEW RIVAL: %s  -  %s, best of %d  (your set against %s is over)", t.opp, rn, t.set_bo ? t.set_bo : 3, g_tt_prev_opp);
+                else if (money) snprintf(tx, sizeof tx, "MONEYMATCH  -  best of %d  -  game %d", t.set_bo ? t.set_bo : 3, t.game);
                 else snprintf(tx, sizeof tx, "%s  -  best of %d  -  game %d", rn, t.set_bo ? t.set_bo : 3, t.game);
                 hs_text(dl, F, s, ImVec2(v0.x, y), fresh ? (((GetTickCount64() / 400) & 1) ? gold : white) : t.br == 'L' ? IM_COL32(140, 190, 255, 255) : t.br == 'G' ? gold : IM_COL32(255, 140, 140, 255), tx);
                 float cy = y + H * 0.055f, ch = H * 0.1f;
@@ -975,7 +1008,7 @@ static void draw_tourney_screen(void) {
                 for (int i = 0; i < t.nlog; i++) { hs_fit(cut, sizeof cut, f, H * 0.019f, v1.x - v0.x, t.log[i]); dl->AddText(f, H * 0.019f, ImVec2(v0.x, ly + H * 0.025f * i), IM_COL32(190, 195, 220, 220), cut); }
             }
             hs_button(dl, f, bs, &bx, by, "Y", "Report a problem");
-            hs_button(dl, f, bs, &bx, by, "L/R", "Bracket");
+            if (!money) hs_button(dl, f, bs, &bx, by, "L/R", "Bracket");
             if (g_tt_arm < 0) hs_button(dl, f, bs, &bx, by, "B", t.ready_me ? "Not ready" : "Close");      /* (armed: B cancels, said above) */
         }
     } else if (g_tt_tab == TT_BRACKET) {
