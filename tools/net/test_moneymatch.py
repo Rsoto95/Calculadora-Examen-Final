@@ -102,6 +102,10 @@ class MoneymatchTest(Q.LadderQueueTest):
         _, va = a.view(0)
         self.assertIn("lk", va, "".join(self.lines[-20:]))
         self.assertEqual(va["round"], ["W", "1", "3"])
+        self.assertEqual(va["f"][0], va["mt"][0], va)    # (2026-12-13) the set is the tournament looked at: the game shows it
+        hall(b, L.H_MONEY_ACCEPT, a.ip)                  # the accept again: no "could not accept"
+        self.assertNotIn("no pudo aceptar", mm(a, 0.3)["msg"])
+        self.assertNotIn("vencio", mm(b, 0.3)["msg"])
         self.play_set([a, b], "napky")
         self.assertEqual((self.balance("Rober"), self.balance("napky")), (800, 1200))
         hall(a, L.H_STAY)
