@@ -53,6 +53,8 @@ void net_arena_join(int in) { (void)in; }
 int net_arena_turn(void) { return 0; }
 int net_arena_queued(void) { return 0; }
 void net_hall_get(NetHall *out) { memset(out, 0, sizeof *out); }
+void net_hall_walk_send(int x, int y, int look, int avatar) { (void)x; (void)y; (void)look; (void)avatar; }      /* (lobby 3.6) */
+int net_hall_walk_get(NetHallWalker *out, int max) { (void)out; (void)max; return 0; }
 void net_tourney_get(NetTourney *o) { memset(o, 0, sizeof *o); o->me = o->set = -1; o->dcw_who = -1; }   /* (tournaments: none without online play) */
 void net_tourney_peek(NetTourney *o) { net_tourney_get(o); }
 void net_tourney_look(int tid) { (void)tid; }

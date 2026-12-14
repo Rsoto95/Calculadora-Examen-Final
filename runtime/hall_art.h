@@ -21,6 +21,7 @@ enum {
 int hall_art(int kind, const char *id, int *w, int *h);
 void hall_art_prefetch(int kind, const char *const *ids, int n);     /* ask for many at once (first open of the screen) */
 int hall_art_take(int *tex, unsigned char **rgba, int *w, int *h);   /* menu_image_take's source */
+int hall_art_nearest(int tex);      /* (2026-12-14) 1: that texture is one of ours named hall_* (the Ranked Room's map: pixel art, drawn NEAREST) */
 #ifdef __cplusplus
 }
 #endif

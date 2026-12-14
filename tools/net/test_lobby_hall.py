@@ -576,6 +576,65 @@ def run_chat(lob):
     check("chat: a muted player is told so; nobody else sees the line", lines == [(0, 2, "", "You are muted in the chat.")] and none_chat(a, 0.3), lines)
 
 
+def walk_pos(x, px, py, look, av=0):
+    x.tx(L.HALL_POS, struct.pack(">QHHBB", x.cookie, px, py, look, av))
+
+
+def walks(x, secs=0.6):
+    """every HALL_WALK entry that comes within secs: {address: (x, y, look, avatar)} (the latest of each)"""
+    out, end = {}, time.time() + secs
+    while time.time() < end:
+        try:
+            b = x.rx(L.HALL_WALK, max(0.05, end - time.time()))
+        except AssertionError:
+            break
+        n = b[0]
+        assert len(b) == 1 + 10 * n, (len(b), n)
+        for i in range(n):
+            ip, px, py, look, av = struct.unpack_from(">IHHBB", b, 1 + 10 * i)
+            out[ip] = (px, py, look, av)
+    return out
+
+
+def run_walk(lob):
+    """3.6: the Ranked Room's map: walkers seen by the games with the map open, never by an older game; leaving cleans up"""
+    X, C = b"ssbu-recomp-ldn1-13.0.5", b"public"
+    a, b, old = (P(lob, n, X, T.mods(), C) for n in ("Ana", "Beto", "Viejo"))
+    for x in (a, b, old):
+        x.join()
+    code = a.ask(L.H_MAKE)["code"]
+    for x in (b, old):
+        x.ask(L.H_STAY, 0, code)
+    walk_pos(a, 100, 200, 3, 4)
+    time.sleep(0.15)
+    walk_pos(b, 300, 210, 1, 7)                      # (Beto's map opens: Ana, who walks already, comes at once)
+    w = walks(b, 0.5)
+    check("walk: a map that opens gets everyone walking", w.get(a.ip) == (100, 200, 3, 4), w)
+    w = walks(a, 0.5)
+    check("walk: the others see the new walker", w.get(b.ip) == (300, 210, 1, 7), w)
+    walk_pos(a, 120, 200, 4 | 0, 4)                  # (walking right)
+    w = walks(b, 0.5)
+    check("walk: a step is seen within a tenth of a second or so", w.get(a.ip) == (120, 200, 4, 4), w)
+    check("walk: an older game (no HALL_POS) is sent nothing", walks(old, 0.4) == {})
+    walk_pos(a, 9000, 10, 3, 4)
+    w = walks(b, 0.4)
+    check("walk: a place off the map is dropped", a.ip not in w or w[a.ip][0] < 8192, w)
+    time.sleep(0.1)
+    walk_pos(a, 120, 200, 0xFF, 4)                   # (Ana goes back to the list)
+    walks(a, 0.3)                                    # (what was on its way to Ana before)
+    w = walks(b, 0.5)
+    check("walk: back to the list: the others are told (look 0xFF)", w.get(a.ip, (0, 0, 0))[2] == 0xFF, w)
+    w = walks(a, 2.5)
+    check("walk: a game showing the list is sent no walkers", w == {}, w)
+    walk_pos(a, 50, 60, 2, 4)
+    time.sleep(0.2)
+    b.ask(L.H_LEAVE)
+    time.sleep(0.2)
+    walks(a, 0.3)
+    w = walks(a, 2.3)                                # (the whole list goes out every 2 s)
+    check("walk: a player who left the room is no walker any more", b.ip not in w, w)
+
+
 def lobby_up(cwd=None):
     """a lobby of its own for one test (the one Custom Room keeps everyone: tests would share it); the match starts as
     soon as both are ready (HALL_GO_AFTER 0)"""
@@ -599,7 +658,7 @@ def main():
     tmp = tempfile.mkdtemp()
     with open(os.path.join(tmp, "chat_muted.json"), "w", encoding="utf-8") as f:
         f.write('["malo"]')                          # (no ladder here: the lobby keeps the file in its folder)
-    for t in (run_chat, run, run_line, run_watch, run_many, run_late):
+    for t in (run_walk, run_chat, run, run_line, run_watch, run_many, run_late):
         proc, lines, lob = lobby_up(tmp if t is run_chat else None)
         try:
             t(lob)

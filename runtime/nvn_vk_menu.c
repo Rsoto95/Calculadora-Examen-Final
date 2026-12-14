@@ -17,7 +17,7 @@ static struct {
     int failed;
     VkFormat fmt;
     VkPipeline pipe; VkPipelineLayout layout; VkDescriptorSetLayout dsl; VkDescriptorPool dpool; VkDescriptorSet set;
-    VkImage font; VMem font_mem; VkImageView font_view; VkSampler sampler; VkBuffer font_stage; VMem font_stage_mem; int font_ok;
+    VkImage font; VMem font_mem; VkImageView font_view; VkSampler sampler, sampler_near; VkBuffer font_stage; VMem font_stage_mem; int font_ok;
     VkSwapchainKHR views_sc; VkImageView views[16];
     int font_gen;
     /* (2026-12-04) pictures 2..MENU_IMAGE_MAX-1 (menu_image_take): one image + view + set each; their staging buffers are
@@ -150,7 +150,7 @@ static void mu_images(void) {                      /* (2026-12-04) up to 6 new p
         VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = g_mu.dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &g_mu.dsl;
         VKC(vkAllocateDescriptorSets(V.device, &ai, &g_mu.img_set[id]));
-        VkDescriptorImageInfo ii = {g_mu.sampler, g_mu.img_view[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo ii = {menu_image_nearest(id) && g_mu.sampler_near ? g_mu.sampler_near : g_mu.sampler, g_mu.img_view[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};      /* (2026-12-14: the map's pixel art: NEAREST) */
         VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         wr.dstSet = g_mu.img_set[id]; wr.descriptorCount = 1; wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; wr.pImageInfo = &ii;
         vkUpdateDescriptorSets(V.device, 1, &wr, 0, NULL);
@@ -185,6 +185,8 @@ static void mu_font(void) {                        /* the atlas, uploaded once i
         si.magFilter = si.minFilter = VK_FILTER_LINEAR; si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; si.maxLod = 0.25f;
         VKC(vkCreateSampler(V.device, &si, NULL, &g_mu.sampler));
+        si.magFilter = si.minFilter = VK_FILTER_NEAREST; si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;      /* (2026-12-14) the Ranked Room's map: crisp pixels */
+        VKC(vkCreateSampler(V.device, &si, NULL, &g_mu.sampler_near));
     }
     g_mu.font_stage = vbuf_new((uint64_t)w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &g_mu.font_stage_mem);
     memcpy(g_mu.font_stage_mem.map, px, (size_t)w * h * 4);

@@ -101,3 +101,6 @@ tools/net/arena_notify/baileys_auth*/
 # fight analyses (tools/fight_analysis/run_analysis.py)
 /analysis/
 !scripts/certs/letsencrypt_roots.pem
+
+# the Ranked Room map: baked files (made from the LimeZu pack, never in the repo; they go to the server media)
+tools/hall_map/out/

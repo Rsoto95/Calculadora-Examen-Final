@@ -831,6 +831,7 @@ extern "C" const unsigned char *menu_font_rgba(int *w, int *h) { *w = g_font_w; 
 static volatile LONG g_font_gen;                      /* (2026-12-04) the atlas was built again: nvn_vk_menu.c uploads it again */
 extern "C" int menu_font_gen(void) { return (int)g_font_gen; }
 extern "C" int menu_image_take(int *id, unsigned char **rgba, int *w, int *h) { return hall_art_take(id, rgba, w, h); }
+extern "C" int menu_image_nearest(int id) { return hall_art_nearest(id); }
 
 /* (2026-12-04) the game's own menu font (Rodin NTLG, the one the game draws its menus with; CFF outlines, which ImGui's
  * TrueType reader cannot take) for the hall screen: once the game has loaded it (nnfontll.c keeps every font the game
@@ -3155,6 +3156,45 @@ static void chat_type_start(void) {
     printf("menu: hall screen: writing a chat message%c", 10); fflush(stdout);
 }
 static int shop_intro_tick(uint64_t down);              /* (2026-12-10) shop_intro.inc: the SotoCoins / moneymatch guides */
+/* (2026-12-14) A on a station / on a player: the list's and the map's (hall_map.inc) */
+static void hs_station_a(const NetHall *hp, int number, int can) {
+    const NetHall &h = *hp;
+    const NetHallStation *st = hall_slot(&h, number);
+    int mine = st && (st->p1 == h.me || st->p2 == h.me);
+    int inline_ = hall_me_in_line(&h, st);
+    if (!mine && can && !(st && st->p2)) { net_hall_op(NET_HALL_SIT, (uint32_t)number, ""); printf("menu: hall screen: sit at station %d\n", number); fflush(stdout); }
+    else if (!mine && st && st->p2 && inline_ && st->wa_known && hall_watcher(&h, h.me)) g_hs_ask_join = number;      /* (lobby 3.0) a watcher: to the line to play, or stop (Y) */
+    else if (!mine && st && st->p2 && inline_) g_hs_ask_unqueue = number;      /* (asked first) */
+    else if (!mine && st && st->p2 && h.sp_known && st->wa_known) g_hs_ask_join = number;      /* (lobby 3.0) the question: play or only watch (a full line says so there) */
+    else if (!mine && st && st->p2 && h.sp_known && st->nq < 6 && st->playing && getenv("SSBU_HALL_LATE_WATCH") && getenv("SSBU_HALL_LATE_WATCH")[0] == '1') g_hs_ask_watch = number;      /* (a match on: the question; OFF for now, owner 2026-12-04: the late view desynced) */
+    else if (!mine && st && st->p2 && h.sp_known && st->nq < 6) { net_hall_op(NET_HALL_QUEUE, (uint32_t)number, ""); printf("menu: hall screen: in line at station %d\n", number); fflush(stdout); }
+    else if (!mine && !can && !(st && st->p2)) hs_toast("You are in a station's line: leave it first (Y), then sit here", IM_COL32(255, 200, 90, 255));
+}
+static void hs_member_a(const NetHall *hp, const NetHallMember *m, int can) {
+    const NetHall &h = *hp;
+    int free_ = m->state == NET_HP_FREE || m->state == NET_HP_SEATED;
+    if (m->ip != h.me && h.to == m->ip) net_hall_op(NET_HALL_CANCEL, 0, "");      /* (A again on the challenged player: taken back) */
+    else if (m->ip != h.me && h.mm_known && h.mm_mine.who == m->ip) net_hall_money(NET_HALL_MONEY_CANCEL, m->ip, 0, 0);      /* (lobby 3.5: the moneymatch offer taken back) */
+    else if (m->ip != h.me && can && free_ && h.mm_known && !h.mm_mine.who) { g_hs_mm_to = m->ip; g_hs_mm_row = 0; }      /* (lobby 3.5) normal, or a moneymatch */
+    else if (m->ip != h.me && can && free_) { net_hall_op(NET_HALL_CHALLENGE, m->ip, ""); printf("menu: hall screen: %s challenged\n", m->name); fflush(stdout); }
+    else if (m->ip != h.me) {                    /* (2026-12-10, owner: "A on DKM does nothing") why not, said */
+        char why[160];
+        if (!can) snprintf(why, sizeof why, "You are in a station's line: leave it first (Y), then challenge %s", m->name);
+        else if (m->state == NET_HP_PLAYING) snprintf(why, sizeof why, "%s is playing: challenge them when the match ends", m->name);
+        else snprintf(why, sizeof why, "%s is in a station's line: they must leave it before a challenge", m->name);
+        hs_toast(why, IM_COL32(255, 200, 90, 255));
+        printf("menu: hall screen: no challenge to %s (%s)\n", m->name, why); fflush(stdout);
+    }
+}
+/* (2026-12-14) the Ranked Room's map (hall_map.inc, included before draw_hall_screen) */
+static int g_hm_view = -1;                              /* 1: the map is the Ranked Room's view; 0: the list (the default); -1: not read yet */
+static int g_hm_av_open, g_hm_av_at, g_hm_intro;       /* the look picker (the mirror), its cursor; the first-time explanation */
+static int hm_ready(void);
+static void hm_set_view(int map, const char *why);
+static void hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can);
+static int hm_popup_keys(const NetHall *h, uint64_t down);
+static int hm_a_not_play(void);                         /* the map is on and A there is not to sit / queue / challenge */
+static int g_menu_kb_typing(void) { return ImGui::GetIO().WantTextInput; }
 static void hall_screen_tick(uint64_t b, uint64_t down) {
     if (shop_intro_tick(down)) return;
     NetHall h; net_hall_get(&h);
@@ -3204,7 +3244,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
-    if (!g_hall_open) { g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
+    if (!g_hall_open) { g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (InterlockedExchange(&g_chat_fail, 0)) hs_toast("Typing is not possible here: use the quick messages (right stick)", IM_COL32(255, 120, 90, 255));
     if (g_ct_on) {                                       /* typing: the controller's B cancels; nothing else until it ends */
         if (h.from) ct_stop("a challenge came");
@@ -3298,6 +3338,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         else if (down & (BIT(B_B) | BIT(B_X))) g_hs_pick_open = 0;
         return;
     }
+    if (!h.from && hm_popup_keys(&h, down)) return;      /* (2026-12-14) the map's look picker, its first-time explanation */
     if (!h.from && chat_req) { ct_start(); return; }      /* (2026-12-09: in the chat box itself) */      /* (2026-12-08) the chat: T writes, the right stick opens the quick messages */
     if (!h.from && (down & (BIT(B_RS_UP) | BIT(B_RS_DOWN)))) { g_chat_scroll += (down & BIT(B_RS_UP)) ? 3 : -3; if (g_chat_scroll < 0) g_chat_scroll = 0; return; }      /* (2026-12-09, owner: "the chat cannot be scrolled") up: older lines */
     if (!h.from && (down & (BIT(B_RS_LEFT) | BIT(B_RS_RIGHT)))) { g_chat_panel = 1; g_chat_row = 1; return; }
@@ -3328,8 +3369,9 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         else if (down & BIT(B_B)) { net_hall_op(NET_HALL_DECLINE, h.from, ""); printf("menu: hall screen: challenge of %s declined\n", h.from_name); fflush(stdout); }
         return;
     }
-    if (!net_hall_pick()[0] && (down & (BIT(B_A) | BIT(B_PLUS)))) { g_hs_pick_open = 1; printf("menu: hall screen: no fighter chosen yet: the list first%c", 10); fflush(stdout); return; }      /* (2026-11-22) the game's own character select is not seen any more: the fighter is chosen here, before anything else */
-    if (!net_hall_stage()[0] && (down & (BIT(B_A) | BIT(B_PLUS)))) { hall_stage_list(); printf("menu: hall screen: no stage chosen yet: the list first%c", 10); fflush(stdout); return; }
+    const uint64_t pre_a = hm_a_not_play() ? BIT(B_PLUS) : BIT(B_A) | BIT(B_PLUS);      /* (2026-12-14) the map: A at the shop, the mirror... or nothing near needs no fighter */
+    if (!net_hall_pick()[0] && (down & pre_a)) { g_hs_pick_open = 1; printf("menu: hall screen: no fighter chosen yet: the list first%c", 10); fflush(stdout); return; }      /* (2026-11-22) the game's own character select is not seen any more: the fighter is chosen here, before anything else */
+    if (!net_hall_stage()[0] && (down & pre_a)) { hall_stage_list(); printf("menu: hall screen: no stage chosen yet: the list first%c", 10); fflush(stdout); return; }
     if (h.state == NET_HP_MATCHED && !net_hall_ready()) {      /* (2026-11-22) after a match: the rematch, or up from the station */
         if (down & BIT(B_A)) { net_hall_ready_set(1); printf("menu: hall screen: rematch against %s\n", h.opp_name); fflush(stdout); down &= ~BIT(B_A); }
     }
@@ -3340,40 +3382,21 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: %s\n", h.ready_me == 1 ? "not ready" : "ready"); fflush(stdout);
         }
     } else if ((down & BIT(B_PLUS)) && !rbn_hs_waiting() && !pilot && h.state != NET_HP_PLAYING) { net_hall_get_ready(); printf("menu: hall screen: get ready asked\n"); fflush(stdout); }
+    if (((down & BIT(B_ZL)) || (!g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_M, false))) && hm_ready())      /* (2026-12-14) ZL / M: the list or the map */
+        hm_set_view(!(g_hm_view == 1), "ZL / M");
     int rows[2] = {hall_slot_count(&h), h.nmembers};
+    if (g_hm_view == 1 && hm_ready()) g_hs_col = 0;     /* (the map: the arrows walk) */
+    else {
     if (down & (BIT(B_LEFT) | BIT(B_RIGHT))) g_hs_col = !g_hs_col;
     if (!rows[g_hs_col]) g_hs_col = 0;
     if (down & BIT(B_UP)) g_hs_row[g_hs_col] = (g_hs_row[g_hs_col] + rows[g_hs_col] - 1) % rows[g_hs_col];
     if (down & BIT(B_DOWN)) g_hs_row[g_hs_col] = (g_hs_row[g_hs_col] + 1) % rows[g_hs_col];
     for (int c = 0; c < 2; c++) if (g_hs_row[c] >= rows[c]) g_hs_row[c] = rows[c] ? rows[c] - 1 : 0;
-    if (down & BIT(B_A)) {
-        if (g_hs_col == 0) {
-            int number = g_hs_row[0] + 1;
-            const NetHallStation *st = hall_slot(&h, number);
-            int mine = st && (st->p1 == h.me || st->p2 == h.me);
-            int inline_ = hall_me_in_line(&h, st);
-            if (!mine && can && !(st && st->p2)) { net_hall_op(NET_HALL_SIT, (uint32_t)number, ""); printf("menu: hall screen: sit at station %d\n", number); fflush(stdout); }
-            else if (!mine && st && st->p2 && inline_ && st->wa_known && hall_watcher(&h, h.me)) g_hs_ask_join = number;      /* (lobby 3.0) a watcher: to the line to play, or stop (Y) */
-            else if (!mine && st && st->p2 && inline_) g_hs_ask_unqueue = number;      /* (asked first) */
-            else if (!mine && st && st->p2 && h.sp_known && st->wa_known) g_hs_ask_join = number;      /* (lobby 3.0) the question: play or only watch (a full line says so there) */
-            else if (!mine && st && st->p2 && h.sp_known && st->nq < 6 && st->playing && getenv("SSBU_HALL_LATE_WATCH") && getenv("SSBU_HALL_LATE_WATCH")[0] == '1') g_hs_ask_watch = number;      /* (a match on: the question; OFF for now, owner 2026-12-04: the late view desynced) */
-            else if (!mine && st && st->p2 && h.sp_known && st->nq < 6) { net_hall_op(NET_HALL_QUEUE, (uint32_t)number, ""); printf("menu: hall screen: in line at station %d\n", number); fflush(stdout); }
-        } else if (g_hs_row[1] < h.nmembers) {
-            const NetHallMember *m = &h.members[g_hs_row[1]];
-            int free_ = m->state == NET_HP_FREE || m->state == NET_HP_SEATED;
-            if (m->ip != h.me && h.to == m->ip) net_hall_op(NET_HALL_CANCEL, 0, "");      /* (A again on the challenged player: taken back) */
-            else if (m->ip != h.me && h.mm_known && h.mm_mine.who == m->ip) net_hall_money(NET_HALL_MONEY_CANCEL, m->ip, 0, 0);      /* (lobby 3.5: the moneymatch offer taken back) */
-            else if (m->ip != h.me && can && free_ && h.mm_known && !h.mm_mine.who) { g_hs_mm_to = m->ip; g_hs_mm_row = 0; }      /* (lobby 3.5) normal, or a moneymatch */
-            else if (m->ip != h.me && can && free_) { net_hall_op(NET_HALL_CHALLENGE, m->ip, ""); printf("menu: hall screen: %s challenged\n", m->name); fflush(stdout); }
-            else if (m->ip != h.me) {                    /* (2026-12-10, owner: "A on DKM does nothing") why not, said */
-                char why[160];
-                if (!can) snprintf(why, sizeof why, "You are in a station's line: leave it first (Y), then challenge %s", m->name);
-                else if (m->state == NET_HP_PLAYING) snprintf(why, sizeof why, "%s is playing: challenge them when the match ends", m->name);
-                else snprintf(why, sizeof why, "%s is in a station's line: they must leave it before a challenge", m->name);
-                hs_toast(why, IM_COL32(255, 200, 90, 255));
-                printf("menu: hall screen: no challenge to %s (%s)\n", m->name, why); fflush(stdout);
-            }
-        }
+    }
+    if (g_hm_view == 1 && hm_ready()) hm_tick(&h, b, down, can);      /* (2026-12-14) the map: walk; A on what is near (hall_map.inc) */
+    else if (down & BIT(B_A)) {
+        if (g_hs_col == 0) hs_station_a(&h, g_hs_row[0] + 1, can);
+        else if (g_hs_row[1] < h.nmembers) hs_member_a(&h, &h.members[g_hs_row[1]], can);
     }
     if ((down & BIT(B_Y)) && h.state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "Y in the Ranked Room"); return; }      /* (2026-12-05, owner: a Replays button in the Ranked Room) */
     if ((down & BIT(B_Y)) && h.state == NET_HP_QUEUED) g_hs_ask_unqueue = h.sp_station ? h.sp_station : 1;      /* (asked first) */
@@ -3697,6 +3720,7 @@ static void hs_background(ImDrawList *dl, float W, float H) {
         for (float x = step * 0.5f + fmodf(t * H * 0.004f, step); x < W; x += step) dl->AddCircleFilled(ImVec2(x, y), r, IM_COL32(140, 160, 255, 18), 4);
 }
 
+#include "hall_map.inc"                                 /* (2026-12-14) the Ranked Room's map */
 static void draw_hall_screen(void) {
     if (!g_hall_open) return;
     if (g_chat_osk && osk_active()) return;              /* (2026-12-09) the on-screen keyboard is drawn under it: it shows alone */
@@ -3745,6 +3769,9 @@ static void draw_hall_screen(void) {
     }
     /* ---- the stations */
     const float x0 = W * 0.065f, cw = W * 0.42f, top = H * 0.155f, rh = H * 0.185f;
+    const int map_ = g_hm_view == 1 && hm_ready();      /* (2026-12-14) the map instead of the stations' cards */
+    if (map_) draw_hall_map(dl, f, F, h, ImVec2(W * 0.02f, H * 0.13f), ImVec2(W * 0.497f, H * 0.905f), H);
+    else {
     int nslots = hall_slot_count(&h), first = 0;
     if (g_hs_row[0] >= 4) first = g_hs_row[0] - 3;
     if (first > nslots - 4) first = nslots - 4;
@@ -3894,6 +3921,7 @@ static void draw_hall_screen(void) {
         }
         dl->AddRectFilled(ImVec2(tx, ky), ImVec2(tx + tw, ky + kh), sdrag || over ? white : IM_COL32(150, 140, 230, 255), tw * 0.5f);
     }
+    }                                                    /* (the list's stations) */
     /* ---- the players (2026-12-05, owner: "every connected player, with their medal and rating, and a scrollbar"; lobby 2.5) */
     const int MV = 5;                                    /* rows shown at a time (2026-12-08: 7 before the chat took the room under the list) */
     const float x1 = W * 0.515f, mh = H * 0.052f, mgap = H * 0.007f, ly0 = top + H * 0.045f;
@@ -4030,6 +4058,7 @@ static void draw_hall_screen(void) {
             l1 = a; l2 = "You watch its matches. The winner stays, the loser goes to"; l3 = "the back of the line, and the first in line plays.  Y: leave the line.";
             if (wt_) { l2 = "You watch its matches; you are not in line to play."; l3 = "A on it: get in line to play (if there is room).  Y: stop watching."; }
             if (h.sp_playing && !h.sp_watch) { l2 = wt_ ? "A match is on: it started before you came," : "A match is on: it started before you got in line,"; l3 = wt_ ? "so you watch the next one.  Y: stop watching." : "so you watch the next one.  Y: leave the line."; } }
+        else if (map_) { l1 = "Walk to a station and press A."; l2 = "A at a stool: sit. A at its bench: line / watch. A at a player:"; l3 = "a challenge or a MONEYMATCH. ZL: the list."; }
         else { l1 = "You are at no station."; l2 = "A on a station: sit (if a seat is free) or get in its line,"; l3 = "or A on a free player: a challenge or a MONEYMATCH."; }
         if (h.to) { snprintf(a, sizeof a, "You challenged %s: waiting for the answer...", net_hall_name(&h, h.to)); l1 = a; l2 = "A on that player again takes it back."; l3 = ""; }
         if (h.mm_known && h.mm_mine.who) { snprintf(a, sizeof a, "Moneymatch offered to %s (BO%d, %d): %d s left...", net_hall_name(&h, h.mm_mine.who), h.mm_mine.bo, h.mm_mine.coins, h.mm_mine.secs); l1 = a; l2 = "A on that player again takes it back."; l3 = ""; }
@@ -4393,6 +4422,8 @@ static void draw_hall_screen(void) {
         hs_button(dl, f, bs, &bx, by, "A", "Choose"); hs_button(dl, f, bs, &bx, by, "B", "Back");
         dl->AddText(f, H * 0.02f, ImVec2(bx, by - H * 0.01f), dim, "Random: any of these, each match.");
     }
+    if (g_hm_av_open && !h.from) { int cw_ = 0, ch_ = 0, ct_ = hall_art(ART_OURS, "hall_chars", &cw_, &ch_); hm_draw_picker(dl, f, F, W, H, ct_, cw_, ch_); }      /* (2026-12-14) the mirror */
+    if (g_hm_intro && !h.from) hm_draw_intro(dl, f, F, W, H);
     hs_toast_draw(dl, f, W, H);
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
         double age = ImGui::GetTime() - opened; if (age < 0.25) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, (int)(255 * (1 - age / 0.25)))); }
@@ -4406,7 +4437,8 @@ static void draw_hall_screen(void) {
         const char *aw = "Sit";
         if (g_hs_col == 0) { const NetHallStation *cs = hall_slot(&h, g_hs_row[0] + 1); if (cs && cs->p2 && cs->p1 != h.me && cs->p2 != h.me) { aw = cs->wa_known ? "Line / Watch" : "Get in line"; for (int k = 0; k < cs->nq; k++) if (cs->q[k] == h.me) aw = cs->wmask >> k & 1 ? "Line to play" : "Leave the line";
                                          if (hall_me_in_line(&h, cs) && hall_watcher(&h, h.me)) aw = "Line to play"; } }
-        hs_button(dl, f, bs, &bx, by, "A", rematch ? "Rematch" : g_hs_col == 0 ? aw : "Challenge");
+        if (map_) aw = g_hm_near.kind != HM_NONE ? "Use" : h.state == NET_HP_FREE ? "Walk: stick" : NULL;
+        if (aw || rematch) hs_button(dl, f, bs, &bx, by, "A", rematch ? "Rematch" : map_ ? aw : g_hs_col == 0 ? aw : "Challenge");
         if (h.ready_me >= 0) { if (h.state == NET_HP_SEATED || h.state == NET_HP_MATCHED) hs_button(dl, f, bs, &bx, by, "+", h.ready_me == 1 ? "Not ready" : "Ready"); }
         else if (!rbn_hs_waiting() && !nnhid_pilot_on() && h.state != NET_HP_PLAYING) hs_button(dl, f, bs, &bx, by, "+", "Get ready");
         int wt_ = h.state == NET_HP_QUEUED && hall_watcher(&h, h.me);
@@ -4416,6 +4448,7 @@ static void draw_hall_screen(void) {
         hs_button(dl, f, bs, &bx, by, "X", "Fighter");
         hs_button(dl, f, bs, &bx, by, "R", "Stage");
         hs_button(dl, f, bs, &bx, by, "L", "Controls");
+        if (hm_ready()) hs_button(dl, f, bs, &bx, by, "ZL", map_ ? "List" : "Map");      /* (2026-12-14) */
     }
 }
 /* the hall over the game while F1 is closed and no online fight is shown: who is where, and a challenge waiting */
@@ -4510,6 +4543,10 @@ static void sec_arena(void) {
         if (onoff("hall", now_on != 0, getenv("SSBU_HALL") == NULL)) { now_on = !now_on; gfx_set_hall(now_on); ini("hall", now_on ? "on" : "off"); printf("menu: halls %s\n", now_on ? "on" : "off"); fflush(stdout); }
         ImGui::SameLine(); ImGui::Text("Halls (beta): a room where several pairs play at the same time");
         if (!now_on) { help("OFF: nothing changes. ON: this game can make or enter a hall (below) and gets the hall's own screen."); ImGui::Separator(); }
+        if (now_on && hm_ready()) {                     /* (2026-12-14) the Ranked Room's view: the list (default) or the map */
+            if (onoff("hall_view", g_hm_view == 1, true)) hm_set_view(g_hm_view != 1, "F1");
+            ImGui::SameLine(); ImGui::Text("Ranked Room as a map (walk to a station to play; ZL / M switches there too)");
+        }
     }
     if (gfx_hall() && ns.state == NET_CONNECTED && sec_hall()) return;      /* (in a hall: the room queue below is not for it) */
     if (ns.state != NET_CONNECTED) { help("Not connected to a lobby. Online play: F1 > Online (the arena needs a lobby: a lobby server or Same network)."); return; }

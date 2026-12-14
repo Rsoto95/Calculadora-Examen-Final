@@ -2784,6 +2784,59 @@ int net_hall_chat_get(NetChatLine *out, int max) {
     return n;
 }
 long net_hall_chat_version(void) { return g_chat_ver; }
+/* ---------------------------------------------------------------- (2026-12-14, lobby 3.6) the Ranked Room's map
+ * tools/net/ssbu_lobby.py HALL_POS / HALL_WALK: this game's walker goes out from the render thread (menu.cpp hall_map.inc
+ * calls net_hall_walk_send about 8 times a second walking, once a second still; look 0xFF once when the list is shown
+ * again); the lobby sends the others' (the ones that changed, everyone every 2 s) only while this game's map is open. */
+#define T_HALL_POS 54
+#define T_HALL_WALK 55
+static SRWLOCK g_walk_lock = SRWLOCK_INIT;
+static NetHallWalker g_walk[NET_HALL_MEMBERS];          /* (g_walk_lock) */
+static int g_walk_n;
+void net_hall_walk_send(int x, int y, int look, int avatar) {      /* (any thread: one datagram) */
+    if (!net_online() || !g_joined || !g_hall_in || !gfx_hall()) return;
+    uint8_t p[4 + 8 + 6];
+    hdr(p, T_HALL_POS);
+    s64(p + 4, g_cookie);
+    s16(p + 12, (uint16_t)(x < 0 ? 0 : x > 8191 ? 8191 : x)); s16(p + 14, (uint16_t)(y < 0 ? 0 : y > 8191 ? 8191 : y));
+    p[16] = (uint8_t)look; p[17] = (uint8_t)avatar;
+    tx(p, sizeof p, &g_lobby);
+}
+static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
+    if (n < 1) return;
+    int k = p[0];
+    if (1 + 10 * k > n) k = (n - 1) / 10;
+    uint64_t now = ms_now();
+    AcquireSRWLockExclusive(&g_walk_lock);
+    for (int i = 0; i < k; i++) {
+        const uint8_t *e = p + 1 + 10 * i;
+        uint32_t ip = g32(e); int look = e[8];
+        int at = -1;
+        for (int j = 0; j < g_walk_n; j++) if (g_walk[j].ip == ip) at = j;
+        if (look == 0xFF) {                             /* (off the map) */
+            if (at >= 0) g_walk[at] = g_walk[--g_walk_n];
+            continue;
+        }
+        if (at < 0) {
+            if (g_walk_n < NET_HALL_MEMBERS) at = g_walk_n++;
+            else { at = 0; for (int j = 1; j < g_walk_n; j++) if (g_walk[j].seen < g_walk[at].seen) at = j; }
+        }
+        NetHallWalker *w = &g_walk[at];
+        w->ip = ip; w->x = g16(e + 4); w->y = g16(e + 6); w->look = look; w->avatar = e[9]; w->seen = now;
+    }
+    for (int j = 0; j < g_walk_n; )                     /* (not heard of in 6 s: the lobby sends everyone every 2 s) */
+        if (now - g_walk[j].seen > 6000) g_walk[j] = g_walk[--g_walk_n]; else j++;
+    ReleaseSRWLockExclusive(&g_walk_lock);
+}
+int net_hall_walk_get(NetHallWalker *out, int max) {
+    AcquireSRWLockShared(&g_walk_lock);
+    int n = g_walk_n < max ? g_walk_n : max;
+    memcpy(out, g_walk, sizeof g_walk[0] * (size_t)n);
+    uint64_t now = ms_now();
+    ReleaseSRWLockShared(&g_walk_lock);
+    for (int i = 0; i < n; i++) out[i].seen = now - out[i].seen;      /* (as an age: ms since heard of) */
+    return n;
+}
 /* TEST ONLY: SSBU_HALL_TEST=make | <code> | list (this game makes a hall / enters that one / (2026-12-04) the first one of the
  * lobby's list of open halls, as soon as it is in the lobby), SSBU_HALL_TEST_READY=<s> (its station full, it gets ready
  * s seconds later, as + on the hall's screen),
@@ -4208,6 +4261,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_HALL_CHAT_LOG:                           /* (lobby 3.4) */
             if (g_joined) chat_log(buf + 4, n - 4);
+            break;
+        case T_HALL_WALK:                               /* (lobby 3.6) the Ranked Room's map */
+            if (g_joined) walk_rx(buf + 4, n - 4);
             break;
         case T_HALL_ROSTER:
             if (g_joined) hall_roster(buf + 4, n - 4);

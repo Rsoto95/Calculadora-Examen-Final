@@ -198,6 +198,14 @@ void hall_art_prefetch(int kind, const char *const *ids, int n) {
     for (int i = 0; i < n; i++) if (ids[i] && ids[i][0] && strcmp(ids[i], "random")) art_find(kind, ids[i], 1);
     LeaveCriticalSection(&g_lock);
 }
+int hall_art_nearest(int tex) {
+    if (g_init != 2) return 0;
+    int on = 0;
+    EnterCriticalSection(&g_lock);
+    for (int i = 0; i < g_nart; i++) if (g_art[i].tex == tex) on = g_art[i].kind == ART_OURS && !strncmp(g_art[i].id, "hall_", 5);
+    LeaveCriticalSection(&g_lock);
+    return on;
+}
 int hall_art_take(int *tex, unsigned char **rgba, int *w, int *h) {
     if (g_init != 2) return 0;
     int got = 0;

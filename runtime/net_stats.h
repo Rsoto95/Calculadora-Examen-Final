@@ -369,6 +369,12 @@ const char *net_hall_name(const NetHall *h, uint32_t ip);    /* a member's name 
 typedef struct { uint32_t seq; int kind; char name[33]; char text[256]; } NetChatLine;
 int net_hall_chat_get(NetChatLine *out, int max);            /* never blocks; -> lines copied (the newest ones) */
 long net_hall_chat_version(void);                            /* changes with every new line */
+/* (2026-12-14, lobby 3.6) the Ranked Room's map: the other players walking on it (seated and in-line players are drawn at
+ * their station from NetHall instead). x, y: the walker's feet in the map's pixels; look: bits 0-1 the direction (0 right,
+ * 1 up, 2 left, 3 down), bit 2 walking; avatar: its look (hall_chars.rgba row); seen: (net_hall_walk_get) ms since heard of */
+typedef struct { uint32_t ip; int x, y, look, avatar; unsigned long long seen; } NetHallWalker;
+void net_hall_walk_send(int x, int y, int look, int avatar);      /* this game's walker (look 0xFF: off the map, the list is shown) */
+int net_hall_walk_get(NetHallWalker *out, int max);              /* never blocks; -> walkers copied */
 int net_hall_chat_say(const char *utf8);                     /* 1: on its way; 0: not in the room */
 /* (2026-12-04, lobby 2.1) every hall is public: net_hall_op(NET_HALL_LOOK) asks the lobby for the open halls of this
  * build and lobby code (the Custom Room page's "Join a room"); the answer, the fullest first: */
