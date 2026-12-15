@@ -5940,6 +5940,18 @@ def start_status_server(lobby, bind, port, started):
                     row["fighters"] = [{"key": tournament_mod.chara_key(x), "name": tournament_mod.chara_name(x)}
                                        for x in row.pop("mains", []) if isinstance(x, int) and tournament_mod is not None]
                 return 200, json.dumps(rows).encode(), "application/json"
+            if ld is not None and path == "/ladder.tsv":       # 3.7 (2026-12-15, owner: "the ranking inside the game, not outside")
+                # the game's own Ranking screen: a line a player, in the table's order: name, rating, rank code, rank name, wins,
+                # losses, counted games this season, games placement needs, its fighters (keys, by "," ; up to 3)
+                def cell(v):
+                    return str(v).replace("\t", " ").replace("\n", " ").replace("\r", " ")
+                out = []
+                for row in ld.table():
+                    keys = [tournament_mod.chara_key(x) for x in row.get("mains", []) if isinstance(x, int)] if tournament_mod is not None else []
+                    keys = [k for i, k in enumerate(keys) if k and k not in keys[:i]]      # (two colours of one fighter: once)
+                    out.append("\t".join(cell(v) for v in (row["name"], row["rating"], row["rank"], row["rank_name"], row["wins"], row["losses"],
+                                                             row["placed"], row["placement"], ",".join(keys))))
+                return 200, ("\n".join(out) + "\n").encode("utf-8"), "text/tab-separated-values; charset=utf-8"
             if ld is not None and path == "/ladder_queue.json":       # (2026-11-03) how many search now, sets being played
                 try:
                     playing = sum(1 for t in list(lobby.tourneys.all.values()) if t.is_ladder() and t.state == "running") if lobby.tourneys else 0

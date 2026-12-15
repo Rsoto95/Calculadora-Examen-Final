@@ -301,6 +301,59 @@ static void sk_job(int kind, uint32_t id, uint32_t size, const char *sha, int fr
     ReleaseSRWLockExclusive(&g_sk_lock);
     SetEvent(g_sk_wake);
 }
+/* ---- (2026-12-15) the ranking for the game's own Ranking screen: /ladder.tsv into <exe folder>\ladder.tsv, then read */
+static SRWLOCK g_lt_lock = SRWLOCK_INIT;
+static NetLadderRow *g_lt_rows; static int g_lt_n, g_lt_state;      /* (g_lt_lock) */
+static volatile LONG g_lt_busy; static ULONGLONG g_lt_at;
+static void lt_field(char *dst, size_t n, const char *a, const char *b) { size_t k = (size_t)(b - a); if (k >= n) k = n - 1; memcpy(dst, a, k); dst[k] = 0; }
+static DWORD WINAPI lt_thread(void *arg) {
+    (void)arg;
+    char path[MAX_PATH + 32]; sk_root(path, sizeof path);
+    size_t L = strlen(path); if (L >= 5) path[L - 5] = 0;      /* (<exe folder>\skins -> <exe folder>\) */
+    strcat(path, "ladder.tsv");
+    int st = sk_http("GET", "/ladder.tsv", NULL, path, NULL, 4u << 20);
+    NetLadderRow *rows = (NetLadderRow *)calloc(NET_LADDER_MAX, sizeof *rows); int n = 0;
+    FILE *f = st == 200 && rows ? fopen(path, "rb") : NULL;
+    if (f) {
+        char line[512];
+        while (n < NET_LADDER_MAX && fgets(line, sizeof line, f)) {
+            char *c[9]; int k = 0; char *p = line; c[k++] = p;
+            for (; *p && *p != '\n' && *p != '\r'; p++) if (*p == '\t' && k < 9) { *p = 0; c[k++] = p + 1; }
+            *p = 0;
+            if (k < 8 || !c[0][0]) continue;
+            NetLadderRow *r = &rows[n++];
+            snprintf(r->name, sizeof r->name, "%s", c[0]); r->rating = atoi(c[1]); r->rank = atoi(c[2]);
+            snprintf(r->rank_name, sizeof r->rank_name, "%s", c[3]); r->wins = atoi(c[4]); r->losses = atoi(c[5]);
+            r->placed = atoi(c[6]); r->placement = atoi(c[7]);
+            if (k >= 9) { const char *q = c[8]; for (int j = 0; j < 3 && *q; j++) { const char *e = strchr(q, ','); if (!e) e = q + strlen(q); lt_field(r->f[j], sizeof r->f[j], q, e); q = *e ? e + 1 : e; } }
+        }
+        fclose(f);
+    }
+    say("ranking: the table from the server: %s (%d players)", st == 200 ? "here" : "not reached", n);
+    AcquireSRWLockExclusive(&g_lt_lock);
+    if (st == 200 && rows) { free(g_lt_rows); g_lt_rows = rows; g_lt_n = n; g_lt_state = 2; rows = NULL; }
+    else if (g_lt_state != 2) g_lt_state = -1;
+    ReleaseSRWLockExclusive(&g_lt_lock);
+    free(rows);
+    g_lt_at = GetTickCount64();
+    InterlockedExchange(&g_lt_busy, 0);
+    return 0;
+}
+void net_ladder_table_fetch(int force) {
+    if (!force && g_lt_at && GetTickCount64() - g_lt_at < 20000) return;
+    if (InterlockedExchange(&g_lt_busy, 1)) return;
+    AcquireSRWLockExclusive(&g_lt_lock); if (g_lt_state != 2) g_lt_state = 1; ReleaseSRWLockExclusive(&g_lt_lock);
+    HANDLE t = CreateThread(NULL, 0, lt_thread, NULL, 0, NULL);
+    if (t) CloseHandle(t); else InterlockedExchange(&g_lt_busy, 0);
+}
+int net_ladder_table(NetLadderRow *out, int max, int *state) {
+    AcquireSRWLockShared(&g_lt_lock);
+    int n = g_lt_n < max ? g_lt_n : max;
+    if (out && n > 0) memcpy(out, g_lt_rows, sizeof *out * (size_t)n);
+    if (state) *state = g_lt_state;
+    ReleaseSRWLockShared(&g_lt_lock);
+    return n;
+}
 int net_skin_status(uint32_t id, float *done) {
     if (done) *done = 0;
     AcquireSRWLockShared(&g_sk_lock);

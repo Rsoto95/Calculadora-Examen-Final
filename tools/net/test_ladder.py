@@ -821,11 +821,13 @@ class LobbyLadderTest(unittest.TestCase):
         table = json.loads(self.get("/ladder.json"))
         self.assertEqual(sorted((p["name"], p["wins"], p["losses"]) for p in table), [("FreDy", 1, 2), ("Roberto", 2, 1)])
         self.assertEqual(len(json.loads(self.get("/player/FreDy.json"))["games"]), 3)
+        tsv = sorted(l.split("\t") for l in self.get("/ladder.tsv").splitlines() if l)      # 3.7: the game's own Ranking screen
+        self.assertEqual([(r[0], r[4], r[5], len(r)) for r in tsv], [("FreDy", "1", "2", 9), ("Roberto", "2", "1", 9)])
         self.assertIn("<title>SSBU ranking</title>", self.get("/ladder"))
         self.assertIn("function hmac256", self.get("/ladder"))
         info = json.loads(self.get("/ladder_info.json"))
         self.assertEqual((info["placement"], info["tiers"][0]["name"], info["tiers"][-1]["name"]), (10, "Hierro III", "Leyenda"))
-        doc = self.get("/ladder.json") + self.get("/player/Roberto.json")
+        doc = self.get("/ladder.json") + self.get("/player/Roberto.json") + self.get("/ladder.tsv")
         for leak in ("127.0.0.1", "10.13.", a.pid.hex(), a.key.hex(), b.pid.hex(), self.inv[0]):
             self.assertNotIn(leak, doc)
 

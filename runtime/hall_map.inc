@@ -203,7 +203,7 @@ static void hm_front_of(int n, int side, float *x, float *y) {
 }
 static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "shop")) return "Open the SHOP";
-    if (!strcmp(name, "ranking")) return "Live RANKING (in the browser)";
+    if (!strcmp(name, "ranking")) return "See the live RANKING";
     if (!strcmp(name, "tourney")) return g_hmr[1].ok ? "Go to the TOURNAMENT ROOM" : "TOURNAMENTS";
     if (!strcmp(name, "replays")) return "REPLAYS";
     if (!strcmp(name, "mirror")) return "Make your character";
@@ -495,15 +495,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
             if (h->state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "the map's replays"); }
             else hs_toast("Leave your station or line first (B), then the replays", IM_COL32(255, 200, 90, 255));
         }
-        else if (!strcmp(nm, "ranking")) {
-            static const char *url = "https://sotosmashclub.com/ladder";
-#ifdef _WIN32
-            ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
-#else
-            SDL_OpenURL(url);
-#endif
-            hs_toast("The live ranking opened in your browser", IM_COL32(255, 191, 64, 255));
-        }
+        else if (!strcmp(nm, "ranking")) lr_open("the map's RANKING");      /* (2026-12-15: inside the game, no browser) */
         break; }
     default: break;
     }
@@ -555,7 +547,7 @@ static void hm_cz_step(int row, int dir) {
 }
 /* the look picker and the first-time explanation: their own keys (1 = taken) */
 static int hm_popup_keys(const NetHall *h, uint64_t down) {
-    (void)h;
+    if (lr_keys(h, down)) return 1;                     /* (2026-12-15) the Ranking screen */
     if (g_hm_intro) {
         if (down & (BIT(B_A) | BIT(B_B) | BIT(B_PLUS))) { g_hm_intro = 0; g_hm_intro_seen = 1; hm_config_save(); }
         return 1;
@@ -808,7 +800,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddRectFilled(b0, b1, over ? IM_COL32(120, 70, 215, 240) : IM_COL32(15, 12, 30, 215), fs * 0.8f);
         dl->AddRect(b0, b1, IM_COL32(190, 180, 255, 200), fs * 0.8f, 0, H * 0.002f);
         dl->AddText(f, fs, ImVec2(b0.x + fs * 0.7f, (b0.y + b1.y) * 0.5f - fs * 0.5f), IM_COL32(235, 238, 248, 255), ft);
-        if (over && ImGui::IsMouseClicked(0)) { g_hm_full = !g_hm_full; printf("menu: hall map: full screen %s (click)\n", g_hm_full ? "on" : "off"); fflush(stdout); }
+        if (over && !g_lr_open && ImGui::IsMouseClicked(0)) { g_hm_full = !g_hm_full; printf("menu: hall map: full screen %s (click)\n", g_hm_full ? "on" : "off"); fflush(stdout); }
     }
     /* the frame, the room's name, and what A does now (or how to walk) */
     dl->AddRect(v0, v1, room ? IM_COL32(230, 90, 170, 255) : IM_COL32(110, 96, 200, 255), H * 0.01f, 0, H * 0.003f);

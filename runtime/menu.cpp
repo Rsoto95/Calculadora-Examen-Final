@@ -3189,6 +3189,7 @@ static void hs_member_a(const NetHall *hp, const NetHallMember *m, int can) {
 /* (2026-12-14) the Ranked Room's map (hall_map.inc, included before draw_hall_screen) */
 static int g_hm_view = -1;                              /* 1: the map is the Ranked Room's view; 0: the list (the default); -1: not read yet */
 static int g_hm_full;                                   /* (2026-12-14) the map on the whole screen (ZL: list -> map -> whole screen -> list; keyboard F; its button) */
+static int g_lr_open;                                   /* (2026-12-15) the game's own Ranking screen (ranking_screen.inc) */
 static int g_hm_av_open, g_hm_av_at, g_hm_intro;       /* the look picker (the mirror), its cursor; the first-time explanation */
 static int hm_ready(void);
 static void hm_set_view(int map, const char *why);
@@ -3245,7 +3246,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
-    if (!g_hall_open) { g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
+    if (!g_hall_open) { g_lr_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
         int in_ = net_hall_member();
@@ -3730,6 +3731,7 @@ static void hs_background(ImDrawList *dl, float W, float H) {
         for (float x = step * 0.5f + fmodf(t * H * 0.004f, step); x < W; x += step) dl->AddCircleFilled(ImVec2(x, y), r, IM_COL32(140, 160, 255, 18), 4);
 }
 
+#include "ranking_screen.inc"                           /* (2026-12-15) the Ranking screen, inside the game */
 #include "hall_map.inc"                                 /* (2026-12-14) the Ranked Room's map */
 static void draw_hall_screen(void) {
     if (!g_hall_open) return;
@@ -3939,12 +3941,12 @@ static void draw_hall_screen(void) {
     const float x1 = W * 0.515f, mh = H * 0.052f, mgap = H * 0.007f, ly0 = top + H * 0.045f;
     {   /* (2026-12-09, owner: "añadir el link de la ladder en el ranked room para que la gente sepa como va, que sea visible")
          * a gold pill over the players' list, under the header; a click opens it in the browser */
-        static const char *url = "https://sotosmashclub.com/ladder";
-        const char *lab = "RANKING EN VIVO:", *addr = "sotosmashclub.com/ladder";
+        /* (2026-12-15, owner: "the ranking inside the game, not outside"): the game's own Ranking screen now */
+        const char *lab = "RANKING EN VIVO:", *addr = "VER AQUI";
         const float ls = H * 0.022f, pw = hs_w(f, ls, lab) + hs_w(f, ls, addr) + ls * 2.2f;
         ImVec2 a_(x1 + cw - pw, H * 0.124f), b_(x1 + cw, H * 0.124f + ls * 1.35f);
         ImVec2 mp_ = io.MousePos;
-        int hov = !h.from && mp_.x >= a_.x && mp_.x <= b_.x && mp_.y >= a_.y && mp_.y <= b_.y;
+        int hov = !h.from && !g_lr_open && mp_.x >= a_.x && mp_.x <= b_.x && mp_.y >= a_.y && mp_.y <= b_.y;
         hs_slant(dl, a_, b_, ls * 0.35f, hov ? IM_COL32(255, 215, 100, 255) : IM_COL32(255, 191, 64, 255), hov ? IM_COL32(240, 160, 40, 255) : IM_COL32(210, 130, 20, 255));
         float tx_ = a_.x + ls * 0.8f, ty_ = a_.y + ls * 0.17f;
         dl->AddText(f, ls, ImVec2(tx_, ty_), IM_COL32(60, 20, 0, 255), lab);
@@ -3953,13 +3955,7 @@ static void draw_hall_screen(void) {
         dl->AddLine(ImVec2(tx_, ty_ + ls * 1.02f), ImVec2(tx_ + hs_w(f, ls, addr), ty_ + ls * 1.02f), IM_COL32(20, 12, 40, 255), H * 0.0015f);
         if (hov) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            if (io.MouseClicked[0]) {
-#ifdef _WIN32
-                ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
-#else
-                SDL_OpenURL(url);
-#endif
-            }
+            if (io.MouseClicked[0]) lr_open("the gold RANKING pill");
         }
     }
     snprintf(t, sizeof t, "Players in the room: %d / 100", h.total > h.nmembers ? h.total : h.nmembers);
@@ -4437,6 +4433,7 @@ static void draw_hall_screen(void) {
     if (full_) draw_hall_map(dl, f, F, h, ImVec2(0, 0), ImVec2(W, H * 0.918f), H);      /* (over everything above; the pop-ups below stay on top) */
     if (g_hm_av_open && !h.from) { int cw_ = 0, ch_ = 0, ct_ = hall_art(ART_OURS, "hall_chars", &cw_, &ch_); hm_draw_picker(dl, f, F, W, H, ct_, cw_, ch_); }      /* (2026-12-14) the mirror */
     if (g_hm_intro && !h.from) hm_draw_intro(dl, f, F, W, H);
+    lr_draw(dl, f, F, W, H, h);                          /* (2026-12-15) the Ranking screen, over everything */
     hs_toast_draw(dl, f, W, H);
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
         double age = ImGui::GetTime() - opened; if (age < 0.25) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, (int)(255 * (1 - age / 0.25)))); }

@@ -122,6 +122,8 @@ int net_shop_notes(NetShopNote *out, int max) { (void)out; (void)max; return 0; 
 int net_capture_ok(void) { return 0; }
 void net_shop_watch(void) {}
 void net_shop_op(int op, uint32_t arg, const char *text) { (void)op; (void)arg; (void)text; }
+void net_ladder_table_fetch(int force) { (void)force; }
+int net_ladder_table(NetLadderRow *out, int max, int *state) { (void)out; (void)max; if (state) *state = -1; return 0; }
 int net_skin_status(uint32_t id, float *done) { (void)id; if (done) *done = 0; return 0; }
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha) { (void)id; (void)size; (void)sha; }
 int net_skin_thumb(uint32_t id, char *path, int n) { (void)id; (void)path; (void)n; return 0; }

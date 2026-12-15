@@ -354,6 +354,13 @@ int net_shop_notes(NetShopNote *out, int max);  /* (2026-12-10) the lobby's one-
 void net_shop_get(NetShop *out);
 void net_shop_watch(void);                      /* the Shop / Locker screen is open: it looks every 2 s */
 void net_shop_op(int op, uint32_t arg, const char *text);      /* NET_SH_BUY <item>, NET_SH_EQUIP <item> "<fighter>" (0: normal colours) */
+/* (2026-12-15, owner: "the ranking inside the game, it must not take you outside") the server's ranking table (lobby 3.7
+ * /ladder.tsv), in its order: net_ladder_table_fetch asks for it again on a thread of its own (at most every 20 s unless forced);
+ * net_ladder_table copies it: -> rows; *state 0 never asked, 1 on its way, 2 here, -1 failed (an older server, no server) */
+typedef struct { char name[33]; int rating, rank, wins, losses, placed, placement; char rank_name[24]; char f[3][24]; } NetLadderRow;
+#define NET_LADDER_MAX 400
+void net_ladder_table_fetch(int force);
+int net_ladder_table(NetLadderRow *out, int max, int *state);
 int net_skin_status(uint32_t id, float *done);  /* 0 not on this PC, 1 downloading (done 0..1), 2 here, -1 failed */
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha);
 int net_skin_thumb(uint32_t id, char *path, int n);      /* 1: its picture (jpg) is at path; 0: asked for */
