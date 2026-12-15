@@ -221,6 +221,7 @@ static DWORD WINAPI jk_up_thread(LPVOID a) {
 
 /* ---- ADD SONGS: the system's file picker (Windows: its Open dialog; Linux: zenity or kdialog) */
 static HWND g_jk_owner;
+static int g_jk_no_picker;                              /* (Linux) neither zenity nor kdialog answered */
 static int jk_pick(char out[][MAX_PATH], wchar_t wout[][MAX_PATH], int most) {      /* the MP3s chosen (paths), 0: none */
     int n = 0;
 #ifdef _WIN32
@@ -250,7 +251,8 @@ static int jk_pick(char out[][MAX_PATH], wchar_t wout[][MAX_PATH], int most) {  
         line[strcspn(line, "\r\n")] = 0;
         if (line[0]) { snprintf(out[n], MAX_PATH, "%s", line); wout[n][0] = 0; n++; }
     }
-    pclose(pp);
+    int rc = pclose(pp);
+    g_jk_no_picker = n == 0 && rc != -1 && (rc >> 8) == 127;      /* (the shell's "command not found") */
 #endif
     return n;
 }
@@ -260,7 +262,11 @@ static DWORD WINAPI jk_pick_thread(LPVOID a) {
     static char paths[20][MAX_PATH]; static wchar_t wpaths[20][MAX_PATH];
     int n = jk_pick(paths, wpaths, 20);
     printf("menu: rocola: %d song(s) chosen in the picker\n", n); fflush(stdout);
-    if (n <= 0) { InterlockedExchange(&g_jk_pick_busy, 0); InterlockedExchange(&g_jk_up_busy, 0); return 0; }
+    if (n <= 0) {                                       /* (cancelled: the message goes; Linux without a picker: say so) */
+        if (g_jk_no_picker) { snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "No file picker on this PC: install zenity (or kdialog), or put MP3s in the songs folder (-)"); g_jk_up_t = ImGui::GetTime(); }
+        else g_jk_up_t = -100;
+        InterlockedExchange(&g_jk_pick_busy, 0); InterlockedExchange(&g_jk_up_busy, 0); return 0;
+    }
     char songs[MAX_PATH], cache[MAX_PATH], tmp[MAX_PATH + 32];
     jk_dir(songs, sizeof songs, "songs"); CreateDirectoryA(songs, NULL);
     jk_dir(cache, sizeof cache, "jukebox_cache"); CreateDirectoryA(cache, NULL);
@@ -467,12 +473,14 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
         return 1;
     }
     if (tab == JK_MINE && (down & BIT(B_X))) { jk_add_songs(); return 1; }      /* (2026-12-15) ADD SONGS: the file picker */
-    if (tab == JK_MINE && (down & BIT(B_MINUS))) {      /* the folder, opened in Windows */
-#ifdef _WIN32
+    if (tab == JK_MINE && (down & BIT(B_MINUS))) {      /* the folder, opened in the system's file manager */
         char d[MAX_PATH]; jk_dir(d, sizeof d, "songs"); CreateDirectoryA(d, NULL);
+#ifdef _WIN32
         ShellExecuteA(NULL, "open", d, NULL, NULL, SW_SHOWNORMAL);
-        hs_toast("The songs folder opened in Windows: put your MP3s there, then come back here", IM_COL32(200, 200, 255, 255));
+#else
+        if (!strchr(d, '\'') && !strchr(d, '"')) { char cmd[MAX_PATH + 64]; snprintf(cmd, sizeof cmd, "xdg-open '%s' >/dev/null 2>&1 &", d); if (system(cmd)) {} }
 #endif
+        hs_toast("The songs folder opened: put your MP3s there, then come back here", IM_COL32(200, 200, 255, 255));
         return 1;
     }
     if ((tab == JK_SMASH || tab == JK_CLUB) && (down & BIT(B_X))) { jk_search_start(); return 1; }
