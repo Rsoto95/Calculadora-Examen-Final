@@ -69,7 +69,12 @@ static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float 
             float cx = (R.big[0] + R.big[2]) * 0.5f, dx = meX - cx, dy = meY - front, d = sqrtf(dx * dx + dy * dy);
             float near_ = 1.0f - (d - 80.0f) / 420.0f; if (near_ > 1) near_ = 1; if (near_ < 0.12f) near_ = 0.12f;
             if (g_tv_open) near_ = 1;
-            tv_want(t->tv_sid, g_tv_vol * near_, g_tv_vol > 0 ? 1.0f - 0.75f * near_ : 1.0f);
+            /* (2026-12-15, owner: "up to 100 persons") the stream is fetched only while the giant screen is in view (or 4 s after it
+             * left it: walking past its edge does not start it again): every viewer is one more copy out of the club's server */
+            ImVec2 c0 = dl->GetClipRectMin(), c1 = dl->GetClipRectMax();
+            static double seen_at = -100;
+            if (B1.x > c0.x && B0.x < c1.x && B1.y > c0.y && B0.y < c1.y) seen_at = now;
+            if (g_tv_open || now - seen_at < 4.0) tv_want(t->tv_sid, g_tv_vol * near_, g_tv_vol > 0 ? 1.0f - 0.75f * near_ : 1.0f);
             if (strcmp(g_tv_seen_sid, t->tv_sid)) {    /* (a new stream: once) */
                 snprintf(g_tv_seen_sid, sizeof g_tv_seen_sid, "%s", t->tv_sid);
                 char m[160]; snprintf(m, sizeof m, "%s is streaming: look at the big screen (A in front of the stage: full screen)", t->tv_name[0] ? t->tv_name : "A club streamer");

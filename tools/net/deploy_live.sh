@@ -15,7 +15,7 @@ VERSION="v1.22.1"
 SHA256="654fefeaefacec7af6b439ab918cddef24189111a50a6df23ee29aa0c0c31d13"     # (mediamtx_v1.22.1_linux_amd64.tar.gz, its release's checksums.sha256)
 STATUS_PORT="${STATUS_PORT:-8080}"
 PUBLIC_IP="${PUBLIC_IP:-}"
-MAX_READERS="${MAX_READERS:-20}"          # viewers of one stream at most (each one is the stream's bitrate of upload)
+MAX_READERS="${MAX_READERS:-100}"         # viewers of one stream at most (each one is the stream's bitrate of upload; 2026-12-15: 100, the Tournament Room's giant screen at 2500 kbps = 250 Mbps of the VM's 500)
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
 [ "$(uname -m)" = x86_64 ] || { echo "this script installs the x86_64 build of MediaMTX (this machine: $(uname -m))"; exit 1; }
 [[ "$STATUS_PORT" =~ ^[0-9]+$ && "$MAX_READERS" =~ ^[0-9]+$ ]] || { echo "STATUS_PORT and MAX_READERS must be numbers"; exit 1; }

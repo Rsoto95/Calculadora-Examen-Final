@@ -464,7 +464,7 @@ const TX = {
     ownSteps: "<li>Instala <b>OBS Studio 30 o más nuevo</b> (gratis: obsproject.com) y arma tu escena con la ventana del juego (Captura de juego o de ventana).</li>" +
       "<li>En OBS: <b>Ajustes &gt; Emisión</b>. En <b>Servicio</b> elige <b>WHIP</b>.</li>" +
       "<li>Copia el <b>Servidor</b> y el <b>Bearer Token</b> de abajo en esos dos campos y dale a <b>Aceptar</b>.</li>" +
-      "<li>En <b>Ajustes &gt; Salida</b> (modo Sencillo): <b>Tasa de bits de video 3000–4500 Kbps</b>. En <b>Ajustes &gt; Video</b>: resolución de salida <b>1280x720</b>, <b>60</b> (o 30) FPS.</li>" +
+      "<li>En <b>Ajustes &gt; Salida</b> (modo Avanzado): <b>Tasa de bits 2500 Kbps</b> e <b>Intervalo de fotogramas clave 1 s</b>. En <b>Ajustes &gt; Video</b>: resolución de salida <b>1280x720</b>, <b>30</b> FPS. (Cada persona que te ve descarga su propia copia: así caben 100 en el Tournament Room.)</li>" +
       "<li>Dale a <b>Iniciar transmisión</b>. Tu partida aparece arriba en esta página en unos segundos.</li>",
     watching: n => n === 1 ? "1 viendo" : n + " viendo", full: "Pantalla completa", exitFull: "Salir", server: "Servidor", token: "Bearer Token", copy: "Copiar", copied: "Copiado",
     keyWarn: "El Bearer Token es secreto: con él cualquiera podría transmitir con tu nombre. Si se lo pasaste a alguien, dale a <b>Nueva clave</b> y pon la nueva en OBS.",
@@ -501,7 +501,7 @@ const TX = {
     ownSteps: "<li>Install <b>OBS Studio 30 or newer</b> (free: obsproject.com) and make your scene with the game's window (Game or Window Capture).</li>" +
       "<li>In OBS: <b>Settings &gt; Stream</b>. For <b>Service</b> choose <b>WHIP</b>.</li>" +
       "<li>Copy the <b>Server</b> and the <b>Bearer Token</b> below into those two fields and press <b>OK</b>.</li>" +
-      "<li>In <b>Settings &gt; Output</b> (Simple mode): <b>Video Bitrate 3000–4500 Kbps</b>. In <b>Settings &gt; Video</b>: output resolution <b>1280x720</b>, <b>60</b> (or 30) FPS.</li>" +
+      "<li>In <b>Settings &gt; Output</b> (Advanced mode): <b>Bitrate 2500 Kbps</b> and <b>Keyframe Interval 1 s</b>. In <b>Settings &gt; Video</b>: output resolution <b>1280x720</b>, <b>30</b> FPS. (Everyone watching downloads their own copy: this way 100 fit in the Tournament Room.)</li>" +
       "<li>Press <b>Start Streaming</b>. Your game shows up at the top of this page within seconds.</li>",
     watching: n => n === 1 ? "1 watching" : n + " watching", full: "Full screen", exitFull: "Close", server: "Server", token: "Bearer Token", copy: "Copy", copied: "Copied",
     keyWarn: "The Bearer Token is secret: with it anyone could stream under your name. If you gave it to someone, press <b>New key</b> and put the new one in OBS.",
