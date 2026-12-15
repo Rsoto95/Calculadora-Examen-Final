@@ -518,7 +518,7 @@ static void jk_bar_at(ImDrawList *dl, ImFont *f, float W, float H, float cx, flo
     } else snprintf(t, sizeof t, "Rocola: nothing plays. Choose a song!");
     char cut[200]; hs_fit(cut, sizeof cut, f, s, W * 0.34f, t);
     const char *k = "J: Rocola";
-    float w = s * 2.2f + hs_w(f, s, cut) + s * 1.2f + hs_w(f, s * 0.8f, k) + s;
+    float w = s * 2.2f + hs_w(f, s, cut) + s * 2.6f + hs_w(f, s * 0.8f, k) + s;      /* (a wider gap: "J: Rocola" touched the title) */
     ImVec2 p0(cx - w * 0.5f, y), p1(cx + w * 0.5f, y + s * 1.7f);
     ImVec2 mp = ImGui::GetIO().MousePos;
     int over = mp.x >= p0.x && mp.x <= p1.x && mp.y >= p0.y && mp.y <= p1.y;
