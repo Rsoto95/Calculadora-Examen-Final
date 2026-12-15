@@ -33,6 +33,7 @@ static void tv_screen_open(const char *why);            /* (2026-12-15) tv_scree
 static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back);
 static int tv_keys(uint64_t down);
 static float g_tv_vol = 0.8f; static int g_tv_lights = 1;
+static int g_jk_off;                                   /* (2026-12-15, owner: "una opcion en la rocola de apagarla para el mismo") the Rocola off for this player (hall_map.txt jkoff=) */
 static float g_jk_vol = 0.5f;                           /* (2026-12-15) the jukebox's volume (juke_screen.inc; hall_map.txt jkvol=) */
 static int jk_keys(uint64_t down);
 static void jk_open(const char *why);
@@ -164,7 +165,7 @@ static void hm_config_save(void) {
     char p[MAX_PATH + 64]; hm_dir_file(p, sizeof p, "hall_map.txt", "..\\config\\");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f));
+    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off);
     fclose(f);
 }
 static void hm_config_load(void) {
@@ -181,6 +182,7 @@ static void hm_config_load(void) {
         else if (!strncmp(line, "tvvol=", 6)) { int v = atoi(line + 6); g_tv_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
         else if (!strncmp(line, "tvlights=", 9)) g_tv_lights = atoi(line + 9) != 0;
         else if (!strncmp(line, "jkvol=", 6)) { int v = atoi(line + 6); g_jk_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
+        else if (!strncmp(line, "jkoff=", 6)) g_jk_off = atoi(line + 6) != 0;
         else if (!strncmp(line, "zoom=", 5)) { int v = atoi(line + 5); g_hm_zoom = v < 0 ? 0 : v > 6 ? 6 : v; }
     }
     fclose(f);
@@ -935,6 +937,14 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddRectFilled(ImVec2(p.x - w * 0.5f, p.y - s * 0.62f), ImVec2(p.x + w * 0.5f, p.y + s * 0.62f), c, s * 0.62f);
         dl->AddText(F, s, ImVec2(p.x - hs_w(F, s, t) * 0.5f, p.y - s * 0.52f), white, t);
         if (mine) dl->AddRect(ImVec2(p.x - w * 0.5f - 2, p.y - s * 0.62f - 2), ImVec2(p.x + w * 0.5f + 2, p.y + s * 0.62f + 2), gold, s * 0.62f, 0, 2.0f);
+        if (room == 0 && live) {                        /* (2026-12-15, owner: "un indicador de que estan peleando actualmente y el espectador espectando") */
+            char lt[32]; if (st->wn_known && st->nwatch > 0) snprintf(lt, sizeof lt, "LIVE  %d watching", st->nwatch); else snprintf(lt, sizeof lt, "LIVE");
+            float ls = 3.2f * z; if (ls < H * 0.015f) ls = H * 0.015f;
+            float lw = hs_w(F, ls, lt) + ls, lx = p.x + w * 0.5f + ls * 0.3f;
+            dl->AddRectFilled(ImVec2(lx, p.y - ls * 0.62f), ImVec2(lx + lw, p.y + ls * 0.62f), IM_COL32(20, 8, 12, 225), ls * 0.62f);
+            dl->AddCircleFilled(ImVec2(lx + ls * 0.55f, p.y), ls * 0.22f, hs_alpha(IM_COL32(255, 60, 70, 255), 0.5f + 0.5f * hs_pulse(2)), 10);
+            dl->AddText(F, ls, ImVec2(lx + ls * 0.9f, p.y - ls * 0.52f), IM_COL32(255, 220, 225, 255), lt);
+        }
         if (room == 1) {                                /* (the Tournament Room: YOUR SET over this player's station, bobbing) */
             if (mine && g_hm_tsit != n) {
                 const char *ys = "YOUR SET"; float ss = 3.6f * z, yw = hs_w(F, ss, ys) + ss, yy = p.y - s * 1.9f - 2 * z * hs_pulse(3);
@@ -1066,6 +1076,24 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         x0 += is + ig;
         if (es > 0) draw_emblem(dl, ImVec2(x0 + es * 0.45f, top - ns * 0.5f), es, m->rank);
         dl->AddText(f, ns, ImVec2(x0 + es, top - ns * 1.05f), m->ip == h.me ? gold : white, nm);
+        if (room == 0 && !e.rdy) {                      /* (2026-12-15, owner) FIGHTING over the two of a match being played, WATCHING over its spectators */
+            const NetHallStation *ps = m->station >= 1 ? hall_slot(&h, m->station) : NULL;
+            int fighting = 0, watching = 0;
+            for (int s_ = 0; s_ < h.nstations; s_++) {
+                const NetHallStation *st = &h.stations[s_];
+                if (!st->playing) continue;
+                if (st->p1 == m->ip || st->p2 == m->ip) fighting = 1;
+                else for (int k = 0; k < st->nq && k < 6; k++) if (st->q[k] == m->ip) watching = 1;
+            }
+            if (!fighting && !watching && ps && ps->playing && m->state == NET_HP_QUEUED) watching = 1;      /* (past the 6 the line lists) */
+            if (fighting || watching) {
+                const char *tt_ = fighting ? "FIGHTING" : "WATCHING"; float rs = ns * 0.95f, rw = hs_w(F, rs, tt_) + rs, ry = top - ns * 1.75f - rs * 0.65f;
+                ImU32 bg = fighting ? IM_COL32(210, 40, 55, 240) : IM_COL32(40, 110, 210, 235);
+                if (fighting) ry -= z * hs_pulse(3);
+                dl->AddRectFilled(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), bg, rs * 0.65f);
+                dl->AddText(F, rs, ImVec2(feet.x - hs_w(F, rs, tt_) * 0.5f, ry - rs * 0.55f), IM_COL32(255, 255, 255, 255), tt_);
+            }
+        }
         if (e.rdy) {                                    /* (2026-12-15, owner: "seated people must show Ready when they press start") */
             const char *rt = "READY"; float rs = ns * 1.1f, rw = hs_w(F, rs, rt) + rs, ry = top - ns * 1.75f - rs * 0.65f - z * hs_pulse(3);
             dl->AddRectFilled(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), IM_COL32(40, 200, 90, 245), rs * 0.65f);

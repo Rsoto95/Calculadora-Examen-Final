@@ -5774,6 +5774,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     if (!g_open) InterlockedExchange(&g_text_want, 0);      /* the window thread turns SDL's text input off (g_ct_on keeps it on) */
 #endif
     NetLadder score_ld;
+    jk_spec_frame(); MFS("juke_spec");                  /* (2026-12-15) a spectator hears the Rocola (before the overlay's frame is skipped) */
 #ifdef _WIN32
     /* (2026-12-06, Chino) the full-screen pages draw by themselves: the Tournament screen was skipped here (a black screen) for
      * a player in no Ranked Room, whose hall HUD did not keep the frame on */

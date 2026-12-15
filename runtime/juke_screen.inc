@@ -395,7 +395,22 @@ static int jk_ambient(int hm_room, uint64_t *id, double *start) {
 }
 /* ---- every frame of the room's screen */
 static void jk_search_start(void);
+static ULONGLONG g_jk_frame_t;                           /* (GetTickCount64) the room's screen last called jk_frame */
+extern "C" int rbn_spectating(void);                    /* (net_session.c) this game watches a fight */
+/* (2026-12-15, owner: "los espectadores si deberian de poder escuchar las rolas") every frame: a fight this game watches
+   (a spectator, not a player) keeps the Rocola's song of now playing (in place of the stage's music, as in the room),
+   unless the player turned the Rocola off for itself */
+static void jk_spec_frame(void) {
+    if (GetTickCount64() - g_jk_frame_t < 200) return;      /* (the room's screen is up: jk_frame does it) */
+    if (g_jk_off || !dm_fight_on() || !rbn_spectating() || !net_hall_member()) return;
+    static int said;
+    if (!net_juke_state(&g_jk) || !g_jk.playing) return;
+    g_jk_known = 1;
+    if (!said) { said = 1; printf("menu: jukebox: plays while this game watches a fight%c", 10); fflush(stdout); }
+    juke_frame(1, g_jk.now.kind, g_jk.now.id, g_jk.rx_s - g_jk.elapsed_ms / 1000.0, g_jk_vol);
+}
 static void jk_frame(const NetHall *h) {
+    g_jk_frame_t = GetTickCount64();
     {   static int st = -1; static double t0;          /* (test only) SSBU_JUKE_SEARCH_TEST=<text>: 20 s in the room, the Rocola opens on
                                                            SMASH SONGS, its search starts and <text> is typed into it, one key at a time */
         static const char *txt;
@@ -414,7 +429,7 @@ static void jk_frame(const NetHall *h) {
     int kind = -1; uint64_t id = 0; double start = 0;
     if (g_jk_known && g_jk.playing) { kind = g_jk.now.kind; id = g_jk.now.id; start = g_jk.rx_s - g_jk.elapsed_ms / 1000.0; }
     if (room == 2 && g_hm_room >= HM_TOWN && jk_ambient(g_hm_room, &id, &start)) juke_frame(1, 0, id, start, g_jk_vol);      /* (Smash Town, the Coliseo: their own music) */
-    else juke_frame(room, room == 1 ? kind : -1, id, start, g_jk_vol);
+    else juke_frame(room, room == 1 && !g_jk_off ? kind : -1, id, start, g_jk_vol);      /* (the Rocola off for this player: nothing plays here) */
     static int broke_was;
     if (g_jk_known && g_jk.broke && !broke_was) hs_toast("You need 1 SotoCoin to put a song in the queue", IM_COL32(255, 120, 90, 255));
     broke_was = g_jk_known && g_jk.broke;
@@ -497,6 +512,12 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
     if (down & BIT(B_ZR)) v += 0.1f;
     if (v < 0) v = 0; if (v > 1) v = 1;
     if (v != g_jk_vol) { g_jk_vol = v; hm_config_save(); }
+    if (down & BIT(B_PLUS)) {                           /* (2026-12-15, owner) the Rocola off / on for this player only */
+        g_jk_off = !g_jk_off; hm_config_save();
+        printf("menu: jukebox: %s for this player\n", g_jk_off ? "off" : "on"); fflush(stdout);
+        hs_toast(g_jk_off ? "Rocola OFF for you: the others still hear it" : "Rocola ON", IM_COL32(200, 200, 255, 255));
+        return 1;
+    }
     if (down & BIT(B_Y)) {
         if (!g_jk_known || !g_jk.playing) hs_toast("Nothing plays right now", IM_COL32(255, 200, 90, 255));
         else { net_juke_op(NET_JUKE_SKIP, 0, 0, ""); hs_toast(g_jk.admin || g_jk.mine_now ? "Song skipped" : "You voted to skip this song", IM_COL32(200, 200, 255, 255)); }
@@ -590,7 +611,9 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     char t[256], name[160], cut[200];
     /* the title, the volume */
     hs_text_outline(dl, F, H * 0.055f, ImVec2(W * 0.035f, H * 0.03f), white, IM_COL32(120, 0, 90, 255), "ROCOLA");
-    if (g_jk_coins >= 0) snprintf(t, sizeof t, "SotoCoins: %d     Volume %d%%", g_jk_coins, (int)(g_jk_vol * 100 + 0.5f));
+    if (g_jk_off && g_jk_coins >= 0) snprintf(t, sizeof t, "SotoCoins: %d     MUSIC OFF (only for you)", g_jk_coins);
+    else if (g_jk_off) snprintf(t, sizeof t, "MUSIC OFF (only for you)");
+    else if (g_jk_coins >= 0) snprintf(t, sizeof t, "SotoCoins: %d     Volume %d%%", g_jk_coins, (int)(g_jk_vol * 100 + 0.5f));
     else snprintf(t, sizeof t, "Volume %d%%", (int)(g_jk_vol * 100 + 0.5f));
     dl->AddText(f, s * 0.85f, ImVec2(W * 0.965f - hs_w(f, s * 0.85f, t), H * 0.045f), dim, t);
     /* the song playing, always on top */
@@ -786,6 +809,7 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     else { hs_button(dl, f, bs, &bx, by, "A", qa); hs_button(dl, f, bs, &bx, by, "X", "Search"); }
     hs_button(dl, f, bs, &bx, by, "Y", g_jk.admin || g_jk.mine_now ? "Skip the song" : "Vote to skip");
     hs_button(dl, f, bs, &bx, by, "ZL/ZR", "Volume");
+    hs_button(dl, f, bs, &bx, by, "+", g_jk_off ? "Music on" : "Music off (only for me)");
     if (tab == JK_NOW && g_jk.admin && g_jk.playing && g_jk.now.kind == 1) hs_button(dl, f, bs, &bx, by, "-", "Remove this club song");
     hs_button(dl, f, bs, &bx, by, "B", g_jk_q[0] ? "Clear the search" : "Back");
 }
