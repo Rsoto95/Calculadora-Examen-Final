@@ -16,6 +16,9 @@ LATAM = frozenset("MX GT BZ SV HN NI CR PA CU DO HT PR CO VE EC PE BO CL AR UY P
 COUNTRY_FILE = "dbip-country-lite.csv.gz"
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 BLOCK_FILES = ("vpn-v4.txt", "vpn-v6.txt", "datacenter-v4.txt", "datacenter-v6.txt")
+# (2026-12-15, owner: a friend in Norway) countries let in besides Latin America: one two-letter code a line (# comments),
+# read with the other files (within the hour; at once when alta starts). An invitation is still needed and VPNs still stop.
+ALLOW_FILE = "allow_countries.txt"
 
 
 def _ip(s):
@@ -50,6 +53,7 @@ class Geo:
         self.country = {4: Ranges(), 6: Ranges()}
         self.block = {4: Ranges(), 6: Ranges()}
         self.ready = False
+        self.allowed = LATAM
         self.reload()
         threading.Thread(target=self._keep_fresh, daemon=True).start()
 
@@ -64,7 +68,7 @@ class Geo:
 
     def _stamp(self):
         out = []
-        for f in (COUNTRY_FILE,) + BLOCK_FILES:
+        for f in (COUNTRY_FILE,) + BLOCK_FILES + (ALLOW_FILE,):
             try:
                 out.append(os.path.getmtime(os.path.join(self.dir, f)))
             except OSError:
@@ -75,6 +79,16 @@ class Geo:
         st = self._stamp()
         if st == self.stamp:
             return
+        extra = set()
+        try:
+            with open(os.path.join(self.dir, ALLOW_FILE), encoding="utf-8") as f:
+                for ln in f:
+                    ln = ln.split("#")[0].strip().upper()
+                    if len(ln) == 2 and ln.isalpha():
+                        extra.add(ln)
+        except OSError:
+            pass
+        allowed = LATAM | frozenset(extra)
         country = {4: Ranges(), 6: Ranges()}
         nrows = 0
         try:        # (DB-IP's file is sorted: IPv4 then IPv6. Only "which Latin American country, or none" is kept: few ranges)
@@ -86,7 +100,7 @@ class Geo:
                         except ValueError:
                             continue
                         c = r[2].strip().upper()
-                        country[a.version].add(int(a), int(b), c if c in LATAM else "--")
+                        country[a.version].add(int(a), int(b), c if c in allowed else "--")
                         nrows += 1
         except OSError:
             nrows = 0
@@ -109,10 +123,11 @@ class Geo:
         for v, a, b in nets:
             block[v].add(a, b, True)
         with self.lock:
-            self.country, self.block, self.stamp = country, block, st
+            self.country, self.block, self.stamp, self.allowed = country, block, st, allowed
             self.ready = nrows > 0
-        self.log("geo: %d country ranges, %d VPN / data centre ranges%s" % (
-            len(country[4].st) + len(country[6].st), len(block[4].st) + len(block[6].st), "" if nrows else " (NO COUNTRY DATA: everyone passes)"))
+        self.log("geo: %d country ranges, %d VPN / data centre ranges%s%s" % (
+            len(country[4].st) + len(country[6].st), len(block[4].st) + len(block[6].st), "" if nrows else " (NO COUNTRY DATA: everyone passes)",
+            "; also let in: " + " ".join(sorted(extra)) if extra else ""))
 
     def check(self, addr):
         """(ok, country, why): why is '' when ok, else 'country' or 'vpn'"""
@@ -127,7 +142,7 @@ class Geo:
                 return True, "?", ""
             c = self.country[a.version].find(int(a)) or "?"          # ("--": a country outside Latin America)
             vpn = bool(self.block[a.version].find(int(a)))
-        if c not in LATAM:
+        if c not in self.allowed:
             return False, c, "country"
         if vpn:
             return False, c, "vpn"
