@@ -250,6 +250,7 @@ static void hm_send(const NetHall *h, int force) {     /* this player's walker, 
     (void)h;
     ULONGLONG now = GetTickCount64();
     int look = (g_hm_dir & 3) | (g_hm_walking ? 4 : 0) | (g_hm_room ? 8 : 0) | (g_hm_tsit ? 16 : 0), x = (int)g_hm_x, y = (int)g_hm_y;
+    if (g_hm_tsit && hm_tour()->ready_me > 0) look |= 32;      /* (2026-12-15, lobby 3.7) seated and ready (pressed +): READY over it */
     int changed = x != g_hm_sent_x || y != g_hm_sent_y || look != g_hm_sent_look || g_hm_avatar != g_hm_sent_av || g_hm_code != g_hm_sent_code;
     if (!force && !(changed && now - g_hm_sent_t >= 125) && now - g_hm_sent_t < 1000) return;
     net_hall_walk_send(x, y, look, g_hm_avatar < 0 ? 0 : g_hm_avatar, g_hm_code);
@@ -594,7 +595,7 @@ static void hm_sprite(ImDrawList *dl, int tex, int tw, int th, int av, int dir, 
     dl->AddImage((ImTextureID)(intptr_t)tex, p0, p1, ImVec2(u0, v0), ImVec2(u1, v1), tint);
 }
 static void hm_parts_tex(void) { g_hp_tex.tex = g_hp.n > 0 ? hall_art(ART_OURS, "hall_parts", &g_hp_tex.w, &g_hp_tex.h) : 0; }
-struct HmEnt { float x, y; int av, dir, walk, sit; uint32_t ip, code; };
+struct HmEnt { float x, y; int av, dir, walk, sit, rdy; uint32_t ip, code, chara; };      /* (2026-12-15) rdy: READY over it; chara: its fighter's stock icon */
 static void hm_draw_intro(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H);
 static void hm_draw_picker(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, int ctex, int cw, int ch);
 /* the map in the rectangle v0..v1 of the hall's screen */
@@ -641,7 +642,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     int crowd = 0;
     for (int i = 0; i < h.nmembers; i++) {
         const NetHallMember *m = &h.members[i];
-        HmEnt e; memset(&e, 0, sizeof e); e.ip = m->ip; e.dir = 3;
+        HmEnt e; memset(&e, 0, sizeof e); e.ip = m->ip; e.dir = 3; e.chara = m->chara;
         e.av = m->ip == h.me ? g_hm_avatar : hm_avatar_of(m->ip);
         if (m->ip == h.me) e.code = g_hm_code;
         int placed = 0, elsewhere = 0;
@@ -650,8 +651,8 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             const NetHallStation *st = &h.stations[s];
             if (st->number < 1 || st->number > HM_STATIONS || !g_hm.st[st->number].on) continue;
             const auto &ms = g_hm.st[st->number];
-            if (st->p1 == m->ip) { e.x = (float)ms.s1x; e.y = (float)ms.s1y; e.sit = 1; e.dir = 1; placed = 1; }
-            else if (st->p2 == m->ip) { e.x = (float)ms.s2x; e.y = (float)ms.s2y; e.sit = 1; e.dir = 1; placed = 1; }
+            if (st->p1 == m->ip) { e.x = (float)ms.s1x; e.y = (float)ms.s1y; e.sit = 1; e.dir = 1; placed = 1; e.rdy = st->fl_known && (st->fl[0] & 1) && !st->playing; if (!e.chara) e.chara = st->ch[0]; }
+            else if (st->p2 == m->ip) { e.x = (float)ms.s2x; e.y = (float)ms.s2y; e.sit = 1; e.dir = 1; placed = 1; e.rdy = st->fl_known && (st->fl[1] & 1) && !st->playing; if (!e.chara) e.chara = st->ch[1]; }
             else for (int k = 0; k < st->nq && k < 6; k++) if (st->q[k] == m->ip) {      /* the bench: 4 seats, the rest stand behind it */
                 if (k < 4) { e.x = (float)ms.bx0 + 8 + 16 * k; e.y = (float)ms.by - 1; e.sit = 1; e.dir = 1; }
                 else { e.x = (float)ms.bx0 + 16 + 24 * (k - 4); e.y = (float)ms.by + 22; e.dir = 1; }
@@ -661,10 +662,10 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         if (!placed && room == 0 && (m->state == NET_HP_QUEUED) && h.sp_known && m->ip == h.me && h.sp_station >= 1 && h.sp_station <= HM_STATIONS && g_hm.st[h.sp_station].on) {
             const auto &ms = g_hm.st[h.sp_station]; e.x = (float)ms.bx1 + 10; e.y = (float)ms.by + 22; e.dir = 1; placed = 1;      /* (past the 6 the line lists) */
         }
-        if (!placed && m->ip == h.me) { e.x = g_hm_x; e.y = g_hm_y; e.dir = g_hm_tsit ? 1 : g_hm_dir; e.walk = g_hm_walking; e.sit = g_hm_tsit != 0; placed = 1; }
+        if (!placed && m->ip == h.me) { e.x = g_hm_x; e.y = g_hm_y; e.dir = g_hm_tsit ? 1 : g_hm_dir; e.walk = g_hm_walking; e.sit = g_hm_tsit != 0; placed = 1; if (g_hm_tsit && hm_tour()->ready_me > 0) e.rdy = 1; }
         if (!placed) for (int j = 0; j < g_hm_nshow; j++) if (g_hm_show[j].ip == m->ip) {
             e.x = g_hm_show[j].x; e.y = g_hm_show[j].y; e.dir = g_hm_show[j].look & 3; e.walk = (g_hm_show[j].look & 4) != 0; e.av = g_hm_show[j].av; e.code = g_hm_show[j].code;
-            if (g_hm_show[j].look & 16) { e.sit = 1; e.dir = 1; e.walk = 0; }
+            if (g_hm_show[j].look & 16) { e.sit = 1; e.dir = 1; e.walk = 0; if (g_hm_show[j].look & 32) e.rdy = 1; }
             placed = 1; }
         if (!placed && (room == 1 || elsewhere)) continue;      /* (the Tournament Room: only who walks in it) */
         if (!placed) {                                  /* (the list, an older game, a game with its screen closed): at the door */
@@ -758,11 +759,23 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         float top = feet.y - (e.sit ? 25 : 33) * z, ns = 2.9f * z;
         if (ns < H * 0.019f) ns = H * 0.019f;
         char nm[48]; hs_fit(nm, sizeof nm, f, ns, 60 * z, m->name);
+        /* (2026-12-15, owner: "nobody knows which fighter someone uses: the small stock icon beside the name") */
+        const char *fid = m->ip == h.me ? net_hall_pick() : hs_fighter_of_crc(e.chara);
+        int sw_ = 0, sh_ = 0, stex = fid && fid[0] ? hall_art(ART_STOCK, fid, &sw_, &sh_) : 0;
+        float is = stex ? ns * 1.35f : 0, ig = stex ? ns * 0.25f : 0;
         float nw = hs_w(f, ns, nm), es = m->rank > NET_RANK_NONE ? ns * 1.25f : 0;
-        float x0 = feet.x - (nw + es) * 0.5f;
-        dl->AddRectFilled(ImVec2(x0 - ns * 0.3f, top - ns * 1.1f), ImVec2(x0 + nw + es + ns * 0.3f, top + ns * 0.1f), IM_COL32(0, 0, 0, 120), ns * 0.4f);
+        float x0 = feet.x - (nw + es + is + ig) * 0.5f;
+        dl->AddRectFilled(ImVec2(x0 - ns * 0.3f, top - ns * 1.1f), ImVec2(x0 + nw + es + is + ig + ns * 0.3f, top + ns * 0.1f), IM_COL32(0, 0, 0, 120), ns * 0.4f);
+        if (stex) dl->AddImage((ImTextureID)(intptr_t)stex, ImVec2(x0, top - ns * 0.5f - is * 0.5f), ImVec2(x0 + is, top - ns * 0.5f + is * 0.5f));
+        x0 += is + ig;
         if (es > 0) draw_emblem(dl, ImVec2(x0 + es * 0.45f, top - ns * 0.5f), es, m->rank);
         dl->AddText(f, ns, ImVec2(x0 + es, top - ns * 1.05f), m->ip == h.me ? gold : white, nm);
+        if (e.rdy) {                                    /* (2026-12-15, owner: "seated people must show Ready when they press start") */
+            const char *rt = "READY"; float rs = ns * 1.1f, rw = hs_w(F, rs, rt) + rs, ry = top - ns * 1.75f - rs * 0.65f - z * hs_pulse(3);
+            dl->AddRectFilled(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), IM_COL32(40, 200, 90, 245), rs * 0.65f);
+            dl->AddRect(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), IM_COL32(220, 255, 230, 255), rs * 0.65f, 0, 1.5f);
+            dl->AddText(F, rs, ImVec2(feet.x - hs_w(F, rs, rt) * 0.5f, ry - rs * 0.55f), white, rt);
+        }
         if (m->ip == h.me && !e.sit) {
             float a = top - ns * 1.6f - 2 * z * hs_pulse(4);
             dl->AddTriangleFilled(ImVec2(feet.x - 3 * z, a - 3 * z), ImVec2(feet.x + 3 * z, a - 3 * z), ImVec2(feet.x, a), gold);

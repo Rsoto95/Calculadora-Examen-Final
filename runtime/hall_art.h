@@ -15,6 +15,8 @@ enum {
                          * media/, copied there by setup.py / run.py): the owner's logo (sotosmash_logo) */
     ART_SKIN = 4,       /* (2026-12-10, shop) a skin's picture: <exe folder>\skins\thumbs\<id>.jpg (net_shop.inc; Windows' WIC decodes it;
                          * ask only once the file is there: net_skin_thumb) */
+    ART_STOCK = 5,      /* (2026-12-15, owner: "nobody knows which fighter someone uses") a fighter's stock icon (chara_2):
+                         * beside its name on the room's map */
     ART_KINDS
 };
 /* the texture id to draw (>= 2) once the picture is uploaded; 0 = not yet (asked for now) or none. Render thread. */

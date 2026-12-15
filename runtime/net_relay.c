@@ -2614,6 +2614,10 @@ static void hall_roster(const uint8_t *p, int n) {     /* (client thread) */
         NetHallMember *m = &g_ro_stage[at];
         m->ip = g32(p + o); hall_name(m->name, p + o + 4); m->state = p[o + 36]; m->station = p[o + 37]; m->rank = p[o + 38]; m->rating = g16(p + o + 39);
     }
+    {   int o = 4 + 41 * k;                                 /* (lobby 3.7) "FC": each one's fighter, in the same order */
+        if (o + 2 <= n && p[o] == 'F' && p[o + 1] == 'C')
+            for (int i = 0; i < k && o + 2 + 4 * i + 4 <= n; i++) { int at = page * 30 + i; if (at < g_ro_stage_n) g_ro_stage[at].chara = g32(p + o + 2 + 4 * i); }
+    }
     g_ro_mask |= 1 << page;
     if (g_ro_mask != (1 << pages) - 1) return;
     AcquireSRWLockExclusive(&g_hall_lock);

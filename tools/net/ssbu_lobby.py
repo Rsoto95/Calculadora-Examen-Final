@@ -240,7 +240,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.6"
+LOBBY_VERSION = "3.7"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -279,7 +279,7 @@ CHAT_EVERY = 2.0                             # 3.4: s between two messages of on
 # 3.6 (2026-12-14, owner: "the Ranked Room as a map where everyone walks, as in Gather"; plan in the walk-room branch):
 # HALL_POS game -> lobby: cookie u64, x u16, y u16 (the walker's feet, in the map's pixels), look u8 (bits 0-1 the
 # direction: 0 right, 1 up, 2 left, 3 down; bit 2 walking; bit 3 in the Tournament Room (the second map; owner, same day:
-# "the tournaments in a room of their own with about 15 setups"); bit 4 seated (at its tournament set's station); 0xFF: off
+# "the tournaments in a room of their own with about 15 setups"); bit 4 seated (at its tournament set's station); bit 5 (3.7) ready there (pressed +); 0xFF: off
 # the map, its game shows the list), avatar u8 (a premade look), code u32 (owner, same day: "the character generator, to
 # customize your character": the parts chosen, 0 = the premade look; the games read it, the lobby only passes it on). Only a
 # game with the map open sends it (about 8 a second walking, 1 a second still). HALL_WALK lobby -> game, only to the members
@@ -3496,10 +3496,13 @@ class Lobby(TourneyMixin):
 
     def hall_roster_send(self, h, now):
         """2.5: HALL_ROSTER to every member: the whole hall, HALL_ROSTER_PAGE members a packet: page u8, pages u8, members u8,
-        n u8, then n x {address u32, name[32], state u8, station u8, rank u8 (ladder.py code, 0 none), rating u16 (0 none)}"""
+        n u8, then n x {address u32, name[32], state u8, station u8, rank u8 (ladder.py code, 0 none), rating u16 (0 none)};
+        3.7 (2026-12-15, owner: "nobody knows which fighter someone uses"): then "FC" + n x u32, each one's fighter (CRC-32 of
+        "ui_chara_<name>", 0 none): its stock icon beside its name on the map (older games stop reading after the rows)"""
         h.roster_dirty, h.roster_at = False, now
-        rows = []
+        rows, fcs = [], []
         for x in h.members:
+            fcs.append(struct.pack(">I", (x.hall_chara or 0) & 0xffffffff))
             rk = self.rank_of(x)
             row = self.ladder.player(x.ladder_id) if self.ladder is not None and x.ladder_id is not None else None
             rating = max(0, min(int(round(row[1])), 65535)) if row is not None else 0
@@ -3508,7 +3511,8 @@ class Lobby(TourneyMixin):
             rows.append(struct.pack(">I", x.ip) + name + bytes((h.state_of(x), st.n if st is not None else 0, rk & 255)) + struct.pack(">H", rating))
         pages = max(1, (len(rows) + HALL_ROSTER_PAGE - 1) // HALL_ROSTER_PAGE)
         outs = [hdr(HALL_ROSTER) + bytes((k, pages, min(len(rows), 255), len(rows[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE])))
-                + b"".join(rows[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE]) for k in range(pages)]
+                + b"".join(rows[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE])
+                + b"FC" + b"".join(fcs[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE]) for k in range(pages)]
         for c in h.members:
             for out in outs:
                 self.send(out, c.at)
@@ -3716,7 +3720,7 @@ class Lobby(TourneyMixin):
         if h is None or now - c.walk_at < WALK_GAP:
             return                                      # (not in the room; faster than a game sends: dropped)
         x, y, look, av, code = struct.unpack_from(">HHBBI", p, 12)
-        if look != 0xFF and (x >= WALK_MOST_XY or y >= WALK_MOST_XY or look & 0xE0):
+        if look != 0xFF and (x >= WALK_MOST_XY or y >= WALK_MOST_XY or look & 0xC0):
             return
         first = not c.walk_view and look != 0xFF
         c.walk_ok, c.walk_view, c.walk_at = True, look != 0xFF, now
@@ -3823,6 +3827,7 @@ class Lobby(TourneyMixin):
         changed = False
         if op == H_STAY and (arg or 0) != c.hall_chara:  # 2.8: its fighter (shown on its station to everyone)
             c.hall_chara, changed = arg or 0, True
+            h.roster_dirty = True                       # 3.7: and beside its name on the map (HALL_ROSTER's FC block)
         if op == H_CHALLENGE and o is not None and h.state_of(c) in (HP_FREE, HP_SEATED, HP_QUEUED) and h.state_of(o) in (HP_FREE, HP_SEATED, HP_QUEUED):
             if o.hall_to is c:                      # (each challenged the other: that is a yes)
                 op = H_ACCEPT

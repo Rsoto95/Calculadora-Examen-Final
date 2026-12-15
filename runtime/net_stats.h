@@ -287,7 +287,7 @@ enum { NET_HALL_LEAVE = 0, NET_HALL_ENTER = 1, NET_HALL_LOOK = 2 /* (2.1) the op
        NET_HALL_QUEUE, NET_HALL_UNQUEUE /* (2026-12-04, lobby 2.2) in line at the station `argument` / out of the line */,
        NET_HALL_BACK /* (2026-12-04, lobby 2.3) this game is back in the hall after its match (its results over): the station's next match waits for everyone */ };
 #define NET_HALL_STATIONS 30                    /* (2026-12-05, owner, lobby 2.4) stations of the one Custom Room */
-typedef struct { uint32_t ip; char name[33]; int state, station; int rank, rating; } NetHallMember;      /* (lobby 2.5) rank: NET_RANK_* (0 none), rating (0 none) */
+typedef struct { uint32_t ip; char name[33]; int state, station; int rank, rating; uint32_t chara; } NetHallMember;      /* (lobby 3.7) chara: its fighter, CRC-32 of "ui_chara_<id>" (0 not known) */      /* (lobby 2.5) rank: NET_RANK_* (0 none), rating (0 none) */
 #define NET_HALL_MEMBERS 100                    /* (2026-12-05, lobby 2.5) the whole room (HALL_ROSTER) */
 typedef struct { int number, playing; uint32_t p1, p2; int w1, w2; int nq; uint32_t q[6];
                  int fl[2]; uint8_t qf[6]; int fl_known, left; uint32_t ch[2]; int wmask, wa_known, nwatch, wn_known; } NetHallStation;      /* (lobby 3.1) nwatch: all its watchers (q holds the first 6 of the line only) */      /* (lobby 3.0) wmask: bit k = q[k] only watches; wa_known: the lobby sends it */

@@ -619,6 +619,25 @@ def run_walk(lob):
     walk_pos(a, 130, 200, 8 | 16 | 1, 4, 0x80123456)  # (the Tournament Room, seated, a character of parts)
     w = walks(b, 0.5)
     check("walk: the room / seated bits and the parts code go through", w.get(a.ip) == (130, 200, 25, 4, 0x80123456), w)
+    time.sleep(0.05)
+    walk_pos(a, 130, 200, 8 | 16 | 32 | 1, 4, 0x80123456)      # 3.7: seated and ready (pressed +)
+    w = walks(b, 0.5)
+    check("walk: the ready bit goes through (3.7)", w.get(a.ip, (0, 0, 0))[2] == 57, w)
+    # 3.7: each member's fighter at the end of HALL_ROSTER's page ("FC")
+    a.hall(L.H_STAY, 0x1234abcd)
+    deadline, got = time.time() + 3.5, None
+    while time.time() < deadline and got is None:
+        try:
+            r = b.rx(L.HALL_ROSTER, 0.5)
+        except AssertionError:
+            continue
+        k = r[3]
+        o = 4 + 41 * k
+        if r[o:o + 2] == b"FC":
+            fc = {struct.unpack_from(">I", r, 4 + 41 * i)[0]: struct.unpack_from(">I", r, o + 2 + 4 * i)[0] for i in range(k)}
+            if fc.get(a.ip) == 0x1234abcd:
+                got = fc
+    check("roster: each member's fighter after the rows (FC, 3.7)", got is not None, got)
     walk_pos(a, 120, 200, 4 | 0, 4)
     walks(b, 0.3)
     walk_pos(a, 9000, 10, 3, 4)

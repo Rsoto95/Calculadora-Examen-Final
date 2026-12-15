@@ -115,7 +115,7 @@ static int art_load(Art *a) {
         char exe[MAX_PATH + 160]; DWORD m = GetModuleFileNameA(NULL, exe, MAX_PATH);
         while (m && exe[m - 1] != '\\' && exe[m - 1] != '/') m--;
         for (int k = 0; k < 4 && !d && m; k++) {      /* (wide: chara_7, head and body; else chara_6, the face) */
-            int c = a->kind == ART_WIDE ? (k < 2 ? 7 : 6) : 4;
+            int c = a->kind == ART_WIDE ? (k < 2 ? 7 : 6) : a->kind == ART_STOCK ? 2 : 4;
             if (a->kind != ART_WIDE && k >= 2) break;
             char pat[MAX_PATH + 160]; snprintf(pat, sizeof pat, "%.*sskins\\%ld\\ui\\%s\\chara\\chara_%d\\chara_%d_*.bntx", (int)m, exe, skin, dirs[k & 1], c, c);
             WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(pat, &fd);
@@ -139,7 +139,7 @@ static int art_load(Art *a) {
         const char *fid = k < 2 ? fighter_file(base) : alt;
         if (k >= 2 && !alt[0]) break;
         if (a->kind == ART_STAGE) snprintf(p, sizeof p, "ui/%s/stage/stage_2/stage_2_%s.bntx", dirs[k & 1], stage_file(a->id));
-        else { int c = a->kind == ART_WIDE ? (pass ? 6 : 7) : 4; snprintf(p, sizeof p, "ui/%s/chara/chara_%d/chara_%d_%s_%02d.bntx", dirs[k & 1], c, c, fid, col); }
+        else { int c = a->kind == ART_WIDE ? (pass ? 6 : 7) : a->kind == ART_STOCK ? 2 : 4; snprintf(p, sizeof p, "ui/%s/chara/chara_%d/chara_%d_%s_%02d.bntx", dirs[k & 1], c, c, fid, col); }
         if (!arc_read(p, &d, &n)) d = NULL;
     }
     if (!d) return 0;
@@ -149,6 +149,7 @@ static int art_load(Art *a) {
     if (!ok) return 0;
     if (a->kind == ART_WIDE) px = rgba_shrink(px, &w, &h, 456, 304);      /* (2026-12-10: chara_7 kept whole, 454x300) */
     else if (a->kind == ART_STAGE) px = rgba_shrink(px, &w, &h, 384, 192);
+    else if (a->kind == ART_STOCK) px = rgba_shrink(px, &w, &h, 64, 64);
     else px = rgba_shrink(px, &w, &h, 162, 162);
     a->rgba = px; a->w = w; a->h = h;
     return 1;
