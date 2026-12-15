@@ -32,7 +32,20 @@ extern "C" int menu_tourney_open(void);                 /* tourney_screen.inc */
 static void tv_screen_open(const char *why);            /* (2026-12-15) tv_screen.inc: the stream on the whole screen */
 static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back);
 static int tv_keys(uint64_t down);
-static float g_tv_vol = 0.8f; static int g_tv_lights = 1;   /* (2026-12-15) the stream's volume, the stage's moving lights (hall_map.txt) */
+static float g_tv_vol = 0.8f; static int g_tv_lights = 1;
+/* (2026-12-15, owner: "zoom in y zoom out a las salas para que podas ver todo el panorama"; "para ver bien la pantalla tenes que
+ * estar muy cerca") the map's zoom: level 0 = the whole room, 3 = as before, 6 = closest. R stick click / + / the wheel up: in;
+ * L stick click / - / the wheel down: out (hall_map.txt zoom=) */
+static int g_hm_zoom = 3;
+static void hm_config_save(void);
+static const float k_hm_zoom[7] = {0.0f, 0.65f, 0.8f, 1.0f, 1.3f, 1.7f, 2.2f};      /* (0: fit the room) */
+static double g_hm_zoom_t = -100;                       /* when it last changed (its level shown a moment) */
+static void hm_zoom_step(int d, const char *why) {
+    int z = g_hm_zoom + d; if (z < 0) z = 0; if (z > 6) z = 6;
+    if (z == g_hm_zoom) return;
+    g_hm_zoom = z; g_hm_zoom_t = ImGui::GetTime(); hm_config_save();
+    printf("menu: hall map: zoom %d (%s)\n", z, why); fflush(stdout);
+}   /* (2026-12-15) the stream's volume, the stage's moving lights (hall_map.txt) */
 
 enum { HM_STATIONS = 30, HM_PLACES = 16, HM_SEEN = 128 };
 enum { HM_NONE = 0, HM_SEAT, HM_BENCH, HM_PLACE, HM_PLAYER };
@@ -94,7 +107,7 @@ static void hm_config_save(void) {
     char p[MAX_PATH + 64]; hm_dir_file(p, sizeof p, "hall_map.txt", "..\\config\\");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights);
+    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom);
     fclose(f);
 }
 static void hm_config_load(void) {
@@ -110,6 +123,7 @@ static void hm_config_load(void) {
         else if (!strncmp(line, "code=", 5)) g_hm_code = (uint32_t)strtoul(line + 5, NULL, 10);
         else if (!strncmp(line, "tvvol=", 6)) { int v = atoi(line + 6); g_tv_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
         else if (!strncmp(line, "tvlights=", 9)) g_tv_lights = atoi(line + 9) != 0;
+        else if (!strncmp(line, "zoom=", 5)) { int v = atoi(line + 5); g_hm_zoom = v < 0 ? 0 : v > 6 ? 6 : v; }
     }
     fclose(f);
 }
@@ -504,6 +518,12 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
     g_hm_walking = 0; g_hm_tick_t = GetTickCount64();
     uint64_t used = 0;
     hm_door_step();
+    if (down & BIT(B_RS)) { hm_zoom_step(1, "R stick"); used |= BIT(B_RS); }      /* (2026-12-15) the zoom */
+    if (down & BIT(B_LS)) { hm_zoom_step(-1, "L stick"); used |= BIT(B_LS); }
+    if (!g_menu_kb_typing()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false)) hm_zoom_step(1, "+");
+        if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)) hm_zoom_step(-1, "-");
+    }
     if (g_hm_door_to >= 0) return down & (BIT(B_A) | BIT(B_B));      /* (going through a door: nothing else) */
     if (ImGui::GetTime() < g_hm_walk_in_until && !sitting) {      /* (just through a door: a few steps in) */
         float dt = ImGui::GetIO().DeltaTime; if (dt > 0.1f) dt = 0.1f;
@@ -723,6 +743,15 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     if (h.state == NET_HP_FREE) hm_send(&h, 0);         /* (still there for the others while a pop-up covers the map: at least once a second) */
     const float vw = v1.x - v0.x, vh = v1.y - v0.y;
     float z = floorf(vh / (16.0f * 20.0f) * 2.0f) * 0.5f; if (z < 1.5f) z = 1.5f;      /* (about 20 tiles high, in half steps: most of the room) */
+    {   /* (2026-12-15) the player's zoom: level 0 the whole room in view, the others a share of the usual size (quarter steps) */
+        float fit = lw > 0 && lh > 0 ? fminf(vw / (float)lw, vh / (float)lh) : z;
+        float zz = g_hm_zoom <= 0 ? fit : floorf(z * k_hm_zoom[g_hm_zoom] * 4.0f + 0.5f) * 0.25f;
+        if (zz < fit) zz = fit;                         /* (smaller than the whole room: nothing more to see) */
+        if (zz < 0.25f) zz = 0.25f;
+        z = zz;
+        ImGuiIO &io_ = ImGui::GetIO(); ImVec2 mp_ = io_.MousePos;      /* the wheel over the map */
+        if (io_.MouseWheel != 0.0f && !g_lr_open && !g_tv_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
+    }
     const float mw = (float)lw * z, mh = (float)lh * z;
     /* this player's place this frame: its seat / bench when the lobby says so, else where it walks */
     static HmEnt ents[NET_HALL_MEMBERS]; int nents = 0;
@@ -924,6 +953,35 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddRect(b0, b1, IM_COL32(190, 180, 255, 200), fs * 0.8f, 0, H * 0.002f);
         dl->AddText(f, fs, ImVec2(b0.x + fs * 0.7f, (b0.y + b1.y) * 0.5f - fs * 0.5f), IM_COL32(235, 238, 248, 255), ft);
         if (over && !g_lr_open && ImGui::IsMouseClicked(0)) { g_hm_full = !g_hm_full; printf("menu: hall map: full screen %s (click)\n", g_hm_full ? "on" : "off"); fflush(stdout); }
+    }
+    /* (2026-12-15) the zoom, under it: - and + (clicked, or the stick clicks / the wheel / the keyboard's - +), its level as dots */
+    {   float zs = H * 0.019f, y0 = v0.y + H * 0.02f * 2.6f, bw = zs * 1.9f;
+        const char *lab = "ZOOM"; float lw_ = hs_w(f, zs, lab), dots = 7 * zs * 0.55f;
+        float x1 = v1.x - H * 0.012f, x0 = x1 - (lw_ + bw * 2 + dots + zs * 2.4f);
+        ImVec2 p0(x0, y0), p1(x1, y0 + zs * 1.7f);
+        dl->AddRectFilled(p0, p1, IM_COL32(15, 12, 30, 215), zs * 0.8f);
+        dl->AddText(f, zs, ImVec2(x0 + zs * 0.6f, y0 + zs * 0.35f), IM_COL32(200, 200, 230, 255), lab);
+        ImVec2 mp = ImGui::GetIO().MousePos;
+        float bx = x0 + zs * 0.6f + lw_ + zs * 0.5f;
+        for (int k = 0; k < 2; k++) {                   /* (-, then the dots, then +) */
+            ImVec2 b0(bx, y0 + zs * 0.15f), b1(bx + bw, y0 + zs * 1.55f);
+            int over = mp.x >= b0.x && mp.x <= b1.x && mp.y >= b0.y && mp.y <= b1.y;
+            dl->AddRectFilled(b0, b1, over ? IM_COL32(120, 70, 215, 240) : IM_COL32(40, 34, 70, 240), zs * 0.4f);
+            const char *t = k ? "+" : "-";
+            dl->AddText(f, zs * 1.1f, ImVec2((b0.x + b1.x - hs_w(f, zs * 1.1f, t)) * 0.5f, y0 + zs * 0.25f), IM_COL32(255, 255, 255, 255), t);
+            if (over && !g_lr_open && !g_tv_open && ImGui::IsMouseClicked(0)) hm_zoom_step(k ? 1 : -1, "a click");
+            bx = b1.x + zs * 0.4f;
+            if (!k) {
+                for (int i = 0; i < 7; i++) dl->AddCircleFilled(ImVec2(bx + zs * 0.25f + i * zs * 0.55f, y0 + zs * 0.85f), zs * (i == g_hm_zoom ? 0.24f : 0.14f), i == g_hm_zoom ? gold : IM_COL32(150, 150, 190, 200), 10);
+                bx += dots + zs * 0.3f;
+            }
+        }
+        if (ImGui::GetTime() - g_hm_zoom_t < 2.5) {      /* (just changed: how, under it) */
+            const char *h_ = g_hm_zoom == 0 ? "The whole room.  Zoom: R stick click in, L stick click out (or the wheel, + -)" : "Zoom: R stick click in, L stick click out (or the wheel, + -)";
+            float hs_ = zs * 0.85f; ImVec2 q(x1 - hs_w(f, hs_, h_) - zs * 0.6f, p1.y + zs * 0.3f);
+            dl->AddRectFilled(ImVec2(q.x - zs * 0.4f, q.y - zs * 0.15f), ImVec2(x1, q.y + hs_ * 1.25f), IM_COL32(10, 8, 20, 200), zs * 0.4f);
+            dl->AddText(f, hs_, q, IM_COL32(220, 220, 240, 255), h_);
+        }
     }
     /* the frame, the room's name, and what A does now (or how to walk) */
     dl->AddRect(v0, v1, room ? IM_COL32(230, 90, 170, 255) : IM_COL32(110, 96, 200, 255), H * 0.01f, 0, H * 0.003f);
