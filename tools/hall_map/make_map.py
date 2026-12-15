@@ -228,29 +228,74 @@ def ranked_room():
     logo(28.6, 10.0, 64)                                                # the club's logo on the floor (owner: "everyone sees it")
 
 
+def rect(kind, x, y, w, h, **props):
+    """(2026-12-15) a rectangle spot (tiles): the stage, the giant screen; bake.py draws them and writes their lines"""
+    obj(kind, x, y, w=w, h=h, **props)
+
+
 def tourney_room():
     """(2026-12-14, owner: "the tournaments in a room of their own with about 15 setups; your set gives you a station, you
     go and sit there and the stage bans open") the Tournament Room (hall_tmap.tmj): a taller wall with the club's logo,
-    15 stations on a red rug, the bracket board, sofas for the ones watching, the door back to the Ranked Room"""
-    fill("floor", 1, 5, W - 2, H - 3, "floors", 13, 31, 2, 1)
+    15 stations on a red rug, the bracket board, sofas for the ones watching, the door back to the Ranked Room.
+    (2026-12-15, owner: "una tarima con el set up del stream, los dos jugadores jugando, luces ... bonito y gamer"; "el stream
+    seria una pantalla gigante") THE STAGE along the top: a wall of WALL_ROWS rows with the GIANT SCREEN on it (the game
+    draws the stream there), a raised platform under it with the stream setup (a black desk, two screens, two chairs:
+    station STAGE_STATION, the set on stream), speakers, studio lights and cameras; everything else DY rows lower."""
+    WALL_ROWS, DY, STAGE_STATION = 9, 9, 16
+    fill("floor", 1, 5 + DY, W - 2, H - 3, "floors", 13, 31, 2, 1)
     for x in range(1, W - 1):
-        put("floor", x, 5, "floors", 13 + (x % 2), 30)
+        put("floor", x, 5 + DY, "floors", 13 + (x % 2), 30)
         put("below", x, 1, "walls", 12, 36)
-        for y in (2, 3, 4):
+        for y in range(2, WALL_ROWS):
             put("below", x, y, "walls", 12, 37)
     for y in range(0, H):
         layers["solid"][y * W + 0] = layers["solid"][y * W + W - 1] = FIRST["solid"]
     for x in range(W):
-        for y in (0, 1, 2, 3, 4, H - 2, H - 1):
+        for y in list(range(0, WALL_ROWS)) + [H - 2, H - 1]:
             layers["solid"][y * W + x] = FIRST["solid"]
     door = (13, 14, 15, 16)
     for x in door:
         layers["solid"][(H - 2) * W + x] = 0
         put("floor", x, H - 2, "floors", 13 + (x % 2), 31)
-    fill("floor", 1, 7, 26, 26, "floors", 4, 20, 3, 2)                  # the stations' red rug
+
+    # ---- the stage: the platform (rows WALL_ROWS .. WALL_ROWS + 4, x 6 .. 33: bake.py draws its dark top and lit lip), the
+    # giant screen on the wall above it (16:9, 13.5 x 7.6 tiles), the desk with the two players in the middle
+    SX0, SX1, SY0, SY1 = 6, 33, WALL_ROWS, WALL_ROWS + 4
+    fill("floor", SX0, SY0, SX1, SY1, "floors", 12, 16, 3, 2)
+    rect("stage", SX0, SY0, SX1 - SX0 + 1, SY1 - SY0 + 1)
+    rect("bigscreen", 13.25, 1.1, 13.5, 7.59375)
+    desk(18, SY0 + 1, 4)
+    for k in (0, 2):
+        prop("basement", 164, 18 + k, SY0 - 0.3, hi=12, screen=1, z=100)
+        prop("class", 2, 18 + k + 0.5, SY0 + 2.15, dark=1)
+    prop("basement", 171, 19.5, SY0 + 0.9, z=120)                        # the console on the desk
+    obj("station", 20.0, SY0 + 2.25, station=STAGE_STATION)
+    obj("seat", 19.0, SY0 + 3.55, station=STAGE_STATION, side=1)
+    obj("seat", 21.0, SY0 + 3.55, station=STAGE_STATION, side=2)
+    obj("bench", 20.0, SY1 + 2.4, station=STAGE_STATION, x0=16, x1=24)   # (the line / watchers: in front of the stage)
+    obj("place", 20.0, SY1 + 1.6, name="stage")                         # (A here: the stream full screen)
+    for x in (7, 31):                                                   # big speakers at both ends, a smaller one inside
+        prop("music", 184, x, SY0 - 1.2, hi=20, solid=(x, SY0 + 1, x, SY0 + 1))
+        prop("music", 183, x + (1 if x < 20 else -1), SY0 - 0.2, hi=12, solid=(x + (1 if x < 20 else -1), SY0 + 1, x + (1 if x < 20 else -1), SY0 + 1))
+    for x, n in ((9.4, 8), (27.6, 9)):                                  # studio lights on stands, facing the desk
+        prop("studio", n, x, SY0 + 0.6, hi=20, solid=(int(x + 0.5), SY0 + 3, int(x + 1), SY0 + 3))
+    for x in (15.6, 23.4):                                              # trophies beside the desk
+        prop("music", 160, x, SY0 + 0.2, hi=16, solid=(int(x + 0.5), SY0 + 2, int(x + 0.5), SY0 + 2))
+    for x, n in ((12.2, 1), (26.0, 2)):                                 # the cameras at the stage's front
+        prop("studio", n, x, SY1 - 0.4, hi=12, solid=(int(x + 0.5), SY1 + 1, int(x + 1), SY1 + 1))
+    logo(1.6, 1.2, 72, z=-500)                                          # the club's logo, left of the screen
+    # the bracket board (right of the screen, on the wall): A opens the Tournament screen
+    prop("class", 32, 33, WALL_ROWS - 2.6)
+    prop("class", 32, 35, WALL_ROWS - 2.6)
+    prop("music", 157, 37.0, WALL_ROWS - 2.8, hi=16)
+    fill("floor", 34, SY0, W - 2, SY1, "floors", 8, 18, 3, 2)
+    obj("place", 36.0, SY0 + 1.6, name="bracket")
+
+    # ---- the stations (DY lower than before the stage)
+    fill("floor", 1, 7 + DY, 26, 26 + DY, "floors", 4, 20, 3, 2)
     n = 0
     for r in range(3):
-        y = 8 + 6 * r
+        y = 8 + 6 * r + DY
         for c in range(5):
             n += 1
             sx = 2 + 5 * c
@@ -264,20 +309,12 @@ def tourney_room():
             obj("seat", sx + 1.0, y + 2.55, station=n, side=1)
             obj("seat", sx + 3.0, y + 2.55, station=n, side=2)
             obj("bench", sx + 2.0, y + 4.6, station=n, x0=sx, x1=sx + 4)
-    logo(10.6, 0.3, 80, z=-500)                                         # the club's logo, big, on the wall
-    # the bracket board (right): A opens the Tournament screen (sign up, the bracket, the organizer)
-    fill("floor", 28, 6, W - 2, 12, "floors", 8, 18, 3, 2)
-    prop("class", 32, 30, 2.4, solid=(30, 5, 31, 5))
-    prop("class", 32, 32, 2.4)
-    prop("class", 32, 34, 2.4)
-    prop("music", 157, 36.2, 2.2, hi=16, solid=(36, 5, 37, 5))
-    obj("place", 33.0, 7.4, name="bracket")
-    # the ones watching: black sofas facing the stations
-    fill("floor", 28, 15, W - 2, 26, "floors", 12, 16, 3, 2)
-    for y in (17, 21):
+    # the ones watching: black sofas facing the stage and the stations
+    fill("floor", 28, 15 + DY - 6, W - 2, 26 + DY, "floors", 12, 16, 3, 2)
+    for y in (17 + DY - 6, 21 + DY - 6, 25 + DY - 6):
         for i, k in enumerate((4, 5, 5, 5, 5, 6)):
             prop("basement", k, 30 + i, y, dark=1, solid=(30 + i, y + 1, 30 + i, y + 1))
-    for x, y, k in ((27.2, 3.6, 197), (W - 3, 3.6, 196), (27.2, 24, 196), (W - 3, 24, 197)):
+    for x, y, k in ((1.2, WALL_ROWS - 1.4, 197), (27.2, 24 + DY, 196), (W - 3, 24 + DY, 197)):
         prop("museum", k, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
     stamp("floor", 13, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
     stamp("floor", 15, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
@@ -302,7 +339,7 @@ def reset(w, h):
     objects, props = [], []
 
 
-ROOMS = (("hall_map.tmj", 48, 32, ranked_room, "ranked"), ("hall_tmap.tmj", 40, 30, tourney_room, "tourney"))
+ROOMS = (("hall_map.tmj", 48, 32, ranked_room, "ranked"), ("hall_tmap.tmj", 40, 39, tourney_room, "tourney"))
 
 
 def main():

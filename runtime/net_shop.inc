@@ -345,6 +345,71 @@ int net_media_get(const char *name, const char *out_path, volatile LONG *count, 
     char path[128]; snprintf(path, sizeof path, "/media/%s", name);
     return sk_http("GET", path, NULL, out_path, count, most);
 }
+/* (2026-12-15, lobby 3.8) the giant screen's stream: one GET of the club's web server into memory (the HLS playlist, its
+ * fMP4 pieces: tv_stream.c). path: "/hls/..." only. -> the HTTP status (200: *out malloc'd, *len bytes; the caller frees it),
+ * -1 failed, -2 more than `most`. Windows: one WinHTTP session kept open (keep-alive: a piece every second); else curl. */
+#ifdef _WIN32
+int net_web_fetch(const char *path, uint8_t **out, size_t *len, uint32_t most) {
+    *out = NULL; *len = 0;
+    if (strncmp(path, "/hls/", 5)) return -1;
+    static HMODULE w; static void *sess, *conn; static SRWLOCK lk = SRWLOCK_INIT;
+    if (!w) w = LoadLibraryA("winhttp.dll");
+    if (!w) return -1;
+    ShOpen o_ = (ShOpen)GetProcAddress(w, "WinHttpOpen"); ShConnect c_ = (ShConnect)GetProcAddress(w, "WinHttpConnect");
+    ShOpenRequest q_ = (ShOpenRequest)GetProcAddress(w, "WinHttpOpenRequest"); ShSend s_ = (ShSend)GetProcAddress(w, "WinHttpSendRequest");
+    ShReceive r_ = (ShReceive)GetProcAddress(w, "WinHttpReceiveResponse"); ShRead d_ = (ShRead)GetProcAddress(w, "WinHttpReadData");
+    ShQuery h_ = (ShQuery)GetProcAddress(w, "WinHttpQueryHeaders"); ShClose x_ = (ShClose)GetProcAddress(w, "WinHttpCloseHandle");
+    ShTimeouts t_ = (ShTimeouts)GetProcAddress(w, "WinHttpSetTimeouts");
+    if (!(o_ && c_ && q_ && s_ && r_ && d_ && h_ && x_)) return -1;
+    char host[256]; int port, secure; sk_web(host, sizeof host, &port, &secure);
+    AcquireSRWLockExclusive(&lk);
+    if (!sess) { sess = o_(L"ssbu-tv", 0, NULL, NULL, 0); if (sess && t_) t_(sess, 5000, 5000, 8000, 8000); }
+    if (sess && !conn) { wchar_t wh[256]; mbstowcs(wh, host, 255); wh[255] = 0; conn = c_(sess, wh, (WORD)port, 0); }
+    void *c = conn;
+    ReleaseSRWLockExclusive(&lk);
+    if (!c) return -1;
+    wchar_t wp[512]; mbstowcs(wp, path, 511); wp[511] = 0;
+    int status = -1;
+    void *r = q_(c, L"GET", wp, NULL, NULL, NULL, secure ? 0x00800000 : 0);
+    if (r && s_(r, NULL, 0, NULL, 0, 0, 0) && r_(r, NULL)) {
+        DWORD code = 0, sz = sizeof code;
+        if (h_(r, 19 | 0x20000000, NULL, &code, &sz, NULL)) status = (int)code;
+        if (status == 200) {
+            size_t cap = 1 << 16, n = 0; uint8_t *b = (uint8_t *)malloc(cap); DWORD got = 0;
+            while (b && d_(r, b + n, (DWORD)(cap - n > 65536 ? 65536 : cap - n), &got) && got) {
+                n += got;
+                if (most && n > most) { status = -2; break; }
+                if (cap - n < 65536) { uint8_t *nb = (uint8_t *)realloc(b, cap * 2); if (!nb) { status = -1; break; } b = nb; cap *= 2; }
+            }
+            if (status == 200 && b) { *out = b; *len = n; } else free(b);
+            if (!b) status = -1;
+        }
+    }
+    if (r) x_(r);
+    return status;
+}
+#else
+int net_web_fetch(const char *path, uint8_t **out, size_t *len, uint32_t most) {
+    *out = NULL; *len = 0;
+    if (strncmp(path, "/hls/", 5)) return -1;
+    char host[256], cmd[1024]; int port, secure; sk_web(host, sizeof host, &port, &secure);
+    for (const char *q = host; *q; q++) if (!isalnum((unsigned char)*q) && !strchr(".-", *q)) return -1;
+    for (const char *q = path; *q; q++) if (!isalnum((unsigned char)*q) && !strchr("/._-?=&", *q)) return -1;
+    snprintf(cmd, sizeof cmd, "curl -s --max-time 8 --max-filesize %u -w '\\n%%{http_code}' '%s://%s:%d%s' 2>/dev/null", most ? most : 50000000u,
+             secure ? "https" : "http", host, port, path);
+    FILE *pp = popen(cmd, "r");
+    if (!pp) return -1;
+    size_t cap = 1 << 16, n = 0; uint8_t *b = (uint8_t *)malloc(cap); size_t k;
+    while (b && (k = fread(b + n, 1, cap - n, pp)) > 0) { n += k; if (n == cap) { uint8_t *nb = (uint8_t *)realloc(b, cap * 2); if (!nb) break; b = nb; cap *= 2; } }
+    pclose(pp);
+    if (!b) return -1;
+    size_t e = n; while (e && b[e - 1] != '\n') e--;      /* the last line: curl's status */
+    int status = e ? atoi((const char *)b + e) : -1;
+    if (status == 200 && e) { *out = b; *len = e - 1; return 200; }
+    free(b);
+    return status > 0 ? status : -1;
+}
+#endif
 int net_sha256_file(const char *path, char hex[65]) { return sk_sha_file(path, hex); }
 void net_ladder_table_fetch(int force) {
     if (!force && g_lt_at && GetTickCount64() - g_lt_at < 20000) return;

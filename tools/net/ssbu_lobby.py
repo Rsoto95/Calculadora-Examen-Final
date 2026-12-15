@@ -1554,6 +1554,9 @@ class TourneyMixin:
                                                     1 if tt is not None and pid and tt.find(pid) >= 0 else 0, ad.get("art") or "-",
                                                     "\x1f".join([ad["title"], ad.get("sub") or ""] + list(ad.get("chips") or []))))
         out += self.tv_lines(ts)                        # 3.8: the giant screen and the stage
+        if focus is not None and pid and (pid == focus.organizer or focus.is_staff(pid)
+                                          or (self.shop is not None and self.shop.is_streamer(c.ladder_why))):
+            out.append("stg 1")                         # 3.8: this player may choose the set on the stage (the bracket's X)
         if focus is not None:
             out.append("f %d %d %d" % (focus.id, focus.version, (len(self.t_doc(focus)) + T_CHUNK - 1) // T_CHUNK))
         # 2.6: "rv <tournament> <set> <in review 0/1> <A> vs <B>: <the set's last line>" for the tournaments this player organizes

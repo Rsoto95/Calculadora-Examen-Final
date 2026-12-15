@@ -3312,6 +3312,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     a->cut_secs = -1; a->cut_culprit = 0; a->cut_mine = a->cut_theirs = -1; a->cut_cmine = a->cut_ctheirs = 0; a->cut_why[0] = 0; a->spw_n = a->spw_secs = 0;
     a->nads = 0;
     memset(a->l_arena, 0, sizeof a->l_arena); a->leave_secs = -1;
+    a->tv_sid[0] = a->tv_name[0] = 0; a->onst_tid = 0; a->onst_set = -1; a->onst_station = a->onst_a = a->onst_b = 0; a->onst_names[0] = 0; a->can_stage = 0;
     int focus = 0; char *ctx = NULL;
     for (char *line = strtok_s(text, "\n", &ctx); line; line = strtok_s(NULL, "\n", &ctx)) {
         char *rest = strchr(line, ' '); if (rest) *rest++ = 0; else rest = line + strlen(line);
@@ -3334,6 +3335,15 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
         else if (!strcmp(line, "score")) sscanf(rest, "%d %d %d %d", &a->mine, &a->theirs, &a->need, &a->game);
         else if (!strcmp(line, "rules")) sscanf(rest, "%d", &a->rule_stocks);
         else if (!strcmp(line, "stn")) sscanf(rest, "%d", &a->station);      /* (lobby 3.6) */
+        else if (!strcmp(line, "tv")) {                  /* (lobby 3.8) "tv <stream id> <name>": the giant screen's stream */
+            char sid[16] = ""; if (sscanf(rest, "%15s", sid) == 1) { int ok = sid[0] == 's'; for (const char *q = sid; *q; q++) if (!isalnum((unsigned char)*q)) ok = 0;
+                if (ok) { snprintf(a->tv_sid, sizeof a->tv_sid, "%s", sid); t_rest(rest, 1, a->tv_name, sizeof a->tv_name); } }
+        } else if (!strcmp(line, "stg")) {
+            a->can_stage = atoi(rest) == 1;
+        } else if (!strcmp(line, "onst")) {              /* (lobby 3.8) "onst <tid> <set> <station> <a> <b> <A>|<B>": the set on the stage */
+            if (sscanf(rest, "%d %d %d %d %d", &a->onst_tid, &a->onst_set, &a->onst_station, &a->onst_a, &a->onst_b) == 5) t_rest(rest, 5, a->onst_names, sizeof a->onst_names);
+            else a->onst_tid = 0;
+        }
         else if (!strcmp(line, "phase")) { if (sscanf(rest, "%7s %d %d %d", a->phase, &a->my_turn, &a->left, &a->turn_secs) < 4) a->turn_secs = -1; }
         else if (!strcmp(line, "ar")) {                  /* (2026-12-12) an arena of the list */
             int id, left, me, pts, place, in; long long end;
@@ -3550,6 +3560,7 @@ void net_tourney_dq(int tid, int entrant) { uint8_t a[2] = {8, (uint8_t)entrant}
 void net_tourney_result(int tid, int set, int winner) { uint8_t a[4] = {9, 0, 0, (uint8_t)(int8_t)winner}; s16(a + 1, (uint16_t)set); t_request(tid, a, 4); }
 void net_tourney_decide(int tid, int set, int side) { uint8_t a[4] = {17, 0, 0, (uint8_t)(int8_t)side}; s16(a + 1, (uint16_t)set); say("tournament: the organizer's decision on set %d: %d", set, side); t_request(tid, a, 4); }
 void net_tourney_hold(int tid, int set) { uint8_t a[3] = {19, 0, 0}; s16(a + 1, (uint16_t)set); t_request(tid, a, 3); }
+void net_tourney_on_stage(int tid, int set, int on) { uint8_t a[4] = {24, 0, 0, (uint8_t)!!on}; s16(a + 1, (uint16_t)set); say("tournament: set %d %s the stage", set, on ? "onto" : "off"); t_request(tid, a, 4); }
 void net_tourney_cut(int tid, int choice) { uint8_t a[2] = {21, (uint8_t)choice}; say("tournament: the cut game: %s", choice == 1 ? "play it again" : "dispute it"); t_request(tid, a, 2); }
 void net_tourney_problem(int reason) {
     AcquireSRWLockShared(&g_t_lock); int tid = g_t.focus; ReleaseSRWLockShared(&g_t_lock);

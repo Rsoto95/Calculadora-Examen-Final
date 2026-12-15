@@ -66,6 +66,7 @@ void net_tourney_dq(int tid, int entrant) { (void)tid; (void)entrant; }
 void net_tourney_result(int tid, int set, int winner) { (void)tid; (void)set; (void)winner; }
 void net_tourney_decide(int tid, int set, int side) { (void)tid; (void)set; (void)side; }
 void net_tourney_hold(int tid, int set) { (void)tid; (void)set; }
+void net_tourney_on_stage(int tid, int set, int on) { (void)tid; (void)set; (void)on; }
 void net_tourney_problem(int reason) { (void)reason; }
 void net_tourney_stage(int tid, int set, const char *stage) { (void)tid; (void)set; (void)stage; }
 const char *net_tourney_stage_name(const char *stage) { return stage; }
@@ -128,6 +129,7 @@ int net_arc_cabs(NetArcCab *out, int max) { (void)out; (void)max; return 0; }
 int net_arc_go_take(NetArcGo *out) { (void)out; return 0; }
 void net_arc_send_in(const uint8_t *body, int n) { (void)body; (void)n; }
 int net_media_get(const char *name, const char *out_path, volatile long *count, uint32_t most) { (void)name; (void)out_path; (void)count; (void)most; return -1; }
+int net_web_fetch(const char *path, uint8_t **out, size_t *len, uint32_t most) { (void)path; (void)most; *out = NULL; *len = 0; return -1; }
 int net_sha256_file(const char *path, char hex[65]) { (void)path; hex[0] = 0; return 0; }
 int net_ladder_table(NetLadderRow *out, int max, int *state) { (void)out; (void)max; if (state) *state = -1; return 0; }
 int net_skin_status(uint32_t id, float *done) { (void)id; if (done) *done = 0; return 0; }

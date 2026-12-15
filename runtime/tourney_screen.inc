@@ -137,6 +137,9 @@ static const char *tt_ord(int n) {                      /* 1st, 2nd, 3rd, 4th, 5
     snprintf(b[k], sizeof b[k], "%d%s", n, (t >= 11 && t <= 13) ? "th" : u == 1 ? "st" : u == 2 ? "nd" : u == 3 ? "rd" : "th");
     return b[k];
 }
+static int tt_stage_can(const NetTourney *t, const NetTourneySet *s) {      /* (lobby 3.8) X in a set's window: on / off the stage */
+    return t->can_stage && strcmp(t->tstate, "running") == 0 && s->p[0] >= 0 && s->p[1] >= 0 && s->winner < 0 && strcmp(s->state, "bye") && strcmp(s->state, "done");
+}
 static int tt_is_org(const NetTourney *t) {             /* this player organizes the tournament looked at */
     for (int i = 0; i < t->n; i++) if (t->list[i].id == t->focus) return t->list[i].organizer;
     return 0;
@@ -434,6 +437,12 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
     }
     if (g_tb_detail) {
         if ((down & BIT(B_Y)) && g_tb_sel >= 0 && g_tb_sel < t.nsets) tt_watch_toggle(&t, &t.sets[g_tb_sel]);      /* (lobby 2.7) */
+        if ((down & BIT(B_X)) && g_tb_sel >= 0 && g_tb_sel < t.nsets && tt_stage_can(&t, &t.sets[g_tb_sel])) {      /* (lobby 3.8) the set on the stage */
+            const NetTourneySet *s = &t.sets[g_tb_sel]; int on = !(t.onst_tid == t.focus && t.onst_set == s->id);
+            net_tourney_on_stage(t.focus, s->id, on);
+            printf("menu: tournament screen: set %d %s the stage\n", s->id, on ? "put on" : "taken off"); fflush(stdout);
+            tt_toast(on ? "On the stage: its players sit at the stage's desk in the Tournament Room, under the big screen." : "Taken off the stage.");
+        }
         if (down & (BIT(B_A) | BIT(B_B))) g_tb_detail = 0;
         return;
     }
@@ -1212,6 +1221,8 @@ static void draw_tourney_screen(void) {
         else if (tt_watching(&t, s)) dl->AddText(f, H * 0.024f, ImVec2(p0.x + W * 0.03f, p1.y - H * 0.06f), green, t.w_on ? "You are watching this set: your game joins the game in progress (or their next one)." : "You are watching this set: your game goes to their next game by itself.");
         float bx2 = p0.x + W * 0.03f, by2 = p1.y - H * 0.04f; hs_button(dl, f, bs, &bx2, by2, "B", "Close");
         if ((s->live || tt_watching(&t, s)) && t.set < 0 && !tb_has(s, t.me)) hs_button(dl, f, bs, &bx2, by2, "Y", tt_watching(&t, s) ? "Stop watching" : "Spectate");      /* (lobby 2.7) */
+        if (tt_stage_can(&t, s)) hs_button(dl, f, bs, &bx2, by2, "X", t.onst_tid == t.focus && t.onst_set == s->id ? "Take it off the stage" : "Put it on the STAGE (the stream)");      /* (lobby 3.8) */
+        if (t.onst_tid == t.focus && t.onst_set == s->id) dl->AddText(f, H * 0.024f, ImVec2(p0.x + W * 0.03f, p1.y - H * 0.12f), IM_COL32(255, 120, 200, 255), "ON THE STAGE: played at the stage's desk, under the big screen.");
     }
     if (g_tt_ask) {
         const char *q = g_tt_ask == TA_LEAVE_SET ? "Cancel this set?" : g_tt_ask == TA_WITHDRAW ? "Withdraw from the tournament?" : g_tt_ask == TA_START ? "Start the tournament now?" : g_tt_ask == TA_CANCEL ? "Cancel the whole tournament?" :

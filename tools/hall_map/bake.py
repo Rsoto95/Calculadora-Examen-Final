@@ -108,6 +108,51 @@ def logo_pixel(art_root, width):
     return q
 
 
+def rects(doc, kind, TS):
+    """(2026-12-15) the rectangle spots of a kind (make_map.py rect): [(x0, y0, x1, y1)] in px"""
+    out = []
+    for l in doc["layers"]:
+        if l["type"] != "objectgroup":
+            continue
+        for o in l["objects"]:
+            if (o.get("type") or o.get("class")) == kind:
+                pp = {q["name"]: q["value"] for q in o.get("properties", [])}
+                x0, y0 = o["x"], o["y"]
+                out.append((round(x0), round(y0), round(x0 + float(pp.get("w", 1)) * TS), round(y0 + float(pp.get("h", 1)) * TS)))
+    return out
+
+
+def stage_art(lo, doc, TS):
+    """(2026-12-15, owner: "una tarima ... luces ... bonito y gamer") the Tournament Room's stage: the platform darker than
+    the room with a neon lip along its front (pink -> purple -> cyan) and its glow on the floor; the giant screen's frame
+    (its picture is the game's: the stream, drawn over this black)"""
+    for x0, y0, x1, y1 in rects(doc, "stage", TS):
+        top = lo.crop((x0, y0, x1, y1))
+        dark = Image.merge("RGBA", tuple(ImageChops.multiply(c, Image.new("L", top.size, 120)) for c in top.convert("RGB").split()) + (top.split()[3],))
+        lo.paste(dark, (x0, y0))
+        d = ImageDraw.Draw(lo)
+        for gx in range(x0, x1, TS * 2):                          # (the platform's panels)
+            d.line((gx, y0, gx, y1 - 6), fill=(40, 34, 60, 255))
+        neon = gradient(x1 - x0, 3, [(0.0, (255, 60, 190)), (0.5, (160, 70, 255)), (1.0, (40, 220, 255))]).convert("RGBA")
+        d.rectangle((x0, y1 - 6, x1 - 1, y1 - 1), fill=(26, 18, 40, 255))        # the front of the platform
+        lo.alpha_composite(neon, (x0, y1 - 6))
+        glow = Image.new("RGBA", (x1 - x0 + 24, 30), (0, 0, 0, 0))
+        gl = gradient(x1 - x0, 1, [(0.0, (255, 60, 190)), (0.5, (160, 70, 255)), (1.0, (40, 220, 255))]).resize((x1 - x0, 1))
+        for gy in range(20):
+            row = gl.copy().convert("RGBA"); row.putalpha(int(120 * (1 - gy / 20)))
+            glow.alpha_composite(row, (12, gy))
+        lo.alpha_composite(glow.filter(ImageFilter.GaussianBlur(3)), (x0 - 12, y1))
+        for sx in (x0, x1 - 3):                                   # (its two ends)
+            d.rectangle((sx, y0, sx + 2, y1 - 1), fill=(26, 18, 40, 255))
+    for x0, y0, x1, y1 in rects(doc, "bigscreen", TS):
+        d = ImageDraw.Draw(lo)
+        d.rectangle((x0 - 6, y0 - 5, x1 + 5, y1 + 5), fill=(14, 12, 22, 255))      # the bezel
+        d.rectangle((x0 - 6, y0 - 5, x1 + 5, y0 - 4), fill=(70, 64, 96, 255))     # (its lit top edge)
+        d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(6, 6, 12, 255))               # the screen (the game draws the stream here)
+        for cx in (x0 + (x1 - x0) // 4, x1 - (x1 - x0) // 4):                    # the two cables it hangs from
+            d.line((cx, 0, cx, y0 - 6), fill=(30, 28, 40, 255))
+
+
 def light(lo, hi, W, H, TS, LED=LED):
     """the room's light (the club's LED strips): a colour cast from green (left) through cyan to purple (right), the strip
     along the top of the walls with its glow, its reflections on the glossy floor, a purple spot on the right wall"""
@@ -141,7 +186,7 @@ def light(lo, hi, W, H, TS, LED=LED):
 
 
 ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", "mirror")),     # the Ranked Room
-         ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit")))                                  # the Tournament Room
+         ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit", "stage")))                                  # the Tournament Room
 
 
 def main():
@@ -311,6 +356,7 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
     light(lo, hi, W, H, TS, LEDS.get(led, LED))
     for x, y, im in logos:                       # (after the light: the logo keeps its own colours)
         lo.alpha_composite(im, (x, y))
+    stage_art(lo, doc, TS)
     for l in doc["layers"]:                      # (2026-12-14) a doorway in a side wall: no LED strip across it, its frame, the
         if l["type"] != "objectgroup":           # other room's light coming through
             continue
@@ -409,6 +455,9 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
     for kind, name, x, y, p in spots:                 # (2026-12-14) the doors: to room, its rectangle (px), the way in
         if kind == "door":
             lines.append("door %d %d %d %d %d %d" % (int(p.get("to", 0)), round(x), round(y), round(x + int(p.get("w", 1)) * TS), round(y + int(p.get("h", 1)) * TS), int(p.get("dir", 3))))
+    for kind in ("stage", "bigscreen"):               # (2026-12-15) the stage and its giant screen: px rectangles, which older games skip
+        for r in rects(doc, kind, TS):
+            lines.append("%s %d %d %d %d" % ((kind,) + r))
     lines += extra
     with open(os.path.join(a.out, prefix + ".map"), "w", encoding="ascii", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

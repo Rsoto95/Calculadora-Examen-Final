@@ -69,6 +69,7 @@ extern "C" {
 #include "nnpad.h"
 #include "hall_art.h"
 #include "arcade.h"                     /* (2026-12-15) the Ranked Room's arcade machines */
+#include "tv_stream.h"                  /* (2026-12-15) the Tournament Room's giant screen (stage) */
 #include "libretro.h"                  /* (2026-12-04) the hall screen's pictures from the game's own files */
 uint64_t nnhid_preview(int id, int st[4]); void nnhid_kb_player_refresh(void); int nnhid_kb_player(void);      /* nnhid.c */
 void nnhid_test_key(int vk); long nnhid_test_result(uint64_t *buttons); int nnpad_kb_default(int idx);
@@ -833,7 +834,7 @@ extern "C" const unsigned char *menu_font_rgba(int *w, int *h) { *w = g_font_w; 
 static volatile LONG g_font_gen;                      /* (2026-12-04) the atlas was built again: nvn_vk_menu.c uploads it again */
 extern "C" int menu_font_gen(void) { return (int)g_font_gen; }
 extern "C" int menu_image_take(int *id, unsigned char **rgba, int *w, int *h) { return hall_art_take(id, rgba, w, h); }
-extern "C" int menu_image_nearest(int id) { return hall_art_nearest(id); }
+extern "C" int menu_image_nearest(int id) { return id == MENU_STREAM ? arc_running() : hall_art_nearest(id); }     /* (the stream: the arcade's pixel art NEAREST, the giant screen's video smooth) */
 
 /* (2026-12-04) the game's own menu font (Rodin NTLG, the one the game draws its menus with; CFF outlines, which ImGui's
  * TrueType reader cannot take) for the hall screen: once the game has loaded it (nnfontll.c keeps every font the game
@@ -3192,6 +3193,7 @@ static void hs_member_a(const NetHall *hp, const NetHallMember *m, int can) {
 static int g_hm_view = -1;                              /* 1: the map is the Ranked Room's view; 0: the list (the default); -1: not read yet */
 static int g_hm_full;                                   /* (2026-12-14) the map on the whole screen (ZL: list -> map -> whole screen -> list; keyboard F; its button) */
 static int g_lr_open;
+static int g_tv_open;                                   /* (2026-12-15) the stream on the whole screen (tv_screen.inc) */
 static int ac_tick(const NetHall *h, uint64_t b, uint64_t down);      /* (2026-12-15) arcade_screen.inc */
 static void ac_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, const NetHall &h);
 static void ac_open_cab(const NetHall *h, int cab);
@@ -3254,7 +3256,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
-    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
+    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
         int in_ = net_hall_member();
@@ -3741,6 +3743,7 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 
 #include "ranking_screen.inc"                           /* (2026-12-15) the Ranking screen, inside the game */
 #include "hall_map.inc"
+#include "tv_screen.inc"                               /* (2026-12-15) the stage's giant screen and the stream on the whole screen */
 #include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
 static void draw_hall_screen(void) {
     if (!g_hall_open) return;
@@ -4443,6 +4446,7 @@ static void draw_hall_screen(void) {
     if (g_hm_av_open && !h.from) { int cw_ = 0, ch_ = 0, ct_ = hall_art(ART_OURS, "hall_chars", &cw_, &ch_); hm_draw_picker(dl, f, F, W, H, ct_, cw_, ch_); }      /* (2026-12-14) the mirror */
     if (g_hm_intro && !h.from) hm_draw_intro(dl, f, F, W, H);
     lr_draw(dl, f, F, W, H, h);                          /* (2026-12-15) the Ranking screen, over everything */
+    tv_draw(dl, f, F, W, H);                             /* (2026-12-15) the stream on the whole screen */
     hs_toast_draw(dl, f, W, H);
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
         double age = ImGui::GetTime() - opened; if (age < 0.25) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, (int)(255 * (1 - age / 0.25)))); }
