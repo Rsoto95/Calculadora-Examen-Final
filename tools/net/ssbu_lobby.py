@@ -6875,6 +6875,8 @@ def main():
     ap.add_argument("--juke-del", type=int, metavar="N", help="jukebox: take club song N out (see /juke.tsv), and exit")
     ap.add_argument("--item-retire", type=int, metavar="ID", help="shop: take an item out (an author asked; its buyers get their coins back), and exit")
     ap.add_argument("--shop-status", action="store_true", help="shop: this week, the catalog, the moneymatches, and exit")
+    ap.add_argument("--shop-rotate-now", metavar="FILE", help="shop: this week's list made again with other skins, ADDED to it (the new ids written to FILE), and exit")
+    ap.add_argument("--shop-prune", metavar="FILE", help="shop: this week's items not listed in FILE taken out of its list, and exit")
     ap.add_argument("--no-halls", action="store_true", help="halls (1.9: several pairs playing at once) off: HALL is not answered, as an older lobby")
     o = ap.parse_args()
     ladder = None
@@ -6914,6 +6916,18 @@ def main():
                 title = o.juke_title or os.path.splitext(os.path.basename(o.juke_add))[0]
                 num, why = lib.add(blob, title, "the club", "")
                 print("added as club song %d" % num if num else "not added: %s" % why)
+            return 0
+        if (o.shop_rotate_now or o.shop_prune) and shop_mod is not None:      # (2026-12-15) the shop rotated now, in two steps
+            sh = shop_mod.Shop(ladder.db, o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop"), lobby=False, log=print)
+            if o.shop_rotate_now:
+                new, old = sh.rotate_now()
+                with open(o.shop_rotate_now, "w") as f:
+                    f.write("".join("%d\n" % i for i in new))
+                print("%d new items (%d fighters), %d old ones stay until --shop-prune" % (len(new), len({sh.item(i)["fighter"] for i in new}), len(old)))
+            else:
+                with open(o.shop_prune) as f:
+                    keep = [int(x) for x in f.read().split()]
+                print("%d items taken out of this week's list" % sh.prune_rotation(keep))
             return 0
         if (o.coins_give or o.coins_ledger or o.item_retire or o.shop_status) and shop_mod is not None:
             sh = shop_mod.Shop(ladder.db, o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop"), lobby=False)

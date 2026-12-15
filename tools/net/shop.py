@@ -43,12 +43,13 @@ GIFT_MIN_GAMES = 3                # active: this many counted ranked games in th
 GIFT_FROM = "2026-12-21"          # the first period with the gift (2026-12's monthly gift was given on 2026-12-10)
 PERIOD_DAYS = 7                   # (owner 2026-12-10, "rotating the store a little bit faster": option 2) the shop turns over every week
 GIFT_DAYS = 14                    # (owner 2026-12-10) the 1000 coins stay every two weeks (from PERIOD_ANCHOR: 12-07, 12-21, ...)
-PER_FIGHTER = 2                   # (owner 2026-12-10, option 2) skins of each fighter the players use in a period
+PER_FIGHTER = 3                   # skins of each fighter in a period (owner 2026-12-10: 2 of each fighter used; 2026-12-15: "cada
+                                  # personaje deberia de tener 3 skins como minimo": 3, and of every fighter, the used ones first)
 PERIOD_ANCHOR = 1796619600.0      # 2026-12-07 05:00 UTC: a period starts there (and every PERIOD_DAYS after)
 MAINS_DAYS = 30                   # the fighters the players use: their games of the last 30 days
 MAINS_PER_PLAYER = 2              # each player's most played fighters (with MAINS_MIN_GAMES games) get a skin in the shop
 MAINS_MIN_GAMES = 3
-ROTATION_MAX = 110                # the shop of a period at most (one per fighter used + the others)
+ROTATION_MAX = 300                # the shop of a period at most (2026-12-15: 3 of each of the 89 fighters + the others)
 RARITY_MIX = (("legendaria", 1), ("epica", 2), ("rara", 4), ("comun", 5))   # (owner: "not all of them should cost 300") per 12
 PRICES = {"comun": 300, "rara": 600, "epica": 1000, "legendaria": 1500}
 RARITY_WEIGHT = {"comun": 6, "rara": 3, "epica": 2, "legendaria": 1}
@@ -404,21 +405,24 @@ class Shop:
                     break
         return wk, items, max(0, int(week_start(t) + PERIOD - t))
 
-    def pick(self, week, n=ROTATION_SIZE, mains=None):
+    def pick(self, week, n=ROTATION_SIZE, mains=None, seed=None, avoid=()):
         """the items of a period: (owner 2026-12-10) one skin of each fighter the players use (mains()), the most played
         first, then others up to n; the rarities mixed as RARITY_MIX (not all commons); one item per mod while there are
-        other mods; none shown in the last ROTATION_REPEAT_WEEKS weeks when the catalog has enough"""
+        other mods; none shown in the last ROTATION_REPEAT_WEEKS weeks when the catalog has enough. (2026-12-15) every
+        fighter of the catalog gets PER_FIGHTER, the used ones first; seed / avoid: a rotation made again (rotate_now)"""
         recent = {r[0] for r in self.db.execute("SELECT item FROM shop_rotation WHERE week < ? AND week >= ?",
                                                 (week, (datetime.datetime.strptime(week, "%Y-%m-%d") - datetime.timedelta(weeks=ROTATION_REPEAT_WEEKS)).strftime("%Y-%m-%d")))}
+        recent |= set(avoid)
         rows = self.db.execute("SELECT id, rarity, link, fighter FROM items WHERE state = 'ok' ORDER BY id").fetchall()
         if not rows:
             return []
         mod = {r[0]: (r[2] or str(r[0])) for r in rows}
         rar = {r[0]: r[1] for r in rows}
         fig = {r[0]: r[3] for r in rows}
-        rng = random.Random(week)            # (the same period picks the same items: a restart changes nothing)
+        rng = random.Random(seed or week)    # (the same period picks the same items: a restart changes nothing)
         mains = self.mains() if mains is None else mains
         want = [f for f in sorted(mains, key=lambda f: (-mains[f], f)) if any(fig[i] == f for i in fig)]
+        want += sorted({f for f in fig.values() if f} - set(want))      # (2026-12-15) then every other fighter
         size = min(ROTATION_MAX, max(n, PER_FIGHTER * len(want) + n // 2))
         # the rarities of the period's slots: RARITY_MIX scaled to size, shuffled (a fighter's slot takes the next one it has)
         slots = []
@@ -458,6 +462,31 @@ class Shop:
             out.append(iid)
             mods.add(mod[iid])
         return out
+
+    def rotate_now(self):
+        """(2026-12-15, owner: "rota la tienda") this period's shop made again now, with other skins: the new list is ADDED to
+        the period's (the old one stays until the new files arrived: prune_rotation; the shop is never empty) -> (new, old)"""
+        wk = week_key(self.now())
+        self.publish(wk)
+        old = self.week_items(wk)
+        new = self.pick(wk, seed="%s/%d" % (wk, int(self.now())), avoid=old)
+        for i in new:
+            self.db.execute("INSERT OR IGNORE INTO shop_rotation (week, item) VALUES (?, ?)", (wk, i))
+        self.db.commit()
+        self.log("shop: week %s made again: %d new items beside its %d (they show as their files arrive)" % (wk, len(new), len(old)))
+        if self.dir:
+            self.write_wanted()
+        return new, old
+
+    def prune_rotation(self, keep):
+        """the period's items not in keep taken out of its list (rotate_now's second step) -> how many"""
+        wk = week_key(self.now())
+        keep = set(keep)
+        gone = [i for i in self.week_items(wk) if i not in keep]
+        for i in gone:
+            self.db.execute("DELETE FROM shop_rotation WHERE week = ? AND item = ?", (wk, i))
+        self.db.commit()
+        return len(gone)
 
     def stage(self, week):
         """the list of a week to come (made once)"""

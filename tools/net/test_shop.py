@@ -121,12 +121,25 @@ class ShopTest(unittest.TestCase):
         self.catalog([item(i, fighter="captain" if i <= 5 else "roy" if i <= 8 else "mario", rarity=("comun", "rara", "epica", "legendaria")[i % 4]) for i in range(1, 61)])
         out = self.shop.pick("2026-12-21", mains={"captain": 3, "roy": 1, "link": 1})
         figs = [self.shop.item(i)["fighter"] for i in out]
-        self.assertEqual(figs[:2], ["captain", "roy"])           # (one per fighter used, most played first; link has none)
-        self.assertEqual(figs[2:4], ["captain", "roy"])          # (then a second of each: PER_FIGHTER)
+        self.assertEqual(figs[:3], ["captain", "roy", "mario"])  # (one per fighter, the used ones first, most played first; link has none)
+        self.assertEqual(figs[3:6], ["captain", "roy", "mario"])  # (then a second of each, ... PER_FIGHTER)
+        self.assertTrue(all(figs.count(f) >= S.PER_FIGHTER for f in ("captain", "roy", "mario")))   # (2026-12-15: 3 each at least)
         self.assertGreaterEqual(len(out), S.ROTATION_SIZE)
         rar = [self.shop.item(i)["rarity"] for i in out]
         self.assertTrue(all(rar.count(r) >= 1 for r in ("comun", "rara", "epica", "legendaria")))
         self.assertLess(rar.count("comun"), len(out))
+
+    def test_rotate_now_and_prune(self):
+        self.catalog([item(i, fighter=("captain", "roy", "mario")[i % 3]) for i in range(1, 91)])
+        wk = S.week_key(self.clock())
+        self.shop.publish(wk)
+        old = self.shop.week_items(wk)
+        new, was = self.shop.rotate_now()
+        self.assertEqual(sorted(was), sorted(old))
+        self.assertFalse(set(new) & set(old))                     # (other skins)
+        self.assertEqual(sorted(self.shop.week_items(wk)), sorted(set(old) | set(new)))   # (added: the old ones stay for now)
+        self.assertEqual(self.shop.prune_rotation(new), len(old))
+        self.assertEqual(sorted(self.shop.week_items(wk)), sorted(new))
 
     def test_admin_never_below_zero(self):
         self.shop.give(self.a, 100)
