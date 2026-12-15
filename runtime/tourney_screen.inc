@@ -76,7 +76,9 @@ extern "C" int menu_tourney_open(void) {                /* any thread (match_sta
  * title, the rival, best of and coins, no tabs, bracket, players or tournament words. The set's steps (strikes, bans,
  * fighter, ready, problems) are the same code as a tournament set's. 1: the set looked at is this player's moneymatch;
  * *coins: its stake (0 unknown: the name is cut at 32 bytes, so the Ranked Room's last word is asked first). */
+static int tt_coli(const NetTourney *t) { return t->known && t->own_id && t->own_id == t->focus && !strncmp(t->own_name, "Coliseo:", 8); }      /* (2026-12-15) the Coliseo's set: a moneymatch first to N */
 static int tt_money(const NetTourney *t, int *coins) {
+    if (tt_coli(t)) { if (coins) { static NetColi c; *coins = net_coli_state(&c) ? c.coins : 0; } return 1; }
     if (!t->known || !t->own_id || t->own_id != t->focus || strncmp(t->own_name, "Moneymatch:", 11)) return 0;
     if (coins) {
         static NetHall h; net_hall_get(&h);
@@ -767,13 +769,13 @@ static void draw_tourney_screen(void) {
         else hs_slant(dl, ImVec2(-k, hy0), ImVec2(W * 0.36f, hy1), k, IM_COL32(236, 54, 62, 255), IM_COL32(150, 16, 30, 255));
         hs_slant(dl, ImVec2(W * 0.36f - k * 0.2f, hy0), ImVec2(W * 0.375f, hy1), k, IM_COL32(255, 200, 70, 255), IM_COL32(230, 140, 20, 255));
         float ts = H * 0.062f;
-        hs_text_outline(dl, F, ts, ImVec2(W * 0.035f, (hy0 + hy1 - ts) * 0.5f), white, money ? IM_COL32(0, 60, 30, 255) : IM_COL32(110, 0, 10, 255), money ? "MONEYMATCH" : "TOURNAMENT");
+        hs_text_outline(dl, F, ts, ImVec2(W * 0.035f, (hy0 + hy1 - ts) * 0.5f), white, money ? IM_COL32(0, 60, 30, 255) : IM_COL32(110, 0, 10, 255), tt_coli(&t) ? "COLISEO" : money ? "MONEYMATCH" : "TOURNAMENT");
         if (money) {
             float ns = H * 0.034f;
             if (t.set >= 0 && t.opp[0]) snprintf(tx, sizeof tx, "Against %s", t.opp); else snprintf(tx, sizeof tx, "Moneymatch");
             hs_fit(cut, sizeof cut, F, ns, W * 0.36f, tx);
             hs_text(dl, F, ns, ImVec2(W * 0.405f, hy0 + H * 0.012f), white, cut);
-            int o = snprintf(tx, sizeof tx, "Best of %d", t.set_bo ? t.set_bo : 3);
+            int o = tt_coli(&t) ? snprintf(tx, sizeof tx, "First to %d", ((t.set_bo ? t.set_bo : 5) + 1) / 2) : snprintf(tx, sizeof tx, "Best of %d", t.set_bo ? t.set_bo : 3);
             if (mm_coins > 0) o += snprintf(tx + o, sizeof tx - (size_t)o, "   -   %d SotoCoins each", mm_coins);
             snprintf(tx + o, sizeof tx - (size_t)o, "   -   3 stocks, 7:00, no items   -   it counts for your rating");
             dl->AddText(f, H * 0.021f, ImVec2(W * 0.405f, hy0 + H * 0.058f), dim, tx);

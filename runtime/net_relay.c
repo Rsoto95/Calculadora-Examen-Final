@@ -2907,6 +2907,88 @@ static void juke_state_rx(const uint8_t *p, int n) {   /* version, flags, votes,
     g_juke = j; g_juke_at = ms_now();
     ReleaseSRWLockExclusive(&g_juke_lock);
 }
+/* ---- (2026-12-15, lobby 3.10) the Coliseo of Smash Town: COLI (op, ft, arg, coins) to the lobby; COLI_STATE (text lines)
+ * from it, to every game on the lobby. A new countdown (the notice number changed) is announced to this player with a
+ * pop-up: at once, or when its fight is over (owner: "a los que estan en partida le cae cuando salga de partida"). */
+#define T_COLI 62
+#define T_COLI_STATE 63
+int dm_fight_on(void);                                  /* debug_mode.c */
+static SRWLOCK g_coli_lock = SRWLOCK_INIT;
+static NetColi g_coli; static uint64_t g_coli_at; static int g_coli_notice = -1, g_coli_pending, g_coli_told_set, g_coli_msg_n = -1;
+void net_coli_op(int op, int ft, uint32_t arg, int coins) {
+    if (!net_online() || !g_joined) return;
+    uint8_t p[4 + 8 + 1 + 1 + 4 + 2];
+    hdr(p, T_COLI); s64(p + 4, g_cookie); p[12] = (uint8_t)op; p[13] = (uint8_t)ft; s32(p + 14, arg); s16(p + 18, (uint16_t)(coins < 0 ? 0 : coins > 65535 ? 65535 : coins));
+    tx(p, sizeof p, &g_lobby);
+    if (op != NET_COLI_LOOK) say("coliseo: to the lobby: op %d (first to %d, arg %08x, %d coins)", op, ft, (unsigned)arg, coins);
+}
+int net_coli_state(NetColi *out) {
+    AcquireSRWLockShared(&g_coli_lock);
+    int ok = g_coli_at != 0 && g_joined;
+    if (ok) {
+        *out = g_coli;
+        int gone = (int)((ms_now() - g_coli_at) / 1000);
+        out->left = out->left > gone ? out->left - gone : 0;
+    }
+    ReleaseSRWLockShared(&g_coli_lock);
+    return ok;
+}
+static void coli_name(char *out, size_t n, const char *s) {
+    size_t k = 0;
+    for (; *s && *s != '\n' && *s != '\r' && k + 1 < n; s++) out[k++] = *s;
+    out[k] = 0;
+}
+static void coli_state_rx(const uint8_t *p, int n) {   /* (client thread) the text lines of tools/net/ssbu_lobby.py coli_lines */
+    static char text[1200];
+    if (n <= 0) return;
+    if (n > (int)sizeof text - 1) n = (int)sizeof text - 1;
+    memcpy(text, p, (size_t)n); text[n] = 0;
+    NetColi c; memset(&c, 0, sizeof c);
+    for (char *line = text; line && *line; ) {
+        char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+        unsigned ip = 0; int a[7] = {0}, used = 0;
+        if (sscanf(line, "st %d %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6]) == 7) { c.state = a[0]; c.fight = a[1]; c.ft = a[2]; c.coins = a[3]; c.left = a[4]; c.tid = a[5]; c.notice = a[6]; }
+        else if (!strncmp(line, "off ", 4)) c.off = 1;
+        else if (!strncmp(line, "busy ", 5)) c.busy = 1;
+        else if ((line[0] == 'a' || line[0] == 'b') && line[1] == ' ' && sscanf(line + 2, "%x %d %n", &ip, &a[0], &used) >= 2 && used > 0) { int k = line[0] == 'b'; c.ip[k] = ip; c.rank[k] = a[0]; coli_name(c.name[k], sizeof c.name[k], line + 2 + used); }
+        else if (sscanf(line, "sc %d %d %d", &a[0], &a[1], &a[2]) == 3) { c.score[0] = a[0]; c.score[1] = a[1]; c.open = a[2]; }
+        else if (sscanf(line, "pl %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6) { c.pool[0] = a[0]; c.pool[1] = a[1]; c.people[0] = a[2]; c.people[1] = a[3]; c.mult[0] = a[4]; c.mult[1] = a[5]; }
+        else if (sscanf(line, "me %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6) { c.role = a[0]; c.side = a[1]; c.put = a[2]; c.would = a[3]; c.pressed[0] = a[4]; c.pressed[1] = a[5]; }
+        else if (sscanf(line, "rs %d %d %d %d %d %n", &a[0], &a[1], &a[2], &a[3], &a[4], &used) >= 5 && used > 0) {
+            c.rs_fight = a[0]; c.rs_winner = a[1]; c.rs_delta = a[2]; c.rs_score[0] = a[3]; c.rs_score[1] = a[4];
+            char *bar = strchr(line + used, '|');
+            if (bar) { *bar = 0; coli_name(c.rs_name[0], sizeof c.rs_name[0], line + used); coli_name(c.rs_name[1], sizeof c.rs_name[1], bar + 1); }
+        }
+        else if (sscanf(line, "ms %d %n", &a[0], &used) >= 1 && used > 0) { c.msg_n = a[0]; coli_name(c.msg, sizeof c.msg, line + used); }
+        line = nl ? nl + 1 : NULL;
+    }
+    AcquireSRWLockExclusive(&g_coli_lock);
+    int first = g_coli_at == 0;
+    g_coli = c; g_coli_at = ms_now();
+    if (c.state >= NET_COLI_COUNTDOWN && c.notice != g_coli_notice) { g_coli_notice = c.notice; g_coli_pending = 1; g_coli_told_set = c.state == NET_COLI_SET; }
+    else if (c.state == NET_COLI_SET && !g_coli_told_set && c.role == 0) { g_coli_told_set = 1; g_coli_pending = 2; }
+    if (c.state < NET_COLI_COUNTDOWN) { g_coli_pending = 0; if (first) g_coli_notice = c.notice; }
+    ReleaseSRWLockExclusive(&g_coli_lock);
+}
+static void coli_tick(void) {                           /* (client thread, about 4 times a second) the announcement, when this player is not in a fight */
+    if (!g_coli_pending) return;
+    if (dm_fight_on() || net_tourney_in_match()) return;
+    NetColi c; int kind;
+    AcquireSRWLockExclusive(&g_coli_lock);
+    c = g_coli; kind = g_coli_pending; g_coli_pending = 0;
+    int gone = (int)((ms_now() - g_coli_at) / 1000); c.left = c.left > gone ? c.left - gone : 0;
+    ReleaseSRWLockExclusive(&g_coli_lock);
+    if (c.state < NET_COLI_COUNTDOWN || c.role != 0) return;      /* (over already; the fighters know) */
+    char t[320];
+    if (kind == 1 && c.state == NET_COLI_COUNTDOWN)
+        snprintf(t, sizeof t, "%s vs %s: a %d games, %d SotoCoins cada uno.\nEmpieza en %d:%02d. Ve a verla: Ranked Room > puerta de abajo > Smash Town > COLISEO\n(en el mapa de la sala: Y te lleva caminando).",
+                 c.name[0], c.name[1], c.ft, c.coins, c.left / 60, c.left % 60);
+    else
+        snprintf(t, sizeof t, "%s vs %s: a %d games. El set ya empezo (%d-%d).\nVe a verla: Ranked Room > puerta de abajo > Smash Town > COLISEO\n(en el mapa de la sala: Y te lleva caminando).",
+                 c.name[0], c.name[1], c.ft, c.score[0], c.score[1]);
+    menu_popup("MONEYMATCH EN EL COLISEO", t);
+    say("coliseo: announced: %s vs %s, first to %d (%s)", c.name[0], c.name[1], c.ft, kind == 1 && c.state == NET_COLI_COUNTDOWN ? "the countdown" : "the set is on");
+}
 static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
     if (n < 1) return;
     int k = p[0];
@@ -3455,10 +3537,15 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     }
     if (now.set >= 0 && (old.set != now.set || old.game != now.game)) say("tournament: set %d, game %d against %s", now.set, now.game, now.opp);
     if (now.set >= 0 && old.set < 0 && old.known && now.me >= 0) {      /* (2026-12-10, owner: "a warning that it is his turn") */
-        if (!strncmp(now.own_name, "Moneymatch:", 11)) m[0] = 0;      /* (2026-12-13) a moneymatch: the lobby's own word and its screen say it */
+        if (!strncmp(now.own_name, "Moneymatch:", 11) || !strncmp(now.own_name, "Coliseo:", 8)) m[0] = 0;      /* (2026-12-13) a moneymatch: the lobby's own word and its screen say it */
         else if (now.station > 0) snprintf(m, sizeof m, "Your tournament match against %s is ready: STATION %d.\nOn the Ranked Room's map: go to the TOURNAMENT ROOM and sit at station %d.\nWithout the map: open the Tournament screen.", now.opp, now.station, now.station);      /* (lobby 3.6) */
         else snprintf(m, sizeof m, "Your tournament match against %s is ready.\nOpen the Tournament screen to play it.\nUntil it is over you cannot play in the Ranked Room (watching is fine).", now.opp);
         if (m[0]) menu_popup("TOURNAMENT: YOUR TURN", m);
+    }
+    if (old.known && old.set >= 0 && !strncmp(old.own_name, "Coliseo:", 8) && (now.set < 0 || now.own_id != old.own_id)) {      /* (2026-12-15) the Coliseo's set over */
+        say("tournament: the Coliseo's set against %s is over (%d - %d at the lobby's last word)", old.opp, old.mine, old.theirs);
+        snprintf(m, sizeof m, "Tu moneymatch del Coliseo contra %s termino.\nEntra a la Ranked Room para ver el resultado y tus SotoCoins.", old.opp);
+        menu_popup("COLISEO", m);
     }
     if (old.known && old.set >= 0 && !strncmp(old.own_name, "Moneymatch:", 11) && (now.set < 0 || now.own_id != old.own_id)) {      /* (2026-12-13) a moneymatch over: no tournament words */
         say("tournament: the moneymatch against %s is over (%d - %d at the lobby's last word)", old.opp, old.mine, old.theirs);
@@ -4279,6 +4366,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             snprintf(g_reject, sizeof g_reject, "no answer from the host (router?)");
         }
         if (!g_joined && t - last_join >= 500) { send_join(); last_join = t; }
+        { static uint64_t coli_t; if (t - coli_t >= 250) { coli_t = t; coli_tick(); } }      /* (lobby 3.10) the Coliseo's announcement */
         if (g_joined && t - last_ping >= 1000) {
             uint8_t p[4 + 8 + 8 + 1];
             int nd = 0;
@@ -4386,6 +4474,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_JUKE_STATE:                              /* (lobby 3.9) the jukebox */
             if (g_joined) juke_state_rx(buf + 4, n - 4);
+            break;
+        case T_COLI_STATE:                              /* (lobby 3.10) the Coliseo */
+            if (g_joined) coli_state_rx(buf + 4, n - 4);
             break;
         case T_ARC_STATE:                               /* (lobby 3.8) the arcade machines */
             if (g_joined) arc_state_rx(buf + 4, n - 4);

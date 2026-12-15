@@ -128,6 +128,8 @@ void net_arc_op(int op, int cab, uint32_t hash, uint32_t size, const char *title
 int net_arc_cabs(NetArcCab *out, int max) { (void)out; (void)max; return 0; }
 void net_juke_op(int op, int kind, uint64_t id, const char *title) { (void)op; (void)kind; (void)id; (void)title; }
 int net_juke_state(NetJuke *out) { (void)out; return 0; }
+void net_coli_op(int op, int ft, uint32_t arg, int coins) { (void)op; (void)ft; (void)arg; (void)coins; }
+int net_coli_state(NetColi *out) { (void)out; return 0; }
 int net_arc_go_take(NetArcGo *out) { (void)out; return 0; }
 void net_arc_send_in(const uint8_t *body, int n) { (void)body; (void)n; }
 int net_media_get(const char *name, const char *out_path, volatile long *count, uint32_t most) { (void)name; (void)out_path; (void)count; (void)most; return -1; }

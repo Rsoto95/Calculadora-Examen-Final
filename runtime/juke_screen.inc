@@ -373,7 +373,7 @@ static void jk_time(char *out, size_t n, float s) { int t = (int)(s < 0 ? 0 : s)
 static void jk_frame(const NetHall *h) {
     g_jk_coins = h->mm_known ? h->mm_balance - h->mm_held : -1;
     tv_set_light(rooms_light()); juke_set_light(rooms_light());      /* (2026-12-15) the rooms' light mode, F1 > Graphics */
-    const int room = (g_hm_view == 1 && g_hm_room == 1) ? 2 : 1;
+    const int room = (g_hm_view == 1 && g_hm_room != 0) ? 2 : 1;
     g_jk_known = net_juke_state(&g_jk);
     static double asked;
     double now = ImGui::GetTime();
@@ -390,7 +390,7 @@ static void jk_frame(const NetHall *h) {
 }
 
 static void jk_open(const char *why) {
-    if ((g_hm_view == 1 && g_hm_room == 1)) return;
+    if ((g_hm_view == 1 && g_hm_room != 0)) return;
     g_jk_open = 1;
     if (!g_jk_known || !g_jk.playing) g_jk_tab = g_jk_tab ? g_jk_tab : JK_SMASH;
     juke_catalog_ready();
@@ -449,7 +449,7 @@ static void jk_act(int tab, int sel) {                  /* A on a row */
 static int jk_keys(uint64_t down) {                     /* its keys while open (1 = taken) */
     if (!g_jk_open) {
         int jb = 0; for (int i = 0; i < 20; i++) if (nnpad_kb_vk(i) == 'J') jb = 1;
-        if (!jb && !g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_J, false) && !(g_hm_view == 1 && g_hm_room == 1)) { jk_open("J"); return 1; }
+        if (!jb && !g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_J, false) && !(g_hm_view == 1 && g_hm_room != 0)) { jk_open("J"); return 1; }
         return 0;
     }
     if (g_jk_searching && g_ct_on && g_ct_mode) { char q[sizeof g_jk_q * 2]; ct_text(q, sizeof q); snprintf(g_jk_q, sizeof g_jk_q, "%s", q); g_jk_sel[g_jk_tab] = 0; g_jk_top[g_jk_tab] = 0; if (down & BIT(B_B)) ct_stop("B (jukebox search)"); return 1; }
@@ -505,7 +505,7 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
 
 /* ---- the bar at the top of the Ranked Room */
 static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
-    if (g_jk_open || (g_hm_view == 1 && g_hm_room == 1)) return;
+    if (g_jk_open || (g_hm_view == 1 && g_hm_room != 0)) return;
     char t[200], name[128];
     float s = H * 0.02f;
     if (!g_jk_known) return;

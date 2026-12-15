@@ -232,6 +232,12 @@ try:                         # (2026-12-15) juke.py, the same way: the Ranked Ro
     _spec.loader.exec_module(juke_mod)
 except (ImportError, OSError):
     juke_mod = None
+try:                         # (2026-12-15) coliseo.py, the same way: the Coliseo of Smash Town
+    _spec = importlib.util.spec_from_file_location("coliseo", os.path.join(os.path.dirname(os.path.abspath(__file__)), "coliseo.py"))
+    coliseo_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(coliseo_mod)
+except (ImportError, OSError):
+    coliseo_mod = None
 try:                         # (2026-12-10) shop.py, the same way: SotoCoins, the skin shop, moneymatches
     _spec = importlib.util.spec_from_file_location("shop", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shop.py"))
     shop_mod = importlib.util.module_from_spec(_spec)
@@ -246,7 +252,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.9"
+LOBBY_VERSION = "3.10"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -309,6 +315,31 @@ ARC_CABS, ARC_EVERY = 4, 3.0
 # lobby -> the room's games with the map: see juke.py. The club's songs: POST /api/juke/up (an MP3 from a game in the lobby),
 # GET /juke.tsv, GET /juke/<n>.mp3 (--juke-dir, default juke beside --ladder-db; --juke-add / --juke-del on the command line).
 JUKE, JUKE_STATE = 60, 61
+# 3.10 (2026-12-15, owner: "una sala ... tipo coliseo o pelea de gallos ... solo se podria hacer una a la vez ... tienen que
+# esperar 5mins y un anuncio le cae a todos"): the Coliseo of Smash Town (coliseo.py): ONE big moneymatch at a time, a set
+# first to 3 / 5 / 7 / 10, the public puts SotoCoins in a pool.
+#   COLI game -> lobby: cookie, op u8, ft u8, arg u32, coins u16. Ops: 1 offer (arg: the rival's ip), 2 accept, 3 decline /
+#     take the offer back, 4 cancel (a fighter, before the set), 5 START, 6 put coins (arg: 1 fighter A, 2 fighter B),
+#     7 ask for the state.
+#   COLI_STATE lobby -> EVERY game on the lobby (not only the room's: the announcement reaches the main menu), text lines:
+#     st <0 idle|1 offer|2 agreed|3 countdown|4 set> <fight> <ft> <coins each> <s left> <tournament id> <announcements n>
+#     a <ip hex> <rank> <name>      b <ip hex> <rank> <name>
+#     sc <games A> <games B> <pool open 0|1>
+#     pl <coins on A> <coins on B> <people on A> <people on B> <x100: 100 coins on A now would become> <the same on B>
+#     me <0 public|1 fighter A|2 fighter B> <my side 0|1|2> <my coins> <what they would become> <A pressed START> <B pressed>
+#     rs <fight> <winner 0 none|1|2> <my coins won or lost> <games A> <games B> <A>|<B>     (the last fight, COLI_LAST_FOR s)
+#     ms <n> <text>                 (a message for this game, shown when n changes)
+# The set is a ladder-kind one-set tournament (COLI_RULES, like a moneymatch's) anyone may watch (TOURNEY op T_WATCH with
+# the tournament id of st). A fighter whose game is gone has COLI_GONE_FOR s to come back (owner: "tiene 8mins para volver
+# o si no pierde el set"). The walkers' look byte (HALL_POS) has a second room bit: 0x40 (0x08 | 0x40: 0 Ranked Room,
+# 0x08 Tournament Room, 0x40 Smash Town, 0x48 the Coliseo).
+COLI, COLI_STATE = 62, 63
+COLI_GONE_FOR = float(os.environ.get("SSBU_COLI_GONE_FOR", "480"))
+COLI_WAIT_FOR = float(os.environ.get("SSBU_COLI_WAIT_FOR", "480"))     # s after the countdown a fighter away / in a fight is waited for
+COLI_EVERY, COLI_LAST_FOR = 5.0, 120.0
+_COLI_NOSHOW = int(os.environ.get("SSBU_COLI_NOSHOW", "480"))
+COLI_RULES = {"kind": "ladder", "coli": 1, "checkin": False, "bans": 3, "stocks": 3, "noshow": _COLI_NOSHOW, "noshow_first": _COLI_NOSHOW,
+              "turn_for": 60, "organizer_name": "Coliseo"}             # (+ bo = 2 ft - 1; cid, coins, fight)
 # 3.6 (2026-12-14, owner: "the tournaments in a room of their own with about 15 setups; when your set comes it gives you a
 # station, you go and sit there, and sitting opens the stage bans and all the rest"): every set being played (a bracket's,
 # an arena's) gets one of T_STATIONS stations of the Tournament Room while it is on, the lowest free one; with more sets
@@ -382,8 +413,8 @@ LADDER_DC_SILENT = 5.0          #   the player whose game lost the lobby too (go
 # (2026-12-12) T_LEAVE_SET (23): a player cancels its one-set match (Ranked queue, moneymatch) before its first game.
 # LADDER_STALL_FOR s with no step made by a player (a game that keeps closing and coming back never is "gone"): the match
 # ends by itself (no game played: cancelled; else the player still here, or the one ahead, wins it)
-LADDER_STALL_FOR = float(os.environ.get("SSBU_LADDER_STALL_FOR", "300"))
-LADDER_GONE_FOR = float(os.environ.get("SSBU_LADDER_GONE_FOR", "180"))   # s: a ladder player's game gone this long: the other wins the set (both gone: no set, no rating)
+LADDER_STALL_FOR = _LADDER_STALL_FOR = float(os.environ.get("SSBU_LADDER_STALL_FOR", "300"))
+LADDER_GONE_FOR = _LADDER_GONE_FOR = float(os.environ.get("SSBU_LADDER_GONE_FOR", "180"))   # s: a ladder player's game gone this long: the other wins the set (both gone: no set, no rating)
 T_PLAYER_OPS = (T_STAGE, T_READY, T_UNREADY, T_PROBLEM, T_CUT)
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
 F_PEER_GONE, F_PAD_LOST, F_PEER_STALLED = 2, 8, 16        # (they act on the player's own set, whatever tournament it looks at)
@@ -527,6 +558,7 @@ class Client:
         self.shop_seq = None      # 3.5: the last SHOP op done (its seq) and the message it left
         self.shop_msg = ""
         self.shop_ver = 0
+        self.coli_msg, self.coli_n = "", 0      # 3.10: the Coliseo's last message for this game (COLI_STATE "ms")
         self.mm_msg = ""          # 3.5: the last moneymatch message (HALL_STATE "MM") and its number
         self.mm_n = 0
 
@@ -740,8 +772,8 @@ class TourneyMixin:
         match, or with one game's result missing) after LADDER_DC_FRAMES of fight: the player whose game also lost the
         lobby (gone, or silent LADDER_DC_SILENT s) loses the whole set, and its rating. Both still on the lobby (only the
         link between the two broke) or both gone: nobody is blamed (the game is played again). Returns 1 when it decided."""
-        if not any(k in why for k in ("disconnection", "left the match", "only one")):
-            return 0
+        if not any(k in why for k in ("disconnection", "left the match", "only one")) or t.rules.get("coli"):
+            return 0                                # (3.10: a Coliseo fighter has COLI_GONE_FOR s to come back: lq_guard)
         frames = max((r.get("frames") or 0 for r in by), default=0)
         if frames < LADDER_DC_FRAMES:
             return 0
@@ -770,6 +802,8 @@ class TourneyMixin:
             return
         for t in [x for x in self.tourneys.all.values() if x.is_ladder() and x.state == "running"]:
             gone = []
+            coli = bool(t.rules.get("coli"))        # 3.10: the Coliseo's set: 8 minutes to come back
+            LADDER_GONE_FOR, LADDER_STALL_FOR = (COLI_GONE_FOR, COLI_GONE_FOR + 120) if coli else (_LADDER_GONE_FOR, _LADDER_STALL_FOR)
             for e in (0, 1):
                 key = (t.id, e)
                 if self.t_client(t, e) is None:
@@ -900,7 +934,7 @@ class TourneyMixin:
     def lq_told_cancel(self, t):
         """(2026-12-12) a one-set match cancelled by the clock or by a player: both are told in the Ranked Room (a
         moneymatch's own words come from t_money: the stakes back)"""
-        if t.state != "cancelled" or t.rules.get("money"):
+        if t.state != "cancelled" or t.rules.get("money") or t.rules.get("coli"):
             return
         for e in (0, 1):
             x = self.t_client(t, e)
@@ -1409,6 +1443,7 @@ class TourneyMixin:
         self.t_pay(t)
         self.t_pay_coins(t)
         self.t_money(t)
+        self.t_coli(t, now)
         self.tourneys.save(t)
         self.arena_child(t, now)                        # (2026-12-12) an arena's set over: its point
         for x in list(self.by_at.values()):
@@ -2363,6 +2398,9 @@ class Lobby(TourneyMixin):
         self.score_seeds = {}     # 1.8: match seeds already counted (both games send their RESULT)
         self.stats = {"relayed game datagrams": 0, "ldn messages": 0, "dropped": 0}
         self.shop = None          # 3.5: shop.Shop (main: with the ladder)
+        self.coli = None          # 3.10: coliseo.Coliseo (main: with the shop)
+        self.coli_at = 0.0        # when COLI_STATE went to everyone last
+        self.coli_wait = None     # when the countdown ended with a fighter away (COLI_WAIT_FOR)
         self.club_secret = None   # (2026-12-10) --club-invite-secret: signs the members' invitation links (alta.py checks them)
         self.shop_used = collections.deque(maxlen=1000)    # 3.5: item files downloaded (the web thread; shop_drain)
 
@@ -2600,6 +2638,8 @@ class Lobby(TourneyMixin):
             self.on_arc(c, p, now)                      # 3.8
         elif kind == JUKE and self.halls_on and len(p) >= 82 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_juke(c, p, now)                     # 3.9
+        elif kind == COLI and len(p) >= 20 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_coli(c, p, now)                     # 3.10
         elif kind == ARC_IN and self.halls_on and 16 <= len(p) <= 12 + 96 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_arc_in(c, p)                        # 3.8
         elif kind == DATA and len(p) >= 16:
@@ -3239,6 +3279,7 @@ class Lobby(TourneyMixin):
             if now - r.updated > ROOM_TIMEOUT:
                 self.close_room(r, "no advertisement for %d s" % ROOM_TIMEOUT)
         self.t_sweep(now)
+        self.coli_sweep(now)                             # 3.10
         self.lq_sweep(now)
         self.hall_sweep(now)
         if self.ladder is not None:                  # (2026-12-01) games whose second report never came: left, or disputed
@@ -3474,6 +3515,244 @@ class Lobby(TourneyMixin):
                     self.mm_say(x, "Ganaste el moneymatch: +%d SotoCoins." % got if e == v["winner"] else
                                 "Perdiste el moneymatch contra %s." % w["name"])
         t.rules["money_done"] = 1
+
+    # ---- 3.10 (2026-12-15): the Coliseo of Smash Town (coliseo.py)
+    def coli_say(self, c, msg):
+        if c is not None:
+            c.coli_msg, c.coli_n = msg, (c.coli_n + 1) & 0xFF
+
+    def coli_names(self, f):
+        return "%s vs %s" % tuple(f["names"])
+
+    def on_coli(self, c, p, now):
+        col = self.coli
+        op, ft, arg, coins = struct.unpack_from(">BBIH", p, 12)
+        if col is None or c.ladder_id is None:
+            if op != 7:
+                self.coli_say(c, "El Coliseo necesita una cuenta ranked." if col is not None else "Este servidor no tiene Coliseo.")
+            return self.coli_send(c, now)
+        acc, f = c.ladder_id, col.f
+        other = None
+        if f is not None and acc in (f["a"], f["b"]):
+            other = self.client_of_acc(f["b"] if acc == f["a"] else f["a"])
+        if op == 1:
+            o = self.by_ip.get(arg)
+            if o is None or o is c or o.ladder_id is None or o.hall is None or o.hall is not c.hall:
+                self.coli_say(c, "Ese jugador ya no esta en la sala o no tiene cuenta ranked.")
+            else:
+                rat = [(self.ladder.player(x.ladder_id) or (None, 1500.0))[1] for x in (c, o)]
+                why = col.offer(acc, o.ladder_id, (c.ladder_why, o.ladder_why), rat, ft, coins)
+                if why:
+                    self.coli_say(c, why)
+                else:
+                    self.coli_say(c, "Retaste a %s en el Coliseo: a %d games por %d SotoCoins. Tiene %d s para aceptar." % (o.ladder_why, ft, coins, int(coliseo_mod.OFFER_S)))
+                    self.coli_say(o, "%s te reta en el Coliseo: a %d games por %d SotoCoins cada uno." % (c.ladder_why, ft, coins))
+                    self.say("coliseo: %s challenges %s (first to %d, %d coins each)" % (c.ladder_why, o.ladder_why, ft, coins))
+        elif op == 2:
+            why = col.accept(acc)
+            if why:
+                self.coli_say(c, why)
+            else:
+                for x in (c, other):
+                    self.coli_say(x, "Pelea acordada. Cuando los dos presionen COMENZAR empieza la cuenta de %d minutos y se avisa a todo el club." % int(coliseo_mod.COUNTDOWN_S // 60))
+        elif op == 3:
+            if col.decline(acc):
+                self.coli_say(c, "Reto retirado.")
+                self.coli_say(other, "%s no acepto la pelea del Coliseo." % c.ladder_why)
+        elif op == 4:
+            if f is not None and f["state"] == coliseo_mod.SET:
+                self.coli_say(c, "El set ya empezo: no se puede cancelar. Si te vas tienes 8 minutos para volver o pierdes el set.")
+            elif col.cancel(acc, "%s cancelled" % c.ladder_why):
+                self.say("coliseo: %s cancelled the fight: everything back" % c.ladder_why)
+                self.coli_wait = None
+                for x in (c, other):
+                    self.coli_say(x, "La pelea del Coliseo se cancelo: todas las SotoCoins se devolvieron.")
+        elif op == 5:
+            got = col.start(acc)
+            if got == "wait":
+                self.coli_say(c, "Listo. Falta que tu rival presione COMENZAR.")
+                self.coli_say(other, "%s ya presiono COMENZAR: faltas tu." % c.ladder_why)
+            elif got == "go":
+                f = col.f
+                self.say("coliseo %d: %s, first to %d, %d coins each: the countdown began" % (f["id"], self.coli_names(f), f["ft"], f["coins"]))
+                for x in (c, other):
+                    self.coli_say(x, "La cuenta empezo: el set comienza en %d minutos. Quedate en el Coliseo." % int(coliseo_mod.COUNTDOWN_S // 60))
+            elif got:
+                for x in (c, other):
+                    self.coli_say(x, got)
+        elif op == 6:
+            side = arg - 1
+            why = col.put(acc, side, coins)
+            if why:
+                self.coli_say(c, why)
+            else:
+                f = col.f
+                self.coli_say(c, "Pusiste %d SotoCoins a %s." % (coins, f["names"][side]))
+                self.say("coliseo %d: %s puts %d coins on %s (%d-%d)" % (f["id"], c.ladder_why, coins, f["names"][side], f["score"][0], f["score"][1]))
+        if op == 7:
+            self.coli_send(c, now)
+        else:
+            self.coli_all(now)
+
+    def coli_lines(self, c, now):
+        col, cm = self.coli, coliseo_mod
+        acc = c.ladder_id
+        out = []
+        f = col.f
+        if f is None:
+            out.append("st 0 0 0 0 0 0 %d" % col.n)
+        else:
+            show = f["state"] >= cm.COUNTDOWN or acc in (f["a"], f["b"])      # (an offer is the two fighters' business)
+            if not show:
+                out.append("st 0 0 0 0 0 0 %d" % col.n)
+                out.append("busy 1")
+            else:
+                out.append("st %d %d %d %d %d %d %d" % (f["state"], f["id"], f["ft"], f["coins"], col.left(), f["tid"], col.n))
+                for tag, a in (("a", f["a"]), ("b", f["b"])):
+                    x = self.client_of_acc(a)
+                    out.append("%s %08x %d %s" % (tag, x.ip if x is not None else 0, self.ladder.rank_code(a) if self.ladder is not None else 0, f["names"][0 if tag == "a" else 1]))
+                out.append("sc %d %d %d" % (f["score"][0], f["score"][1], 1 if col.open() else 0))
+                if f["state"] >= cm.COUNTDOWN:
+                    pool, n, _sh = col.pools()
+                    mult = [int(round(col.mult(s) * 100)) if col.open() else 0 for s in (0, 1)]
+                    out.append("pl %d %d %d %d %d %d" % (pool[0], pool[1], n[0], n[1], mult[0], mult[1]))
+                role = 1 if acc == f["a"] else 2 if acc == f["b"] else 0
+                side, put, would = col.mine(acc) if (acc is not None and f["state"] >= cm.COUNTDOWN) else (None, 0, 0)
+                out.append("me %d %d %d %d %d %d" % (role, 0 if side is None else side + 1, put, would, 1 if f["a"] in f["start"] else 0, 1 if f["b"] in f["start"] else 0))
+        last = col.last
+        if last is not None and time.time() - last["at"] < COLI_LAST_FOR:
+            w = last["winner"]
+            out.append("rs %d %d %d %d %d %s|%s" % (last["id"], 0 if w is None else w + 1, last["pay"].get(acc, 0) if acc is not None else 0,
+                                                     last["score"][0], last["score"][1], last["names"][0], last["names"][1]))
+        if c.coli_msg:
+            out.append("ms %d %s" % (c.coli_n, c.coli_msg))
+        return out
+
+    def coli_send(self, c, now):
+        if self.coli is None:
+            return self.send(hdr(COLI_STATE) + b"off 1\n", c.at)
+        self.send(hdr(COLI_STATE) + ("\n".join(self.coli_lines(c, now)) + "\n").encode("utf-8", "replace")[:1100], c.at)
+
+    def coli_all(self, now):
+        self.coli_at = now
+        for x in list(self.by_at.values()):
+            self.coli_send(x, now)
+
+    def coli_sweep(self, now):
+        """the offer's and the countdown's clocks; the set started when the countdown ends; COLI_STATE to everyone every
+        COLI_EVERY s while there is a fight (UDP: an announcement lost is sent again)"""
+        col, cm = self.coli, coliseo_mod
+        if col is None:
+            return
+        f = col.f
+        got = col.tick()
+        if got == "expired":
+            for acc in (f["a"], f["b"]):
+                self.coli_say(self.client_of_acc(acc), "El reto del Coliseo vencio.")
+            return self.coli_all(now)
+        f = col.f
+        if f is not None and f["state"] == cm.COUNTDOWN and col.left() == 0:
+            a, b = self.client_of_acc(f["a"]), self.client_of_acc(f["b"])
+            busy = [x is None or (x.rb_to and now - x.rb_at <= FIGHT_SEEN) or self.lq_ladder_match(x) is not None for x in (a, b)]
+            if not any(busy) and self.tourneys is not None:
+                self.coli_wait = None
+                self.coli_go(a, b, now)
+            else:
+                if self.coli_wait is None:
+                    self.coli_wait = now
+                    for x in (a, b):
+                        self.coli_say(x, "El set del Coliseo te espera: termina lo que haces y vuelve ya.")
+                if now - self.coli_wait >= COLI_WAIT_FOR or self.tourneys is None:
+                    self.coli_wait = None
+                    self.say("coliseo %d: a fighter was not there %d s after the countdown: cancelled, everything back" % (f["id"], COLI_WAIT_FOR))
+                    col.settle(None, "a fighter was not there")
+                    for x in (a, b):
+                        self.coli_say(x, "La pelea del Coliseo se cancelo porque un peleador no llego: todas las SotoCoins se devolvieron.")
+            return self.coli_all(now)
+        active = col.f is not None and col.f["state"] >= cm.COUNTDOWN
+        recent = col.last is not None and time.time() - col.last["at"] < 15.0
+        if (active or recent) and now - self.coli_at >= COLI_EVERY:
+            self.coli_all(now)
+
+    def coli_go(self, a, b, now):
+        """the countdown ended: the fighters' set (a ladder-kind one-set tournament, as money_start)"""
+        col = self.coli
+        f = col.f
+        h = a.hall
+        for x in (a, b):
+            if x.hall is not None:
+                if x.hall.station_of(x) is not None:
+                    self.hall_stand(x.hall, x, "fights in the Coliseo")
+                if x.hall.line_of(x) is not None:
+                    self.hall_unqueue(x.hall, x, "fights in the Coliseo")
+            self.lq_leave(x, "fights in the Coliseo")
+        bo = 2 * f["ft"] - 1
+        rules = dict(COLI_RULES, bo=bo, bo_top8=bo, bo_finals=bo, cid=f["cid"], coins=f["coins"], fight=f["id"],
+                     part=[a.part[0].decode("ascii", "replace"), a.part[1]])
+        t = self.tourneys.create("Coliseo: %s vs %s (%d)" % (a.ladder_why, b.ladder_why, f["coins"]), "", rules)
+        for x in (a, b):
+            row = self.ladder.player(x.ladder_id)
+            t.sign_up(x.ladder_id.hex(), x.ladder_why, row[1] if row else None)
+        t.start()
+        self.shop.set_tid(f["cid"], t.id)
+        col.set_started(t.id)
+        for x, y in ((a, b), (b, a)):
+            self.coli_say(x, "Empieza el set del Coliseo contra %s: a %d games. Se abre la pantalla del set." % (y.ladder_why, f["ft"]))
+        self.say("coliseo %d: %s: the set began (set %d, first to %d)" % (f["id"], self.coli_names(f), t.id, f["ft"]))
+        self.t_changed(t, now)
+
+    def coli_score(self, t, f):
+        """the set's games as [fighter a's, fighter b's] (the set's own order is its seeding's)"""
+        v = t.view[0] if t.view else None
+        if v is None or None in v["p"]:
+            return [0, 0]
+        sc = t.score(0)
+        return list(sc) if bytes.fromhex(t.entrants[v["p"][0]]["pid"]) == f["a"] else [sc[1], sc[0]]
+
+    def t_coli(self, t, now):
+        """the Coliseo's set changed: its score to everyone; over (or cancelled): the stakes and the pool (once)"""
+        col = self.coli
+        if col is None or not t.rules.get("coli") or t.rules.get("coli_done"):
+            return
+        f = col.f
+        if f is None or f["tid"] != t.id:
+            if t.state in ("done", "cancelled"):
+                t.rules["coli_done"] = 1
+            return
+        if t.state not in ("done", "cancelled"):
+            sc = self.coli_score(t, f)
+            if col.set_score(sc[0], sc[1]):
+                self.say("coliseo %d: %s: %d-%d" % (f["id"], self.coli_names(f), sc[0], sc[1]))
+                self.coli_all(now)
+            return
+        r = t.results.get("0") or {}
+        v = t.view[0] if t.view else None
+        sc = self.coli_score(t, f)
+        col.set_score(sc[0], sc[1])
+        # (a set with a winner pays, whatever way it was won: owner, "tiene 8mins para volver o si no pierde el set")
+        if t.state == "cancelled" or v is None or v.get("winner") is None:
+            res = col.settle(None, "cancelled")
+            self.say("coliseo %d: the set was cancelled: everything back" % f["id"])
+        else:
+            wa = 0 if bytes.fromhex(t.entrants[v["winner"]]["pid"]) == f["a"] else 1
+            res = col.settle(wa, "won the set (%s)" % r.get("by", "games"))
+            pool = res["pool"]
+            self.say("coliseo %d: %s wins the set %d-%d (%s): %d coins; the public's pool %d + %d" % (
+                f["id"], f["names"][wa], res["score"][0], res["score"][1], r.get("by", "games"), 2 * f["coins"], pool[0], pool[1]))
+        t.rules["coli_done"] = 1
+        for acc, d in res["pay"].items():
+            x = self.client_of_acc(acc)
+            if x is None:
+                continue
+            if res["winner"] is None:
+                self.coli_say(x, "La pelea del Coliseo se cancelo: tus SotoCoins se devolvieron.")
+            elif acc in (f["a"], f["b"]):
+                self.coli_say(x, "Ganaste en el Coliseo: +%d SotoCoins." % d if d > 0 else "Perdiste en el Coliseo: %d SotoCoins." % d)
+            else:
+                self.coli_say(x, "%s gano en el Coliseo: +%d SotoCoins del pozo." % (f["names"][res["winner"]], d) if d > 0 else
+                              "%s gano en el Coliseo: tus SotoCoins volvieron (nadie puso al otro lado)." % f["names"][res["winner"]] if d == 0 else
+                              "%s gano en el Coliseo: perdiste %d SotoCoins." % (f["names"][res["winner"]], -d))
+        self.coli_all(now)
 
     def mm_block(self, c, h):
         """HALL_STATE's "MM" block (3.5, see the top of this file)"""
@@ -3856,7 +4135,7 @@ class Lobby(TourneyMixin):
     def juke_present(self, h):
         """the members who hear it: not playing a match, not in the Tournament Room"""
         playing = {x for st in h.stations.values() if st.playing for x in st.players}
-        return [x for x in h.members if x.walk_ok and x not in playing and not (x.walk is not None and x.walk[2] & 0x08)]
+        return [x for x in h.members if x.walk_ok and x not in playing and not (x.walk is not None and x.walk[2] & 0x48)]      # (3.10: nor in Smash Town / the Coliseo)
 
     def juke_admin(self, c):
         return c.ladder_id is not None and self.tourney_admins is not None and self.is_tadmin(c.ladder_id)
@@ -3971,7 +4250,7 @@ class Lobby(TourneyMixin):
         if h is None or now - c.walk_at < WALK_GAP:
             return                                      # (not in the room; faster than a game sends: dropped)
         x, y, look, av, code = struct.unpack_from(">HHBBI", p, 12)
-        if look != 0xFF and (x >= WALK_MOST_XY or y >= WALK_MOST_XY or look & 0xC0):
+        if look != 0xFF and (x >= WALK_MOST_XY or y >= WALK_MOST_XY or look & 0x80):      # (3.10: 0x40 is the second room bit)
             return
         first = not c.walk_view and look != 0xFF
         c.walk_ok, c.walk_view, c.walk_at = True, look != 0xFF, now
@@ -4474,6 +4753,16 @@ def shown_name(c):
     return c.ladder_why if c.ladder_id is not None and c.ladder_why else c.name
 
 
+def coliseo_json(lobby):
+    """3.10: the Coliseo's fight for the site: names, first to, state, score. Never coins."""
+    col = lobby.coli
+    f = col.f if col is not None else None
+    if f is None or f["state"] < coliseo_mod.COUNTDOWN:
+        return None
+    return {"a": f["names"][0], "b": f["names"][1], "ft": f["ft"], "state": "countdown" if f["state"] == coliseo_mod.COUNTDOWN else "set",
+            "left": col.left(), "score": list(f["score"])}
+
+
 def online_json(lobby, now):
     """(2026-12-01) /online.json: players online, the arenas where a host waits alone (code, host's name and rank, seconds
     waited) and how many are being played. Names and codes only, never addresses (the code is what a player types).
@@ -4517,7 +4806,7 @@ def online_json(lobby, now):
                                    for r in rows if r["members"] == 1],
                        "playing": sum(1 for r in rows if r["members"] >= 2),
                        "fighting": sum(1 for w in who if w["state"] == "fight"),
-                       "arenas": arenas, "who": who, "stations": stations})
+                       "arenas": arenas, "who": who, "stations": stations, "coliseo": coliseo_json(lobby)})
 
 
 def live_json(lobby, now):
@@ -6687,6 +6976,8 @@ def main():
         for sub in ("items", "thumbs"):
             os.makedirs(os.path.join(lobby.shop_dir, sub), exist_ok=True)
         lobby.shop = shop_mod.Shop(ladder.db, lobby.shop_dir, log=lobby.say)
+        if coliseo_mod is not None:                      # 3.10: the Coliseo of Smash Town
+            lobby.coli = coliseo_mod.Coliseo(lobby.shop, log=lobby.say)
         if o.club_invite_secret:
             with open(o.club_invite_secret) as f:
                 lobby.club_secret = bytes.fromhex(f.read().strip())

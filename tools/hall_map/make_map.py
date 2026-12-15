@@ -224,7 +224,11 @@ def ranked_room():
         prop("museum", k, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
     stamp("floor", 22, H - 3, "generic", 10, 11, 2, 1, solid_rows=())       # the door mat
     stamp("floor", 24, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
-    obj("entry", 24.0, H - 3.5)
+    obj("entry", 24.0, H - 5.0)
+    # (2026-12-15, owner: "tenes que salir de la smash house que te lleva a un pueblito que se llama smash town") the door at
+    # the bottom leads out to Smash Town (hall_town.tmj): walking into it, or A at it
+    obj("door", 22, H - 2, to=2, w=4, h=1, dir=1)                       # (arriving through it: walking up, into the room)
+    obj("place", 24.0, H - 2.2, name="town")
     logo(28.6, 10.0, 64)                                                # the club's logo on the floor (owner: "everyone sees it")
 
     # ---- (2026-12-15, owner: "una rockola que podas elegir la cancion de los ranked rooms") the jukebox, by the logo: its
@@ -330,6 +334,88 @@ def tourney_room():
     obj("entry", 15.0, H - 4.6)
 
 
+def rim():
+    """nobody walks on the map's outer tiles"""
+    for y in range(H):
+        layers["solid"][y * W + 0] = layers["solid"][y * W + W - 1] = FIRST["solid"]
+    for x in range(W):
+        layers["solid"][x] = layers["solid"][(H - 1) * W + x] = FIRST["solid"]
+
+
+def block(x0, y0, x1, y1, on=True):
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            layers["solid"][y * W + x] = FIRST["solid"] if on else 0
+
+
+def town():
+    """(2026-12-15, owner: "un pueblito que se llama smash town y ahi esta el edificio de el coliseo") SMASH TOWN
+    (hall_town.tmj): outside. No tile of the pack is an outdoor one (owner: "con lo que ya hay"), so its ground, its
+    buildings' fronts, its fountain and its trees are drawn by bake.py (town_art) from the rectangles here; the benches
+    and the planters are the pack's. The Smash House (the door back to the Ranked Room), the COLISEO (the big building),
+    two closed fronts for what comes later, a notice board with the Coliseo's fight."""
+    rim()
+    rect("building", 4, 1, 14, 9, name="house")           # the Smash House: x 4..17, y 1..9, its door at the bottom
+    block(4, 1, 17, 9)
+    block(10, 9, 11, 9, on=False)
+    obj("door", 10, 9, to=0, w=2, h=1, dir=3)              # (arriving through it: walking down, out of the house)
+    obj("place", 11.0, 10.7, name="house")
+    obj("entry", 11.0, 11.6)
+    rect("building", 23, 0, 19, 11, name="coliseo")       # the Coliseo: x 23..41, y 0..10
+    block(23, 0, 41, 10)
+    block(31, 10, 32, 10, on=False)
+    obj("door", 31, 10, to=3, w=2, h=1, dir=3)
+    obj("place", 32.0, 11.7, name="coliseo")
+    for i, x in enumerate((3, 31)):                        # the closed fronts (what comes later)
+        rect("building", x, 18, 10, 7, name="soon")
+        block(x, 18, x + 9, 24)
+        obj("place", x + 5.0, 25.7, name="soon%d" % (i + 1))
+    rect("fountain", 20, 16, 4, 4)
+    block(20, 17, 23, 19)
+    rect("board", 19.5, 12.2, 3, 2.2)                      # the notice board: the Coliseo's fight
+    block(20, 13, 21, 13)
+    obj("place", 21.0, 15.0, name="board")
+    for x, y in ((1, 3), (19, 2), (1, 12), (41, 13), (14, 20), (27, 20), (1, 24), (41, 24), (20, 25), (23, 25)):
+        rect("tree", x, y, 2, 3)
+        block(x, y + 2, x + 1, y + 2)
+    for x, y in ((14, 14.2), (26, 14.2), (16, 26), (26, 26)):      # benches along the avenue and the square
+        prop("museum", 36, x, y, solid=(x, int(y) + 1, x + 1, int(y) + 1))
+    for x, y in ((8.2, 8.0), (12.2, 8.0), (29.2, 9.0), (33.4, 9.0)):      # planters beside the two doors
+        prop("museum", 197, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
+
+
+def coliseo():
+    """(2026-12-15, owner: "una sala ... tipo coliseo o pelea de gallos") the COLISEO (hall_colis.tmj): a round sand RING in
+    the middle (the two fighters are drawn in it by the game during their set; nobody else walks on it), stands around it
+    (the pack's benches), the DESK where a fight is set up, the door back to Smash Town. Its stone floor, its wall with
+    arches and torches and the ring are bake.py's (coli_art)."""
+    rim()
+    block(0, 0, W - 1, 4)                                   # the wall
+    rect("ring", 12, 9, 16, 10)                            # x 12..27, y 9..18
+    for y in range(9, 19):                                 # (its ellipse: solid)
+        for x in range(12, 28):
+            if ((x + 0.5 - 20) / 8.0) ** 2 + ((y + 0.5 - 14) / 5.0) ** 2 <= 1.0:
+                layers["solid"][y * W + x] = FIRST["solid"]
+    obj("place", 20.0, 20.4, name="ring")                  # (A here: the fight, the pool, watch)
+    for side, xs in ((0, (2, 5, 8)), (1, (29, 32, 35))):   # the stands: three rows of benches each side, facing the ring
+        for k, x in enumerate(xs):
+            for y in (7, 11, 15):
+                prop("museum", 36, x, y, dark=1, solid=(x, y + 1, x + 1, y + 1))
+    for x in (13, 16, 22, 25):                             # and a row behind the ring, under the wall
+        prop("museum", 36, x, 5.2, dark=1, solid=(x, 6, x + 1, 6))
+    desk(4, 22, 4)                                         # the desk: set up a fight
+    prop("basement", 171, 5.5, 21.9, z=120)
+    obj("place", 6.0, 24.8, name="colidesk")
+    for x, y, k in ((1.4, 20.0, 197), (9.0, 20.0, 196), (W - 3.4, 20.0, 197), (W - 3.4, 4.0, 196), (1.4, 4.0, 196)):
+        prop("museum", k, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
+    for x in (19, 20):                                     # the door at the bottom: out to Smash Town
+        layers["solid"][(H - 2) * W + x] = 0
+        layers["solid"][(H - 1) * W + x] = FIRST["solid"]
+    obj("door", 19, H - 2, to=2, w=2, h=1, dir=1)
+    obj("place", 20.0, H - 2.4, name="town")
+    obj("entry", 20.0, H - 4.6)
+
+
 def solid_png():
     """our own 16 px red tile for the solid layer (no pack file)"""
     row = b"\0" + bytes((220, 40, 40, 110)) * TS
@@ -346,7 +432,8 @@ def reset(w, h):
     objects, props = [], []
 
 
-ROOMS = (("hall_map.tmj", 48, 32, ranked_room, "ranked"), ("hall_tmap.tmj", 40, 39, tourney_room, "tourney"))
+ROOMS = (("hall_map.tmj", 48, 32, ranked_room, "ranked"), ("hall_tmap.tmj", 40, 39, tourney_room, "tourney"),
+         ("hall_town.tmj", 44, 30, town, "town"), ("hall_colis.tmj", 40, 30, coliseo, "coli"))
 
 
 def main():

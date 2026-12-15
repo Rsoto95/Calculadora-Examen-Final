@@ -390,6 +390,23 @@ typedef struct {
 } NetJuke;
 void net_juke_op(int op, int kind, uint64_t id, const char *title);
 int net_juke_state(NetJuke *out);   /* 1: the lobby's latest (at most 15 s old); 0: none (an older lobby, not in the room) */
+/* (2026-12-15, lobby 3.10) the Coliseo of Smash Town (tools/net/coliseo.py): ONE big moneymatch at a time, first to 3 / 5 /
+ * 7 / 10, announced to the whole club; the public puts SotoCoins in a pool. COLI ops to the lobby, COLI_STATE from it (to
+ * every game on the lobby, in a room or not). */
+enum { NET_COLI_OFFER = 1, NET_COLI_ACCEPT, NET_COLI_DECLINE, NET_COLI_CANCEL, NET_COLI_START, NET_COLI_PUT, NET_COLI_LOOK };
+enum { NET_COLI_IDLE = 0, NET_COLI_OFFERED, NET_COLI_AGREED, NET_COLI_COUNTDOWN, NET_COLI_SET };
+typedef struct {
+    int off, busy;                  /* the lobby has no Coliseo; two others are setting up a fight */
+    int state, fight, ft, coins, left, tid, notice;      /* left: seconds of the step left, counted down here since it came */
+    uint32_t ip[2]; int rank[2]; char name[2][33];       /* the two fighters (A, B) */
+    int score[2], open;             /* games won; the pool takes coins now */
+    int pool[2], people[2], mult[2];        /* mult: what 100 coins put now would become, x100 (0: closed) */
+    int role, side, put, would, pressed[2]; /* role 0 public, 1 fighter A, 2 fighter B; my side (0 none, 1 A, 2 B), my coins, what they would become */
+    int rs_fight, rs_winner, rs_delta, rs_score[2]; char rs_name[2][33];      /* the last fight (rs_fight 0: none): winner 0 none / 1 / 2, my coins won or lost */
+    int msg_n; char msg[200];       /* the lobby's last message for this game (shown when msg_n changes) */
+} NetColi;
+void net_coli_op(int op, int ft, uint32_t arg, int coins);
+int net_coli_state(NetColi *out);   /* 1: the lobby's latest (0: never heard of it: an older lobby, offline) */
 int net_ladder_table(NetLadderRow *out, int max, int *state);
 int net_skin_status(uint32_t id, float *done);  /* 0 not on this PC, 1 downloading (done 0..1), 2 here, -1 failed */
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha);

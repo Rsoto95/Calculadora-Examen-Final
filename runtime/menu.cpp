@@ -3234,6 +3234,7 @@ static int g_hm_full;                                   /* (2026-12-14) the map 
 static int g_lr_open;
 static int g_tv_open;                                   /* (2026-12-15) the stream on the whole screen (tv_screen.inc) */
 static int g_jk_open;                                   /* (2026-12-15) the jukebox (juke_screen.inc) */
+static int g_cl_open;                                   /* (2026-12-15) the Coliseo's screen (coli_screen.inc) */
 static int ac_tick(const NetHall *h, uint64_t b, uint64_t down);      /* (2026-12-15) arcade_screen.inc */
 static void ac_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, const NetHall &h);
 static void ac_open_cab(const NetHall *h, int cab);
@@ -3296,7 +3297,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
-    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_jk_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
+    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_jk_open = 0; g_cl_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
         int in_ = net_hall_member();
@@ -3785,6 +3786,7 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 #include "hall_map.inc"
 #include "tv_screen.inc"                               /* (2026-12-15) the stage's giant screen and the stream on the whole screen */
 #include "juke_screen.inc"                             /* (2026-12-15) the Ranked Room's jukebox */
+#include "coli_screen.inc"                             /* (2026-12-15) Smash Town's Coliseo: one big moneymatch at a time */
 #include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
 static void draw_hall_screen(void) {
     if (!g_hall_open) return;
@@ -3802,6 +3804,7 @@ static void draw_hall_screen(void) {
     hs_background(dl, W, H);
     hs_events(&h);
     jk_frame(&h);                                        /* (2026-12-15) the jukebox: the song of now (juke.c) */
+    cl_frame(&h);                                        /* (2026-12-15) the Coliseo: the lobby's state */
     char t[160], cut[160];
     /* the header: a dark band, the red title tab (Smash's), the room's code and counts on the right */
     {   const float hy0 = H * 0.022f, hy1 = H * 0.118f, k = (hy1 - hy0) * 0.45f;
@@ -4491,6 +4494,7 @@ static void draw_hall_screen(void) {
     lr_draw(dl, f, F, W, H, h);                          /* (2026-12-15) the Ranking screen, over everything */
     tv_draw(dl, f, F, W, H);                             /* (2026-12-15) the stream on the whole screen */
     jk_draw(dl, f, F, W, H);                             /* (2026-12-15) the jukebox */
+    if (!h.from) cl_draw(dl, f, F, W, H);                /* (2026-12-15) the Coliseo's screen */
     hs_toast_draw(dl, f, W, H);
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
         double age = ImGui::GetTime() - opened; if (age < 0.25) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, (int)(255 * (1 - age / 0.25)))); }
@@ -4510,7 +4514,7 @@ static void draw_hall_screen(void) {
         else if (!rbn_hs_waiting() && !nnhid_pilot_on() && h.state != NET_HP_PLAYING) hs_button(dl, f, bs, &bx, by, "+", "Get ready");
         int wt_ = h.state == NET_HP_QUEUED && hall_watcher(&h, h.me);
         if (map_ && g_hm_tsit) hs_button(dl, f, bs, &bx, by, "B", "Stand up");      /* (2026-12-14) the Tournament Room */
-        else if (map_ && g_hm_room == 1 && h.state == NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "B", "Back to the Ranked Room");
+        else if (map_ && g_hm_room != 0 && h.state == NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "B", g_hm_room == HM_COLI ? "Out to Smash Town" : "Back to the Ranked Room");
         else hs_button(dl, f, bs, &bx, by, "B", h.state == NET_HP_FREE ? "Leave the room" : wt_ ? "Stop watching" : h.state == NET_HP_QUEUED ? "Leave the line" : h.ready_me == 1 ? "Cancel the start" : "Stand up");
         if (h.state == NET_HP_QUEUED) hs_button(dl, f, bs, &bx, by, "Y", wt_ ? "Stop watching" : "Leave the line"); else if (h.state != NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "Y", "Stand up");
         else hs_button(dl, f, bs, &bx, by, "Y", "Replays");      /* (2026-12-05) */

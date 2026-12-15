@@ -214,8 +214,218 @@ def juke_art(lo, doc, TS):
         lo.alpha_composite(im, (x0, y0))
 
 
-ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", "mirror", "jukebox")),     # the Ranked Room
-         ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit", "stage")))                                  # the Tournament Room
+def rect_named(doc, kind, TS):
+    """the rectangle spots of a kind with their name: [(x0, y0, x1, y1, name)] in px"""
+    out = []
+    for l in doc["layers"]:
+        if l["type"] != "objectgroup":
+            continue
+        for o in l["objects"]:
+            if (o.get("type") or o.get("class")) == kind:
+                pp = {q["name"]: q["value"] for q in o.get("properties", [])}
+                out.append((round(o["x"]), round(o["y"]), round(o["x"] + float(pp.get("w", 1)) * TS), round(o["y"] + float(pp.get("h", 1)) * TS), o.get("name", "")))
+    return out
+
+
+def speckle(im, box, colours, n, seed, size=(1, 2)):
+    """n small marks of colours inside box (the same every time: seed)"""
+    import random
+    rnd = random.Random(seed)
+    d = ImageDraw.Draw(im)
+    x0, y0, x1, y1 = box
+    for _ in range(n):
+        x, y = rnd.randrange(x0, max(x0 + 1, x1 - 2)), rnd.randrange(y0, max(y0 + 1, y1 - 2))
+        w = rnd.randint(*size)
+        d.rectangle((x, y, x + w, y + rnd.randint(0, 1)), fill=rnd.choice(colours))
+
+
+def paving(im, box, base, line, step=16, shift=8):
+    """stone slabs: base with a brick-like grid of line"""
+    d = ImageDraw.Draw(im)
+    x0, y0, x1, y1 = box
+    d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=base)
+    for r, y in enumerate(range(y0, y1, step // 2)):
+        d.line((x0, y, x1 - 1, y), fill=line)
+        for x in range(x0 + (shift if r % 2 else 0), x1, step):
+            d.line((x, y, x, min(y1 - 1, y + step // 2)), fill=line)
+
+
+def arch(d, x0, y0, x1, y1, fill, edge):
+    """an arched opening: a rectangle with a round top"""
+    r = (x1 - x0) // 2
+    d.pieslice((x0, y0, x1, y0 + 2 * r), 180, 360, fill=fill, outline=edge)
+    d.rectangle((x0, y0 + r, x1, y1), fill=fill)
+    d.line((x0, y0 + r, x0, y1), fill=edge)
+    d.line((x1, y0 + r, x1, y1), fill=edge)
+
+
+def town_art(lo, hi, doc, W, H, TS):
+    """(2026-12-15) Smash Town, drawn here (no outdoor tile in the pack; owner: "con lo que ya hay"): the grass, the paved
+    avenue and the walks to the doors, the square with its fountain, the buildings' fronts (the Smash House in the club's
+    purple with its neon, the COLISEO in sandstone with its arches, the closed fronts), the notice board, the trees (their
+    tops over the players)."""
+    w, h = W * TS, H * TS
+    d = ImageDraw.Draw(lo)
+    d.rectangle((0, 0, w, h), fill=(74, 150, 86, 255))
+    speckle(lo, (0, 0, w, h), [(62, 134, 76, 255), (88, 166, 96, 255), (104, 178, 104, 255)], 2600, 7)
+    speckle(lo, (0, 0, w, h), [(240, 220, 110, 255), (250, 250, 250, 255), (240, 140, 170, 255)], 90, 8, size=(0, 0))      # flowers
+    stone, joint = (196, 180, 150, 255), (166, 150, 124, 255)
+    paving(lo, (2 * TS, 12 * TS, (W - 2) * TS, 15 * TS), stone, joint)                # the avenue
+    for name, x0, y0, x1, y1 in [(n, a, b, c, e) for a, b, c, e, n in rect_named(doc, "building", TS)]:
+        cx = (x0 + x1) // 2
+        if y1 <= 12 * TS:
+            paving(lo, (cx - TS, y1, cx + TS, 12 * TS), stone, joint)                 # the walk from its door to the avenue
+        else:
+            paving(lo, (cx - TS, 15 * TS, cx + TS, y0), stone, joint)
+            paving(lo, (cx - 3 * TS, y1, cx + 3 * TS, y1 + 2 * TS), stone, joint)
+    for x0, y0, x1, y1, _n in rect_named(doc, "fountain", TS):                         # the square and its fountain
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        paving(lo, (x0 - 3 * TS, 15 * TS, x1 + 3 * TS, y1 + 2 * TS), (206, 190, 160, 255), joint)
+        d.ellipse((x0 + 2, y0 + 12, x1 - 2, y1 - 2), fill=(120, 110, 100, 255), outline=(70, 64, 60, 255))
+        d.ellipse((x0 + 7, y0 + 16, x1 - 7, y1 - 7), fill=(70, 160, 220, 255), outline=(40, 110, 170, 255))
+        d.ellipse((cx - 6, cy + 2, cx + 6, cy + 10), fill=(140, 200, 240, 255))
+        d.rectangle((cx - 2, cy - 8, cx + 2, cy + 6), fill=(150, 140, 130, 255), outline=(80, 74, 70, 255))
+        hd = ImageDraw.Draw(hi)
+        hd.ellipse((cx - 5, cy - 16, cx + 5, cy - 6), fill=(190, 230, 255, 230))       # the water's top, over the players
+        for k in (-7, 7):
+            hd.line((cx, cy - 12, cx + k, cy - 2), fill=(200, 235, 255, 200))
+    for x0, y0, x1, y1, name in rect_named(doc, "building", TS):
+        bw, bh = x1 - x0, y1 - y0
+        if name == "coliseo":
+            wall, dark, light = (214, 186, 136, 255), (150, 120, 80, 255), (238, 216, 170, 255)
+            d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=wall, outline=dark)
+            speckle(lo, (x0 + 2, y0 + 2, x1 - 2, y1 - 2), [(200, 170, 120, 255), (226, 200, 150, 255)], 500, 21)
+            for band in (y0 + bh // 3, y0 + 2 * bh // 3):                               # its two cornices
+                d.rectangle((x0, band - 3, x1 - 1, band), fill=light, outline=dark)
+            n = 8
+            for tier, (ty0, ty1) in enumerate(((y0 + 6, y0 + bh // 3 - 6), (y0 + bh // 3 + 4, y0 + 2 * bh // 3 - 6))):
+                for i in range(n):                                                      # two rows of arches, dark inside
+                    ax = x0 + 8 + i * (bw - 16) // n
+                    arch(d, ax + 4, ty0, ax + (bw - 16) // n - 4, ty1, (58, 40, 34, 255), dark)
+            for i in range(n + 1):                                                      # the columns of the ground floor
+                ax = x0 + 6 + i * (bw - 16) // n
+                d.rectangle((ax, y0 + 2 * bh // 3 + 2, ax + 4, y1 - 2), fill=light, outline=dark)
+            cx = (x0 + x1) // 2
+            arch(d, cx - TS - 6, y1 - 2 * TS - 12, cx + TS + 6, y1 - 1, (30, 20, 18, 255), dark)      # the great door
+            for bx in (cx - TS - 22, cx + TS + 10):                                     # banners beside it
+                d.rectangle((bx, y1 - 2 * TS - 8, bx + 11, y1 - 12), fill=(190, 40, 50, 255), outline=(110, 20, 30, 255))
+                d.polygon(((bx, y1 - 12), (bx + 6, y1 - 6), (bx + 11, y1 - 12)), fill=(190, 40, 50, 255))
+                d.ellipse((bx + 3, y1 - 2 * TS - 2, bx + 8, y1 - 2 * TS + 3), fill=(255, 200, 70, 255))
+            hd = ImageDraw.Draw(hi)
+            for i in range(0, bw, 12):                                                  # its broken top edge, over the sky
+                hd.rectangle((x0 + i, y0, x0 + i + 7, y0 + 3), fill=light)
+        elif name == "house":
+            wall, dark = (70, 52, 120, 255), (36, 26, 66, 255)
+            d.rectangle((x0, y0 + 2 * TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
+            d.polygon(((x0 - 4, y0 + 2 * TS + 4), (x0 + 12, y0), (x1 - 13, y0), (x1 + 3, y0 + 2 * TS + 4)), fill=(46, 34, 84, 255), outline=dark)      # the roof
+            for i in range(x0 - 2, x1 + 2, 6):
+                d.line((i, y0 + 2 * TS + 3, i + 3, y0 + 2), fill=(60, 46, 104, 255))
+            neon = gradient(bw - 8, 2, LED).convert("RGBA")
+            lo.alpha_composite(neon, (x0 + 4, y0 + 2 * TS + 6))                         # the club's LED strip under the roof
+            for i in range(4):                                                          # windows, lit
+                wx = x0 + 12 + i * (bw - 24) // 4 + (10 if i >= 2 else 0)
+                if abs(wx + 12 - (x0 + x1) // 2) < 22:
+                    continue
+                d.rectangle((wx, y0 + 3 * TS + 6, wx + 22, y0 + 5 * TS), fill=(255, 214, 120, 255), outline=dark)
+                d.line((wx + 11, y0 + 3 * TS + 6, wx + 11, y0 + 5 * TS), fill=dark)
+                d.line((wx, y0 + 4 * TS + 3, wx + 22, y0 + 4 * TS + 3), fill=dark)
+            cx = (x0 + x1) // 2
+            d.rectangle((cx - TS, y1 - 2 * TS, cx + TS, y1 - 1), fill=(24, 18, 44, 255), outline=(255, 120, 210, 255))      # the door, its pink frame
+            d.rectangle((cx - TS - 6, y1 - 2 * TS - 12, cx + TS + 6, y1 - 2 * TS - 3), fill=(24, 18, 44, 255), outline=(60, 220, 255, 255))      # its sign
+            for i, col in enumerate(((255, 70, 200), (170, 80, 255), (60, 220, 255))):
+                d.rectangle((cx - 16 + i * 12, y1 - 2 * TS - 10, cx - 8 + i * 12, y1 - 2 * TS - 5), fill=col + (255,))
+        else:                                                                           # a closed front (what comes later)
+            wall, dark = (150, 150, 160, 255), (84, 84, 96, 255)
+            d.rectangle((x0, y0 + TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
+            d.rectangle((x0 - 2, y0, x1 + 1, y0 + TS + 2), fill=(110, 80, 70, 255), outline=dark)                     # its flat roof
+            cx = (x0 + x1) // 2
+            d.rectangle((cx - TS, y1 - 2 * TS - 4, cx + TS, y1 - 1), fill=(96, 96, 108, 255), outline=dark)           # the shutter, down
+            for sy in range(y1 - 2 * TS - 2, y1 - 1, 4):
+                d.line((cx - TS + 1, sy, cx + TS - 1, sy), fill=(70, 70, 82, 255))
+            for wx in (x0 + 10, x1 - 34):
+                d.rectangle((wx, y0 + 2 * TS + 4, wx + 24, y0 + 4 * TS), fill=(60, 66, 84, 255), outline=dark)        # dark windows, boarded
+                d.line((wx, y0 + 2 * TS + 4, wx + 24, y0 + 4 * TS), fill=(120, 90, 60, 255), width=2)
+            d.rectangle((cx - 26, y0 + TS + 6, cx + 26, y0 + TS + 16), fill=(240, 210, 90, 255), outline=dark)        # its sign (the game writes COMING SOON under it)
+    for x0, y0, x1, y1, _n in rect_named(doc, "board", TS):                             # the notice board
+        d.rectangle((x0 + 6, y1 - 14, x0 + 9, y1 + 6), fill=(110, 76, 44, 255))
+        d.rectangle((x1 - 10, y1 - 14, x1 - 7, y1 + 6), fill=(110, 76, 44, 255))
+        hd = ImageDraw.Draw(hi)
+        hd.rectangle((x0, y0, x1 - 1, y1 - 10), fill=(126, 88, 50, 255), outline=(70, 46, 24, 255))
+        hd.rectangle((x0 + 3, y0 + 3, x1 - 4, y1 - 13), fill=(236, 222, 190, 255))
+        hd.rectangle((x0 + 6, y0 + 6, x0 + 20, y0 + 14), fill=(200, 50, 60, 255))
+        hd.rectangle((x0 + 24, y0 + 6, x1 - 7, y0 + 14), fill=(50, 90, 200, 255))
+        for ly in (y0 + 18, y0 + 21):
+            hd.line((x0 + 6, ly, x1 - 8, ly), fill=(120, 110, 100, 255))
+    for x0, y0, x1, y1, _n in rect_named(doc, "tree", TS):                              # the trees: trunk under, top over the players
+        cx = (x0 + x1) // 2
+        d.ellipse((cx - 12, y1 - 8, cx + 12, y1 + 2), fill=(50, 110, 64, 150))
+        d.rectangle((cx - 3, y1 - 20, cx + 3, y1 - 2), fill=(112, 78, 46, 255), outline=(70, 46, 24, 255))
+        hd = ImageDraw.Draw(hi)
+        for ox, oy, r, col in ((0, -34, 15, (40, 112, 58)), (-9, -27, 11, (48, 128, 66)), (9, -27, 11, (48, 128, 66)), (0, -38, 9, (70, 150, 80))):
+            hd.ellipse((cx + ox - r, y1 + oy - r, cx + ox + r, y1 + oy + r), fill=col + (255,))
+        speckle(hi, (cx - 14, y1 - 48, cx + 14, y1 - 18), [(86, 168, 92, 255), (34, 96, 50, 255)], 26, cx * 31 + y1)
+    for x in range(0, w, TS):                                                           # the fence around the town
+        for yy in (2, h - TS + 2):
+            d.rectangle((x + 6, yy, x + 9, yy + 11), fill=(150, 110, 70, 255), outline=(90, 62, 36, 255))
+            d.line((x, yy + 4, x + TS, yy + 4), fill=(170, 128, 84, 255), width=2)
+    for y in range(0, h, TS):
+        for xx in (2, w - TS + 6):
+            d.rectangle((xx, y + 4, xx + 3, y + 15), fill=(150, 110, 70, 255), outline=(90, 62, 36, 255))
+
+
+def coli_ground(lo, hi, doc, W, H, TS):
+    """(2026-12-15) the Coliseo's inside, drawn here: the flagstones, the wall of the back with its arches and torches,
+    the sand RING with its rope, the carpet from the door"""
+    w, h = W * TS, H * TS
+    paving(lo, (0, 0, w, h), (132, 112, 92, 255), (104, 86, 70, 255), step=32, shift=16)
+    speckle(lo, (0, 0, w, h), [(120, 100, 82, 255), (146, 126, 104, 255)], 900, 3)
+    d = ImageDraw.Draw(lo)
+    wy = 5 * TS
+    d.rectangle((0, 0, w, wy - 1), fill=(176, 148, 108, 255))
+    paving(lo, (0, 0, w, wy - 8), (186, 158, 116, 255), (150, 122, 86, 255), step=24, shift=12)
+    d.rectangle((0, wy - 8, w, wy - 1), fill=(112, 88, 62, 255))
+    for i in range(9):                                                                  # arches along the wall
+        ax = 14 + i * (w - 28) // 9
+        arch(d, ax + 6, 14, ax + (w - 28) // 9 - 6, wy - 9, (40, 28, 26, 255), (120, 94, 64, 255))
+    for i in range(10):                                                                 # torches between them
+        tx = 14 + i * (w - 28) // 9
+        d.rectangle((tx - 1, 30, tx + 1, 46), fill=(70, 50, 30, 255))
+        d.ellipse((tx - 4, 20, tx + 4, 32), fill=(255, 150, 40, 255))
+        d.ellipse((tx - 2, 23, tx + 2, 30), fill=(255, 230, 120, 255))
+    for x0, y0, x1, y1, _n in rect_named(doc, "ring", TS):
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        d.ellipse((x0 - 6, y0 - 4, x1 + 6, y1 + 8), fill=(84, 66, 52, 255))               # the ring's stone kerb
+        d.ellipse((x0, y0, x1, y1), fill=(222, 196, 140, 255), outline=(150, 120, 80, 255))
+        ring = Image.new("RGBA", lo.size, (0, 0, 0, 0))
+        speckle(ring, (x0, y0, x1, y1), [(206, 178, 124, 255), (236, 214, 164, 255), (190, 160, 108, 255)], 700, 11)
+        mask = Image.new("L", lo.size, 0)
+        ImageDraw.Draw(mask).ellipse((x0 + 3, y0 + 3, x1 - 3, y1 - 3), fill=255)
+        lo.paste(ring, (0, 0), ImageChops.multiply(mask, ring.split()[3]))
+        d.ellipse((cx - 34, cy - 20, cx + 34, cy + 20), outline=(180, 60, 50, 255), width=2)      # the circle in its middle
+        d.line((cx, cy - 20, cx, cy + 20), fill=(180, 60, 50, 255))
+        for side, col in ((-1, (200, 50, 60, 255)), (1, (50, 90, 200, 255))):             # the two fighters' marks
+            d.rectangle((cx + side * 22 - 5, cy + 9, cx + side * 22 + 5, cy + 11), fill=col)
+        hd = ImageDraw.Draw(hi)
+        import math
+        for k in range(28):                                                             # the rope's posts (the near half over the players)
+            a = k * 2 * math.pi / 28
+            px, py = cx + math.cos(a) * (x1 - x0) / 2, cy + math.sin(a) * (y1 - y0) / 2
+            (hd if math.sin(a) > 0.2 else d).rectangle((px - 1, py - 9, px + 1, py + 1), fill=(96, 70, 44, 255))
+            (hd if math.sin(a) > 0.2 else d).ellipse((px - 2, py - 11, px + 2, py - 7), fill=(255, 200, 70, 255))
+        d.arc((x0, y0 - 7, x1, y1 - 7), 180, 360, fill=(190, 40, 50, 255), width=1)
+        hd.arc((x0, y0 - 7, x1, y1 - 7), 12, 168, fill=(190, 40, 50, 255), width=1)
+    for l in doc["layers"]:                                                             # the red carpet from the door to the ring
+        if l["type"] == "objectgroup":
+            for o in l["objects"]:
+                if (o.get("type") or o.get("class")) == "door":
+                    x0 = int(o["x"])
+                    d.rectangle((x0 + 4, 20 * TS + 8, x0 + 2 * TS - 5, h - TS), fill=(150, 36, 44, 255), outline=(250, 200, 80, 255))
+
+
+ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", "mirror", "jukebox", "town"), 15),     # the Ranked Room
+         ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit", "stage"), 15),                              # the Tournament Room
+         ("hall_town.tmj", "hall_town", ("house", "coliseo", "board"), 0),                              # (2026-12-15) Smash Town
+         ("hall_colis.tmj", "hall_colis", ("colidesk", "ring", "town"), 0))                             # (2026-12-15) the Coliseo
 
 
 def main():
@@ -232,11 +442,11 @@ def main():
         chars.paste(c.crop((0, 32, 384, 96)), (0, i * 64))
     rgba_file(os.path.join(a.out, "hall_chars.rgba"), chars)
     part_lines = parts(art_root, a.out)
-    for k, (tmj, prefix, need) in enumerate(ROOMS):
+    for k, (tmj, prefix, need, stations) in enumerate(ROOMS):
         pv = None
         if a.preview:
-            pv = a.preview if not k else a.preview[:-4] + "_tourney.png"
-        if bake_room(a, os.path.join(HERE, tmj), prefix, need, chars, part_lines if not k else [], pv):
+            pv = a.preview if not k else a.preview[:-4] + ("_tourney.png", "_town.png", "_coliseo.png")[k - 1]
+        if bake_room(a, os.path.join(HERE, tmj), prefix, need, chars, part_lines if not k else [], pv, stations):
             return 1
     return 0
 
@@ -313,7 +523,7 @@ def parts(art_root, out):
     return lines
 
 
-def bake_room(a, mapfile, prefix, need, chars, extra, preview):
+def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS):
     with open(mapfile, encoding="utf-8") as f:
         doc = json.load(f)
     W, H, TS = doc["width"], doc["height"], doc["tilewidth"]
@@ -353,6 +563,10 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
             if cache[g] is not None:
                 dst.alpha_composite(cache[g], ((i % W) * TS, (i // W) * TS))
     solid = [1 if g else 0 for g in layers["solid"]["data"]]
+    if led == "town":                            # (2026-12-15) rooms drawn here, under their props
+        town_art(lo, hi, doc, W, H, TS)
+    elif led == "coli":
+        coli_ground(lo, hi, doc, W, H, TS)
     # ---- the props: whole single objects, the farthest (highest bottom edge) first
     art_root = a.art or os.path.normpath(os.path.join(mapdir, "../../../hall_art_src"))
     singles = os.path.join(art_root, "mi/1_Interiors/16x16/Theme_Sorter_Singles")
@@ -382,7 +596,21 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
                 lo.alpha_composite(im.crop((0, hrows, im.size[0], im.size[1])), (x, y + hrows))
         else:
             lo.alpha_composite(im, (x, y))
-    light(lo, hi, W, H, TS, LEDS.get(led, LED))
+    if led == "town":                            # (outside: the afternoon's warm light, no LED strip)
+        for im in (lo, hi):
+            rgb = ImageChops.multiply(im.convert("RGB"), Image.new("RGB", im.size, (255, 244, 226)))
+            im.paste(Image.merge("RGBA", rgb.split() + (im.split()[3],)))
+    elif led == "coli":                          # (the torches' light: warm, darker toward the edges)
+        w_, h_ = lo.size
+        shade = Image.new("L", (w_, h_), 150)
+        ImageDraw.Draw(shade).ellipse((w_ * 0.08, h_ * 0.05, w_ * 0.92, h_ * 0.95), fill=255)
+        shade = shade.filter(ImageFilter.GaussianBlur(40))
+        warm = Image.merge("RGB", (shade, shade.point(lambda v: int(v * 0.95)), shade.point(lambda v: int(v * 0.86))))
+        for im in (lo, hi):
+            rgb = ImageChops.multiply(im.convert("RGB"), warm)
+            im.paste(Image.merge("RGBA", rgb.split() + (im.split()[3],)))
+    else:
+        light(lo, hi, W, H, TS, LEDS.get(led, LED))
     for x, y, im in logos:                       # (after the light: the logo keeps its own colours)
         lo.alpha_composite(im, (x, y))
     stage_art(lo, doc, TS)
@@ -396,7 +624,7 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
             pp = {q["name"]: q["value"] for q in o.get("properties", [])}
             x0, y0 = int(o["x"]), int(o["y"])
             x1, y1 = x0 + int(pp.get("w", 1)) * TS, y0 + int(pp.get("h", 1)) * TS
-            if x1 - x0 >= y1 - y0:
+            if x1 - x0 >= y1 - y0 or led in ("town", "coli"):
                 continue
             hi.paste((0, 0, 0, 0), (x0 - 4, y0, x1, y1))
             glow = Image.new("RGBA", (x1 - x0 + 8, y1 - y0), (0, 0, 0, 0))
@@ -428,7 +656,7 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
             else:
                 s["tv"] = (x, y)
     bad = []
-    for n in range(1, STATIONS + 1):        # (both rooms: 15 stations)
+    for n in range(1, stations + 1):        # (the Ranked Room and the Tournament Room: 15 stations; the town, the Coliseo: none)
         s = st.get(n, {})
         for k in ("tv", "seat1", "seat2", "bench"):
             if k not in s:
@@ -485,7 +713,7 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
     for kind, name, x, y, p in spots:                 # (2026-12-14) the doors: to room, its rectangle (px), the way in
         if kind == "door":
             lines.append("door %d %d %d %d %d %d" % (int(p.get("to", 0)), round(x), round(y), round(x + int(p.get("w", 1)) * TS), round(y + int(p.get("h", 1)) * TS), int(p.get("dir", 3))))
-    for kind in ("stage", "bigscreen"):               # (2026-12-15) the stage and its giant screen: px rectangles, which older games skip
+    for kind in ("stage", "bigscreen", "ring"):       # (2026-12-15) the stage, its giant screen, the Coliseo's ring: px rectangles, which older games skip
         for r in rects(doc, kind, TS):
             lines.append("%s %d %d %d %d" % ((kind,) + r))
     lines += extra
@@ -494,11 +722,11 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
     print("baked %s/%s: %dx%d px, %d stations, %d places, %d avatars" % (a.out, prefix, W * TS, H * TS, len(st), len(places), CHARS))
     if preview:
         pv = lo.copy()
-        for k, (n, side) in enumerate(((1, 1), (1, 2), (2, 1), (8, 2))):
+        for k, (n, side) in enumerate(((1, 1), (1, 2), (2, 1), (8, 2)) if stations else ()):
             sx, sy = st[n]["seat%d" % side]
             fr = chars.crop((1 * 6 * 16, (k * 3 % CHARS) * 64, 1 * 6 * 16 + 16, (k * 3 % CHARS) * 64 + 22))      # (seated: looking up, cut at the chair)
             pv.alpha_composite(fr, (int(sx - 8), int(sy - 28)))
-        for k, (x, y) in enumerate(list(places.values()) + [entry[0], (st[3]["bench"][0], st[3]["bench"][1] + 10)]):
+        for k, (x, y) in enumerate(list(places.values()) + [entry[0]] + ([(st[3]["bench"][0], st[3]["bench"][1] + 10)] if stations else [])):
             fr = chars.crop((3 * 6 * 16, (k % CHARS) * 64, 3 * 6 * 16 + 16, (k % CHARS) * 64 + 32))
             pv.alpha_composite(fr, (int(x - 8), int(y - 30)))
         pv.alpha_composite(hi)

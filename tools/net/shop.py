@@ -516,7 +516,7 @@ class Shop:
         n = self.daily_all()
         if n:
             out.append("shop: daily: %d account(s) got %d coins" % (n, DAILY_COINS))
-        for (cid,) in self.db.execute("SELECT id FROM challenges WHERE state = 'held' AND made < ?", (t - CHALLENGE_MAX_S,)).fetchall():
+        for (cid,) in self.db.execute("SELECT id FROM challenges WHERE state = 'held' AND made < ? AND COALESCE(why, '') != 'coliseo'", (t - CHALLENGE_MAX_S,)).fetchall():
             self.refund_challenge(cid, "not finished in 2 hours")
             out.append("moneymatch %d: not finished in 2 hours: both stakes back" % cid)
         self.db.commit()
@@ -697,7 +697,7 @@ class Shop:
         if bo not in (3, 5):
             return "El reto es al mejor de 3 o de 5."
         if not MM_MIN <= coins <= MM_MAX:
-            return "La apuesta es de %d a %d SotoCoins." % (MM_MIN, MM_MAX)
+            return "El moneymatch es de %d a %d SotoCoins." % (MM_MIN, MM_MAX)
         for x, who in ((a, "Tu"), (b, "Tu rival")):
             row = self.db.execute("SELECT banned FROM players WHERE id = ?", (x,)).fetchone()
             if row is None or row[0]:
