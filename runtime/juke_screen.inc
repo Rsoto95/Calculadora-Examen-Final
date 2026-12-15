@@ -8,8 +8,16 @@
  *     the queue, the votes to skip), SMASH SONGS (every song of the game, by series), CLUB SONGS (the MP3s players sent),
  *     MY SONGS (the MP3s in the game's "songs" folder: A sends one to the club and queues it).
  * One song of each player waits in the queue (a new one takes its place). Y skips: at once for whoever asked for the song
- * playing and for the admins, else a vote (half of the room). */
+ * playing and for the admins, else a vote (half of the room).
+ * (2026-12-15, owner: "si queres poner rola cuesta 1 soto coin"; "deberia una manera mas seamless de anadir tus propias
+ * rolas ... deberias solamente poder elegirla"; "tiene que tener un searchbox para buscar las canciones de smash") a song in
+ * the queue costs 1 SotoCoin (the lobby takes it; changing the song is free, taking it out gives it back); ADD SONGS opens
+ * the system's file picker: the MP3s chosen are copied to the songs folder, sent to the club, the first one queued; the
+ * SMASH / CLUB lists have a search box (a click, or X). */
 #include "juke.h"
+#ifdef _WIN32
+#include <commdlg.h>
+#endif
 
 static int g_jk_tab, g_jk_sel[4], g_jk_top[4];
 enum { JK_NOW = 0, JK_SMASH, JK_CLUB, JK_MINE };
@@ -165,30 +173,149 @@ static void jk_mine_scan(void) {
     g_jk_mine_at = ImGui::GetTime();
 }
 static JkMine g_jk_up_job;
+static int g_jk_coins = -1;                             /* SotoCoins free to spend (-1: not known) */
+static int jk_can_pay(void) { return g_jk.my_place || g_jk_coins < 0 || g_jk_coins >= 1; }
+/* one song to the club: `tmp` (a copy with a plain name: the file's own may have any letters) -> its club number, 0 when
+ * refused (g_jk_up_msg says why); remembered in mine.txt by its size and its name in the songs folder (base) */
+static uint32_t jk_send(const char *tmp, const char *title, long size, const char *base) {
+    uint32_t id = 0;
+    int st = net_juke_up(tmp, title, &id);
+    if (st == 200 && id) {
+        char d[MAX_PATH], p[MAX_PATH + 32]; jk_dir(d, sizeof d, "jukebox_cache"); snprintf(p, sizeof p, "%s/mine.txt", d);
+        FILE *f = fopen(p, "ab");
+        if (f) { fprintf(f, "%ld\t%u\t%s\n", size, id, base); fclose(f); }
+        printf("menu: rocola: sent \"%s\" (club song %u)\n", title, id); fflush(stdout);
+        return id;
+    }
+    if (st == 400) snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Refused: it must be an MP3 of 15 s to 12 minutes, at most 15 MB");
+    else if (st == 403) snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Refused: be in the Ranked Room (online) to send songs");
+    else if (st == 429) snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Refused: you sent many songs already (or too fast): try later");
+    else snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "The song could not be sent (the server was not reached): try again");
+    printf("menu: rocola: \"%s\" not sent (HTTP %d)\n", title, st); fflush(stdout);
+    return 0;
+}
+static void jk_sent_queue(uint32_t id, const char *title, int sent) {      /* after a song was sent: queue it (1 SotoCoin) */
+    if (jk_can_pay()) {
+        net_juke_op(NET_JUKE_QUEUE, 1, id, title);
+        if (sent > 1) snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "%d songs sent to the club; in the queue: %s", sent, title);
+        else snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Sent and in the queue: %s", title);
+    } else if (sent > 1) snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "%d songs sent to the club (1 SotoCoin queues one)", sent);
+    else snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Sent to the club: %s (1 SotoCoin queues it)", title);
+}
 static DWORD WINAPI jk_up_thread(LPVOID a) {
     (void)a;
     JkMine m = g_jk_up_job;
     char d[MAX_PATH], tmp[MAX_PATH + 32]; jk_dir(d, sizeof d, "jukebox_cache"); CreateDirectoryA(d, NULL);
-    snprintf(tmp, sizeof tmp, "%s/sending.mp3", d);      /* (a plain name: the file's own may have any letters) */
-    uint32_t id = 0; int st = -1;
-    if (CopyFileA(m.file, tmp, FALSE)) { st = net_juke_up(tmp, m.title, &id); remove(tmp); }
-    if (st == 200 && id) {
-        char p[MAX_PATH + 32]; snprintf(p, sizeof p, "%s/mine.txt", d);
-        FILE *f = fopen(p, "ab");
-        const char *base = strrchr(m.file, '/'); base = base ? base + 1 : m.file;
-        if (f) { fprintf(f, "%ld\t%u\t%s\n", m.size, id, base); fclose(f); }
-        net_juke_op(NET_JUKE_QUEUE, 1, id, m.title);
-        snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Sent and in the queue: %s", m.title);
-    } else if (st == 400)
-        snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Refused: it must be an MP3 of 15 s to 12 minutes, at most 15 MB");
-    else if (st == 403)
-        snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Refused: be in the Ranked Room (online) to send songs");
-    else snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "The song could not be sent (the server was not reached): try again");
+    snprintf(tmp, sizeof tmp, "%s/sending.mp3", d);
+    const char *base = strrchr(m.file, '/'); base = base ? base + 1 : m.file;
+    uint32_t id = 0;
+    if (CopyFileA(m.file, tmp, FALSE)) { id = jk_send(tmp, m.title, m.size, base); remove(tmp); }
+    else snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "That file could not be read");
+    if (id) jk_sent_queue(id, m.title, 1);
     g_jk_up_t = ImGui::GetTime();
     g_jk_mine_at = -100;                                 /* (scanned again: its club number) */
     g_jk_club_at = -100;
     InterlockedExchange(&g_jk_up_busy, 0);
     return 0;
+}
+
+/* ---- ADD SONGS: the system's file picker (Windows: its Open dialog; Linux: zenity or kdialog) */
+static HWND g_jk_owner;
+static int jk_pick(char out[][MAX_PATH], wchar_t wout[][MAX_PATH], int most) {      /* the MP3s chosen (paths), 0: none */
+    int n = 0;
+#ifdef _WIN32
+    typedef BOOL (WINAPI *Gofn)(LPOPENFILENAMEW);
+    static HMODULE dll; if (!dll) dll = LoadLibraryA("comdlg32.dll");
+    Gofn gofn = dll ? (Gofn)GetProcAddress(dll, "GetOpenFileNameW") : NULL;
+    if (!gofn) return 0;
+    static wchar_t buf[32768]; buf[0] = 0;
+    OPENFILENAMEW o; memset(&o, 0, sizeof o);
+    o.lStructSize = sizeof o; o.hwndOwner = g_jk_owner;
+    o.lpstrFilter = L"MP3 songs (*.mp3)\0*.mp3\0"; o.lpstrFile = buf; o.nMaxFile = 32768;
+    o.lpstrTitle = L"Choose your songs for the Rocola (MP3)";
+    o.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    if (!gofn(&o)) return 0;
+    const wchar_t *dir = buf, *f = buf + wcslen(buf) + 1;
+    if (!*f) { snprintf(out[0], MAX_PATH, "-"); wcsncpy(wout[0], buf, MAX_PATH - 1); wout[0][MAX_PATH - 1] = 0; return 1; }      /* (one: the whole path) */
+    for (; *f && n < most; f += wcslen(f) + 1) {
+        if (wcslen(dir) + wcslen(f) + 2 >= MAX_PATH) continue;
+        swprintf(wout[n], MAX_PATH, L"%ls\\%ls", dir, f); snprintf(out[n], MAX_PATH, "-"); n++;
+    }
+#else
+    FILE *pp = popen("zenity --file-selection --multiple --separator='\n' --title='Choose your songs for the Rocola (MP3)' --file-filter='MP3 | *.mp3 *.MP3' 2>/dev/null"
+                     " || kdialog --getopenfilename ~ 'MP3 (*.mp3)' --multiple --separate-output 2>/dev/null", "r");
+    if (!pp) return 0;
+    char line[MAX_PATH];
+    while (n < most && fgets(line, sizeof line, pp)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0]) { snprintf(out[n], MAX_PATH, "%s", line); wout[n][0] = 0; n++; }
+    }
+    pclose(pp);
+#endif
+    return n;
+}
+static volatile LONG g_jk_pick_busy;
+static DWORD WINAPI jk_pick_thread(LPVOID a) {
+    (void)a;
+    static char paths[20][MAX_PATH]; static wchar_t wpaths[20][MAX_PATH];
+    int n = jk_pick(paths, wpaths, 20);
+    printf("menu: rocola: %d song(s) chosen in the picker\n", n); fflush(stdout);
+    if (n <= 0) { InterlockedExchange(&g_jk_pick_busy, 0); InterlockedExchange(&g_jk_up_busy, 0); return 0; }
+    char songs[MAX_PATH], cache[MAX_PATH], tmp[MAX_PATH + 32];
+    jk_dir(songs, sizeof songs, "songs"); CreateDirectoryA(songs, NULL);
+    jk_dir(cache, sizeof cache, "jukebox_cache"); CreateDirectoryA(cache, NULL);
+    snprintf(tmp, sizeof tmp, "%s/sending.mp3", cache);
+    int sent = 0, big = 0; uint32_t first = 0; char first_title[64] = "";
+    for (int i = 0; i < n; i++) {
+        char base[MAX_PATH], shown[MAX_PATH * 2], title[64];
+        int ok = 0;
+#ifdef _WIN32
+        const wchar_t *wb = wcsrchr(wpaths[i], L'\\'); wb = wb ? wb + 1 : wpaths[i];
+        WideCharToMultiByte(CP_ACP, 0, wb, -1, base, sizeof base, NULL, NULL);
+        WideCharToMultiByte(CP_UTF8, 0, wb, -1, shown, sizeof shown, NULL, NULL);
+        wchar_t wsongs[MAX_PATH], wdest[MAX_PATH * 2];
+        MultiByteToWideChar(CP_ACP, 0, songs, -1, wsongs, MAX_PATH);
+        swprintf(wdest, MAX_PATH * 2, L"%ls\\%ls", wsongs, wb);
+        if (_wcsicmp(wdest, wpaths[i])) CopyFileW(wpaths[i], wdest, FALSE);      /* (kept in the songs folder: MY SONGS lists it) */
+        wchar_t wtmp[MAX_PATH + 32]; MultiByteToWideChar(CP_ACP, 0, tmp, -1, wtmp, MAX_PATH + 32);
+        ok = CopyFileW(wpaths[i], wtmp, FALSE);
+#else
+        const char *b = strrchr(paths[i], '/'); b = b ? b + 1 : paths[i];
+        snprintf(base, sizeof base, "%s", b); snprintf(shown, sizeof shown, "%s", b);
+        char dest[MAX_PATH * 2]; snprintf(dest, sizeof dest, "%s/%s", songs, b);
+        if (strcmp(dest, paths[i])) CopyFileA(paths[i], dest, FALSE);
+        ok = CopyFileA(paths[i], tmp, FALSE);
+#endif
+        if (!ok) continue;
+        FILE *f = fopen(tmp, "rb"); long size = 0;
+        if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fclose(f); }
+        if (size > (15l << 20)) { big++; remove(tmp); continue; }
+        jk_mp3_title(tmp, shown, title, sizeof title);
+        if (n > 1) snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Sending %d of %d: %s...", i + 1, n, title);
+        else snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Sending %s to the club...", title);
+        uint32_t id = jk_send(tmp, title, size, base);
+        remove(tmp);
+        if (id) { sent++; if (!first) { first = id; snprintf(first_title, sizeof first_title, "%s", title); } }
+    }
+    if (first) jk_sent_queue(first, first_title, sent);
+    else if (big) snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Too big: the Rocola takes songs up to 15 MB");
+    g_jk_up_t = ImGui::GetTime();
+    g_jk_mine_at = -100; g_jk_club_at = -100;
+    InterlockedExchange(&g_jk_pick_busy, 0);
+    InterlockedExchange(&g_jk_up_busy, 0);
+    return 0;
+}
+static void jk_add_songs(void) {
+    if (InterlockedCompareExchange(&g_jk_up_busy, 1, 0)) { hs_toast("Songs are being sent already: a moment", IM_COL32(255, 200, 90, 255)); return; }
+    InterlockedExchange(&g_jk_pick_busy, 1);
+#ifdef _WIN32
+    g_jk_owner = GetForegroundWindow();
+#endif
+    snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Choose your MP3s in the window that opened...");
+    g_jk_up_t = ImGui::GetTime() + 1e6;
+    HANDLE t = CreateThread(NULL, 0, jk_pick_thread, NULL, 0, NULL);
+    if (t) CloseHandle(t); else { InterlockedExchange(&g_jk_pick_busy, 0); InterlockedExchange(&g_jk_up_busy, 0); }
+    printf("menu: rocola: the file picker opened\n"); fflush(stdout);
 }
 
 /* ---- the Smash songs, by series (sorted once the titles are here), with the search */
@@ -238,7 +365,7 @@ static void jk_time(char *out, size_t n, float s) { int t = (int)(s < 0 ? 0 : s)
 
 /* ---- every frame of the room's screen */
 static void jk_frame(const NetHall *h) {
-    (void)h;
+    g_jk_coins = h->mm_known ? h->mm_balance - h->mm_held : -1;
     const int room = (g_hm_view == 1 && g_hm_room == 1) ? 2 : 1;
     g_jk_known = net_juke_state(&g_jk);
     static double asked;
@@ -247,6 +374,9 @@ static void jk_frame(const NetHall *h) {
     int kind = -1; uint64_t id = 0; double start = 0;
     if (g_jk_known && g_jk.playing) { kind = g_jk.now.kind; id = g_jk.now.id; start = g_jk.rx_s - g_jk.elapsed_ms / 1000.0; }
     juke_frame(room, room == 1 ? kind : -1, id, start, g_jk_vol);
+    static int broke_was;
+    if (g_jk_known && g_jk.broke && !broke_was) hs_toast("You need 1 SotoCoin to put a song in the queue", IM_COL32(255, 120, 90, 255));
+    broke_was = g_jk_known && g_jk.broke;
     if (room == 1 && g_jk_known && g_jk.nrows > 0 && g_jk.rows[0].kind == 1) juke_prefetch((uint32_t)g_jk.rows[0].id);      /* (the next one, ahead) */
     if (room == 1 && kind == 0) juke_catalog_ready();
     if (room != 1 && g_jk_open) g_jk_open = 0;
@@ -284,17 +414,23 @@ static void jk_act(int tab, int sel) {                  /* A on a row */
         jk_smash_rows();
         if (sel < 0 || sel >= g_jk_nrows || g_jk_rows[sel].song < 0) return;
         uint64_t id; const char *t; juke_song(g_jk_rows[sel].song, &id, &t, NULL, NULL);
+        if (!jk_can_pay()) { hs_toast("You need 1 SotoCoin to put a song in the queue", IM_COL32(255, 120, 90, 255)); return; }
         net_juke_op(NET_JUKE_QUEUE, 0, id, t);
-        char m[120]; snprintf(m, sizeof m, g_jk.my_place ? "Your song in the queue is now: %s" : "In the queue: %s", t); hs_toast(m, IM_COL32(120, 230, 140, 255));
+        char m[160]; snprintf(m, sizeof m, g_jk.my_place ? "Your song in the queue is now: %s (a change: free)" : "In the queue: %s (1 SotoCoin)", t); hs_toast(m, IM_COL32(120, 230, 140, 255));
     } else if (tab == JK_CLUB) {
         JkClub c; if (!jk_club_at(sel, &c)) return;
+        if (!jk_can_pay()) { hs_toast("You need 1 SotoCoin to put a song in the queue", IM_COL32(255, 120, 90, 255)); return; }
         net_juke_op(NET_JUKE_QUEUE, 1, c.n, c.title);
         juke_prefetch(c.n);
-        char m[120]; snprintf(m, sizeof m, g_jk.my_place ? "Your song in the queue is now: %s" : "In the queue: %s", c.title); hs_toast(m, IM_COL32(120, 230, 140, 255));
+        char m[160]; snprintf(m, sizeof m, g_jk.my_place ? "Your song in the queue is now: %s (a change: free)" : "In the queue: %s (1 SotoCoin)", c.title); hs_toast(m, IM_COL32(120, 230, 140, 255));
     } else if (tab == JK_MINE) {
         if (sel < 0 || sel >= g_jk_nmine) return;
         JkMine *m = &g_jk_mine[sel];
-        if (m->club) { net_juke_op(NET_JUKE_QUEUE, 1, m->club, m->title); char t[120]; snprintf(t, sizeof t, "In the queue: %s", m->title); hs_toast(t, IM_COL32(120, 230, 140, 255)); return; }
+        if (m->club) {
+            if (!jk_can_pay()) { hs_toast("You need 1 SotoCoin to put a song in the queue", IM_COL32(255, 120, 90, 255)); return; }
+            net_juke_op(NET_JUKE_QUEUE, 1, m->club, m->title);
+            char t[160]; snprintf(t, sizeof t, g_jk.my_place ? "Your song in the queue is now: %s (a change: free)" : "In the queue: %s (1 SotoCoin)", m->title); hs_toast(t, IM_COL32(120, 230, 140, 255)); return;
+        }
         if (m->size > (15l << 20)) { hs_toast("That file is bigger than 15 MB: the Rocola takes songs up to 15 MB", IM_COL32(255, 120, 90, 255)); return; }
         if (InterlockedCompareExchange(&g_jk_up_busy, 1, 0)) { hs_toast("A song is being sent already: a moment", IM_COL32(255, 200, 90, 255)); return; }
         g_jk_up_job = *m;
@@ -325,12 +461,13 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
         return 1;
     }
     if (tab == JK_NOW) {
-        if ((down & BIT(B_X)) && g_jk.my_place) { net_juke_op(NET_JUKE_UNQUEUE, 0, 0, ""); hs_toast("Your song left the queue", IM_COL32(200, 200, 255, 255)); }
+        if ((down & BIT(B_X)) && g_jk.my_place) { net_juke_op(NET_JUKE_UNQUEUE, 0, 0, ""); hs_toast("Your song left the queue: your SotoCoin is back", IM_COL32(200, 200, 255, 255)); }
         if ((down & BIT(B_MINUS)) && g_jk.admin && g_jk.playing && g_jk.now.kind == 1) { net_juke_op(NET_JUKE_REMOVE, 0, 0, ""); hs_toast("That club song was taken out of the club's songs", IM_COL32(255, 160, 120, 255)); g_jk_club_at = -100; }
         if (down & BIT(B_A)) { g_jk_tab = JK_SMASH; }
         return 1;
     }
-    if (tab == JK_MINE && (down & BIT(B_X))) {          /* the folder, opened in Windows */
+    if (tab == JK_MINE && (down & BIT(B_X))) { jk_add_songs(); return 1; }      /* (2026-12-15) ADD SONGS: the file picker */
+    if (tab == JK_MINE && (down & BIT(B_MINUS))) {      /* the folder, opened in Windows */
 #ifdef _WIN32
         char d[MAX_PATH]; jk_dir(d, sizeof d, "songs"); CreateDirectoryA(d, NULL);
         ShellExecuteA(NULL, "open", d, NULL, NULL, SW_SHOWNORMAL);
@@ -402,7 +539,8 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     char t[256], name[160], cut[200];
     /* the title, the volume */
     hs_text_outline(dl, F, H * 0.055f, ImVec2(W * 0.035f, H * 0.03f), white, IM_COL32(120, 0, 90, 255), "ROCOLA");
-    snprintf(t, sizeof t, "Volume %d%%", (int)(g_jk_vol * 100 + 0.5f));
+    if (g_jk_coins >= 0) snprintf(t, sizeof t, "SotoCoins: %d     Volume %d%%", g_jk_coins, (int)(g_jk_vol * 100 + 0.5f));
+    else snprintf(t, sizeof t, "Volume %d%%", (int)(g_jk_vol * 100 + 0.5f));
     dl->AddText(f, s * 0.85f, ImVec2(W * 0.965f - hs_w(f, s * 0.85f, t), H * 0.045f), dim, t);
     /* the song playing, always on top */
     ImVec2 n0(W * 0.035f, H * 0.105f), n1(W * 0.965f, H * 0.215f);
@@ -447,12 +585,38 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
         tx = b.x + s * 0.5f;
     }
     dl->AddText(f, s * 0.75f, ImVec2(tx + s * 0.4f, ty + s * 0.45f), dim, "L / R: tabs");
-    if (g_jk_q[0] || g_jk_searching) {
-        snprintf(t, sizeof t, "Search: %s%s", g_jk_q, g_jk_searching && g_ct_on && fmodf((float)ImGui::GetTime(), 1.0f) < 0.5f ? "_" : "");
-        dl->AddText(f, s * 0.9f, ImVec2(W * 0.965f - hs_w(f, s * 0.9f, t), ty + s * 0.35f), gold, t);
+    /* (2026-12-15, owner: "tiene que tener un searchbox") SMASH / CLUB: the search box; MY SONGS: ADD SONGS */
+    float sy0 = H * 0.292f, sy1 = sy0 + s * 1.75f;
+    if (g_jk_tab == JK_SMASH || g_jk_tab == JK_CLUB) {
+        ImVec2 a(W * 0.035f, sy0), b(W * 0.6f, sy1);
+        int typing = g_jk_searching && g_ct_on, over = mp.x >= a.x && mp.x <= b.x && mp.y >= a.y && mp.y <= b.y;
+        dl->AddRectFilled(a, b, typing ? IM_COL32(40, 26, 70, 255) : over ? IM_COL32(34, 24, 58, 255) : IM_COL32(22, 16, 40, 255), s * 0.4f);
+        dl->AddRect(a, b, typing ? pink : IM_COL32(120, 100, 170, 200), s * 0.4f, 0, typing ? H * 0.0022f : H * 0.0012f);
+        ImVec2 lc(a.x + s * 0.85f, (a.y + b.y) * 0.5f - s * 0.08f);      /* the magnifying glass */
+        dl->AddCircle(lc, s * 0.32f, typing ? pink : dim, 16, s * 0.1f);
+        dl->AddLine(ImVec2(lc.x + s * 0.23f, lc.y + s * 0.23f), ImVec2(lc.x + s * 0.5f, lc.y + s * 0.5f), typing ? pink : dim, s * 0.12f);
+        if (g_jk_q[0] || typing) snprintf(t, sizeof t, "%s%s", g_jk_q, typing && fmodf((float)ImGui::GetTime(), 1.0f) < 0.5f ? "_" : "");
+        else snprintf(t, sizeof t, g_jk_tab == JK_SMASH ? "Search a song or a game (X or click here)" : "Search a song or who sent it (X or click here)");
+        hs_fit(cut, sizeof cut, f, s * 0.9f, b.x - a.x - s * 2.2f, t);
+        dl->AddText(f, s * 0.9f, ImVec2(a.x + s * 1.6f, a.y + s * 0.38f), g_jk_q[0] || typing ? white : dim, cut);
+        if (over && click && !typing) jk_search_start();
+        if (g_jk_q[0]) {
+            snprintf(t, sizeof t, "%d found", g_jk_tab == JK_SMASH ? (jk_smash_rows(), g_jk_nrows) : jk_list_len(JK_CLUB));
+            if (g_jk_tab == JK_SMASH) { int k = 0; for (int i = 0; i < g_jk_nrows; i++) k += g_jk_rows[i].song >= 0; snprintf(t, sizeof t, "%d found", k); }
+            dl->AddText(f, s * 0.8f, ImVec2(b.x + s * 0.6f, a.y + s * 0.45f), gold, t);
+        }
+    } else if (g_jk_tab == JK_MINE) {
+        const char *lab = g_jk_pick_busy ? "Choosing..." : g_jk_up_busy ? "Sending..." : "+  ADD SONGS";
+        float bw = hs_w(F, s, lab) + s * 2.0f;
+        ImVec2 a(W * 0.035f, sy0), b(W * 0.035f + bw, sy1);
+        int over = mp.x >= a.x && mp.x <= b.x && mp.y >= a.y && mp.y <= b.y;
+        dl->AddRectFilled(a, b, over ? IM_COL32(230, 90, 190, 255) : IM_COL32(200, 60, 170, 255), s * 0.4f);
+        dl->AddText(F, s, ImVec2(a.x + s, a.y + s * 0.35f), white, lab);
+        if (over && click && !g_jk_up_busy) jk_add_songs();
+        dl->AddText(f, s * 0.8f, ImVec2(b.x + s * 0.8f, a.y + s * 0.45f), dim, "X: choose MP3s on your PC: they go to the club with your name");
     }
     /* the list */
-    float ly0 = H * 0.30f, ly1 = H * 0.90f, rh = s * 1.55f;
+    float ly0 = H * 0.345f, ly1 = H * 0.90f, rh = s * 1.55f;
     int vis = (int)((ly1 - ly0) / rh), tab = g_jk_tab;
     if (tab == JK_NOW) {
         if (!g_jk_known || g_jk.qlen == 0) {
@@ -488,14 +652,10 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
         if (tab == JK_CLUB && n == 0) dl->AddText(f, s, ImVec2(W * 0.05f, ly0 + s), dim, g_jk_club_busy ? "Getting the club's songs..." : g_jk_q[0] ? "No club song has that." :
                                                   "No club songs yet. Send yours from MY SONGS!");
         if (tab == JK_MINE) {
-            char d[MAX_PATH], du[MAX_PATH * 2]; jk_dir(d, sizeof d, "songs"); jk_to_utf8(d, du, sizeof du);
-            snprintf(t, sizeof t, "Your MP3s go in the folder %s  (X opens it)", du);
-            hs_fit(cut, sizeof cut, f, s * 0.8f, W * 0.9f, t);
-            dl->AddText(f, s * 0.8f, ImVec2(W * 0.05f, ly0 - s * 1.3f), dim, cut);
             if (n == 0) {
-                dl->AddText(f, s, ImVec2(W * 0.05f, ly0 + s), dim, "No MP3 in that folder yet.");
-                dl->AddText(f, s * 0.85f, ImVec2(W * 0.05f, ly0 + s * 2.6f), dim, "Put MP3 files there (15 s to 12 minutes, up to 15 MB each). A sends one to the club and queues it:");
-                dl->AddText(f, s * 0.85f, ImVec2(W * 0.05f, ly0 + s * 3.9f), dim, "then everyone can choose it in CLUB SONGS, with your name on it.");
+                dl->AddText(f, s, ImVec2(W * 0.05f, ly0 + s), dim, "No songs of yours yet: press X (or ADD SONGS) and choose MP3s on your PC.");
+                dl->AddText(f, s * 0.85f, ImVec2(W * 0.05f, ly0 + s * 2.6f), dim, "15 s to 12 minutes, up to 15 MB each. They are sent to the club and the first one goes in the queue:");
+                dl->AddText(f, s * 0.85f, ImVec2(W * 0.05f, ly0 + s * 3.9f), dim, "then everyone can choose them in CLUB SONGS, with your name on them.");
             }
         }
         for (int i = top; i < n && i < top + vis; i++) {
@@ -544,9 +704,10 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     /* the buttons */
     float by = H * 0.95f, bs = H * 0.022f, bx = W * 0.03f;
     if (g_jk_searching && g_ct_on) { hs_button(dl, f, bs, &bx, by, "Enter", "Done"); hs_button(dl, f, bs, &bx, by, "Esc", "Clear"); return; }
+    const char *qa = g_jk.my_place ? "Change my song (free)" : "Queue it (1 SotoCoin)";
     if (tab == JK_NOW) { hs_button(dl, f, bs, &bx, by, "A", "Choose a song"); if (g_jk.my_place) hs_button(dl, f, bs, &bx, by, "X", "Take my song out"); }
-    else if (tab == JK_MINE) { hs_button(dl, f, bs, &bx, by, "A", "Send and queue"); hs_button(dl, f, bs, &bx, by, "X", "Open the folder"); }
-    else { hs_button(dl, f, bs, &bx, by, "A", "Queue it"); hs_button(dl, f, bs, &bx, by, "X", "Search"); }
+    else if (tab == JK_MINE) { hs_button(dl, f, bs, &bx, by, "A", qa); hs_button(dl, f, bs, &bx, by, "X", "Add songs"); hs_button(dl, f, bs, &bx, by, "-", "Open the folder"); }
+    else { hs_button(dl, f, bs, &bx, by, "A", qa); hs_button(dl, f, bs, &bx, by, "X", "Search"); }
     hs_button(dl, f, bs, &bx, by, "Y", g_jk.admin || g_jk.mine_now ? "Skip the song" : "Vote to skip");
     hs_button(dl, f, bs, &bx, by, "ZL/ZR", "Volume");
     if (tab == JK_NOW && g_jk.admin && g_jk.playing && g_jk.now.kind == 1) hs_button(dl, f, bs, &bx, by, "-", "Remove this club song");

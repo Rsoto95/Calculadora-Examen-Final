@@ -3865,9 +3865,7 @@ class Lobby(TourneyMixin):
         h = c.hall
         if h is None or juke_mod is None:
             return
-        if h.juke is None:
-            h.juke = juke_mod.Juke(self.juke_games, self.juke_lib)
-        j = h.juke
+        j = self.juke_of(h)
         op, kind, sid = struct.unpack_from(">BBQ", p, 12)
         title = p[22:82].split(b"\0")[0].decode("utf-8", "replace")
         present = self.juke_present(h)
@@ -3885,11 +3883,38 @@ class Lobby(TourneyMixin):
             n = j.now["id"]
             if self.juke_lib.delete(n):
                 self.say("hall %s: jukebox: %s took club song %d out of the library" % (h.code, c.name, n))
-            j.queue = [r for r in j.queue if not (r["kind"] == 1 and r["id"] == n)]
+            j.drop_rows(lambda r: not (r["kind"] == 1 and r["id"] == n))
             j.next(now)
         if op != 4:
             j.dirty = True
         self.juke_send(h, now, only=None if op != 4 else c)
+
+    def juke_of(self, h):
+        """the room's jukebox; (2026-12-15, owner: "si queres poner rola cuesta 1 soto coin") a song in the queue costs
+        juke.SONG_COINS, back when it leaves the queue without playing"""
+        if h.juke is None:
+            h.juke = juke_mod.Juke(self.juke_games, self.juke_lib)
+            h.juke.pay, h.juke.refund = self.juke_pay, self.juke_refund
+        return h.juke
+
+    def juke_pay(self, c):
+        sh = self.shop
+        if sh is None or c.ladder_id is None:
+            return "free"
+        acc = c.ladder_id
+        if sh.balance(acc) - sh.held(acc) < juke_mod.SONG_COINS:
+            return None
+        ref = os.urandom(8).hex()
+        sh.move(acc, -juke_mod.SONG_COINS, "juke", ref, "rocola")
+        sh.db.commit()
+        return ref
+
+    def juke_refund(self, c, ref):
+        sh = self.shop
+        if sh is None or ref == "free" or c.ladder_id is None:
+            return
+        sh.move(c.ladder_id, juke_mod.SONG_COINS, "juke_back", ref, "rocola: no sono")
+        sh.db.commit()
 
     def juke_send(self, h, now, only=None):
         j = h.juke
@@ -3907,8 +3932,7 @@ class Lobby(TourneyMixin):
         if h.juke is None:
             if not present:
                 return
-            h.juke = juke_mod.Juke(self.juke_games, self.juke_lib)
-        j = h.juke
+        j = self.juke_of(h)
         for r in list(j.queue):                         # (a player who left the room: its song goes too)
             if r["who"] not in h.members:
                 j.drop_member(r["who"])

@@ -130,6 +130,39 @@ class Queue(unittest.TestCase):
         self.assertEqual((kind, sid, el, ms), (0, 0x1234567890, 2500, 120000))
         self.assertEqual(len(pk), 7 + 17 + 80 + juke.ROWS * (13 + 80))
 
+    def test_coins(self):
+        """(2026-12-15) a song in the queue costs a SotoCoin: changing it is free, taking it out (or leaving) gives it back,
+        playing keeps it; without coins: refused, and the state says so for a moment"""
+        j = self.j
+        wallet = {self.a: 1, self.b: 0}
+        paid, back = [], []
+        def pay(c):
+            if wallet[c] < 1:
+                return None
+            wallet[c] -= 1
+            paid.append(c)
+            return "ref%d" % len(paid)
+        def refund(c, ref):
+            wallet[c] += 1
+            back.append(ref)
+        j.pay, j.refund = pay, refund
+        self.assertEqual(j.queue_song(self.a, "A", 0, 0x1234567890, "", 0.0), "")
+        self.assertEqual(wallet[self.a], 0)
+        self.assertEqual(j.queue_song(self.a, "A", 0, 0x2234567890, "", 3.0), "")      # (a change: free)
+        self.assertEqual((wallet[self.a], len(paid)), (0, 1))
+        self.assertEqual(j.queue_song(self.b, "B", 0, 0x2234567890, "", 3.0), "no coins")
+        flags = struct.unpack_from(">BB", j.state_for(self.b, False, [self.a, self.b], 4.0))[1]
+        self.assertTrue(flags & 16)
+        flags = struct.unpack_from(">BB", j.state_for(self.b, False, [self.a, self.b], 3.0 + juke.BROKE_SHOWN + 1))[1]
+        self.assertFalse(flags & 16)
+        self.assertTrue(j.unqueue(self.a))
+        self.assertEqual((wallet[self.a], back), (1, ["ref1"]))
+        j.queue_song(self.a, "A", 0, 0x1234567890, "", 9.0)
+        j.tick([self.a], 9.0)                                                      # (it plays: the coin stays spent)
+        self.assertEqual(j.now["who"], self.a)
+        j.drop_member(self.a)
+        self.assertEqual((wallet[self.a], back), (0, ["ref1"]))
+
 
 if __name__ == "__main__":
     unittest.main()

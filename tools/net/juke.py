@@ -27,6 +27,8 @@ import time
 
 JUKE, JUKE_STATE = 60, 61
 ROWS = 10
+BROKE_SHOWN = 4.0                   # s the game is told "no SotoCoin for that song"
+SONG_COINS = 1                      # (2026-12-15, owner) what a song in the queue costs
 STATE_EVERY = 5.0
 QUEUE_EVERY = 2.0             # s between two songs asked for by one player
 UP_MOST = 15 << 20            # bytes of one MP3
@@ -236,6 +238,9 @@ class Juke:
         self.dirty = True
         self.asked_at = {}        # Client -> when it last queued
         self.recent = []          # the last random picks (not again soon)
+        self.pay = None           # (2026-12-15) pay(c) -> a ledger ref, or None: no SotoCoin (None: songs are free)
+        self.refund = None        # refund(c, ref): a paid song that never played
+        self.broke = {}           # Client -> until when its "no SotoCoin" shows
 
     def song(self, kind, sid, title):
         """-> (ms, title) or None"""
@@ -258,22 +263,43 @@ class Juke:
         row = {"kind": kind, "id": sid, "ms": got[0], "who": c, "name": name, "title": got[1]}
         for i, r in enumerate(self.queue):
             if r["who"] is c:
+                row["paid"] = r.get("paid")       # (its coin goes with it: changing the song is free)
                 self.queue[i] = row               # (one each: the new one takes the old one's place)
                 break
         else:
+            if self.pay is not None:              # (2026-12-15, owner: "si queres poner rola cuesta 1 soto coin")
+                ref = self.pay(c)
+                if ref is None:
+                    self.broke[c] = now + BROKE_SHOWN
+                    self.dirty = True
+                    return "no coins"
+                row["paid"] = ref
             self.queue.append(row)
         self.dirty = True
         return ""
 
+    def holds(self, c):
+        return any(r["who"] is c for r in self.queue)
+
+    def drop_rows(self, keep):
+        """the rows `keep` says no to leave the queue; their coins go back (they never played)"""
+        gone = [r for r in self.queue if not keep(r)]
+        self.queue = [r for r in self.queue if keep(r)]
+        for r in gone:
+            if r.get("paid") and self.refund is not None:
+                self.refund(r["who"], r["paid"])
+        return gone
+
     def unqueue(self, c):
         n = len(self.queue)
-        self.queue = [r for r in self.queue if r["who"] is not c]
+        self.drop_rows(lambda r: r["who"] is not c)
         self.dirty |= len(self.queue) != n
         return len(self.queue) != n
 
     def drop_member(self, c):
         self.unqueue(c)
         self.asked_at.pop(c, None)
+        self.broke.pop(c, None)
         if self.now is not None:
             self.now["votes"].discard(c)
 
@@ -342,6 +368,8 @@ class Juke:
                 flags |= 8
         if admin:
             flags |= 4
+        if self.broke.get(c, 0) > now:            # (the last song asked for: no SotoCoin for it)
+            flags |= 16
         mine = next((i + 1 for i, r in enumerate(self.queue) if r["who"] is c), 0)
         rows = self.queue[:ROWS]
         votes = len(cur["votes"] & set(present)) if cur is not None else 0

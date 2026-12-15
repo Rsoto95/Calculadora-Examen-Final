@@ -2898,7 +2898,7 @@ static void juke_state_rx(const uint8_t *p, int n) {   /* version, flags, votes,
     if (n < 7 + 97 || p[0] != 1) return;
     NetJuke j; memset(&j, 0, sizeof j);
     int fl = p[1];
-    j.playing = fl & 1; j.voted = (fl >> 1) & 1; j.admin = (fl >> 2) & 1; j.mine_now = (fl >> 3) & 1;
+    j.playing = fl & 1; j.voted = (fl >> 1) & 1; j.admin = (fl >> 2) & 1; j.mine_now = (fl >> 3) & 1; j.broke = (fl >> 4) & 1;
     j.votes = p[2]; j.need = p[3]; j.my_place = p[4]; j.qlen = p[5]; j.nrows = p[6]; if (j.nrows > 10) j.nrows = 10;
     juke_row(&j.now, p + 7, 1, &j.elapsed_ms);
     for (int i = 0; i < j.nrows; i++) { if (7 + 97 + (i + 1) * 93 > n) { j.nrows = i; break; } juke_row(&j.rows[i], p + 7 + 97 + i * 93, 0, NULL); }

@@ -383,7 +383,7 @@ enum { NET_JUKE_QUEUE = 1, NET_JUKE_UNQUEUE, NET_JUKE_SKIP, NET_JUKE_LOOK, NET_J
 typedef struct { int kind; uint64_t id; uint32_t ms; char who[21], title[61]; } NetJukeRow;      /* kind 0 a Smash song, 1 a club song */
 typedef struct {
     int playing;                    /* a song plays (now) */
-    int voted, admin, mine_now;     /* I voted to skip it; I may skip at once; it is my song */
+    int voted, admin, mine_now, broke;      /* I voted to skip it; I may skip at once; it is my song; (2026-12-15) my last song: no SotoCoin for it */
     int votes, need, my_place, qlen, nrows;
     NetJukeRow now; uint32_t elapsed_ms; double rx_s;      /* rx_s: when it came (juke_now_s's clock): the song began rx_s - elapsed */
     NetJukeRow rows[10];            /* the first ones of the queue */
