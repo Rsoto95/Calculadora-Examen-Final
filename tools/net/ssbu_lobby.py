@@ -304,6 +304,15 @@ ARC_CABS, ARC_EVERY = 4, 3.0
 # than stations the rest get none (0: the game shows the Tournament screen as before). TOURNEY_STATE "stn <n>" (this
 # player's set), TOURNEY_DOC "K <set> <n>". Kept in memory only (a restart gives them again, in the same order).
 T_STATIONS = 15
+# 3.8 (2026-12-15, owner: "una tarima con el set up del stream, los dos jugadores jugando, luces ... el stream seria una
+# pantalla gigante"): station T_STAGE_STATION is the STAGE of the Tournament Room, under its giant screen. The set put on the
+# stage (TOURNEY op 24 T_ON_STAGE: set u16 + on u8; the organizer, a mod or a streamer of streamers.txt; tournament.py
+# put_on_stage) is given it when it starts (a set already playing elsewhere keeps its station until it is over). Every
+# TOURNEY_STATE then has "tv <stream id> <name>" while a listed streamer is live on this server (live.tv_pick; the game plays
+# /hls/<stream id>/index.m3u8 on the giant screen) and "onst <tournament> <set> <station> <score A> <score B> <A>|<B>"
+# while a set is on the stage.
+T_STAGE_STATION = T_STATIONS + 1
+TV_EVERY = 2.0                      # s: the tv line is worked out again at most this often
 WALK_EVERY, WALK_FULL, WALK_GONE, WALK_GAP, WALK_MOST_XY, WALK_PER_PACKET = 0.1, 2.0, 5.0, 0.04, 8192, 90
 HALL_ROSTER, HALL_ROSTER_PAGE = 46, 30      # 2.5 (2026-12-05, owner: "every connected player, with their medal and rating, with a scrollbar")           # 2.1 (2026-12-04): the open halls, for the Custom Room page's "Join a room"
 HALL_LINE_MOST = 2                           # 2.2: players in one station's line (seats 2 .. 7 of its matches); (2026-12-08, owner: at most 4 per station) was 6
@@ -341,7 +350,7 @@ ARENA_TURN_FOR, ARENA_PLAY_FOR, ARENA_WATCH_FOR, ARENA_LIST = 120.0, 900.0, 3.0,
 TOURNEY, TOURNEY_STATE, TOURNEY_DOC = 29, 30, 31   # 1.7 tournaments (tournament.py; 26 is the games' own RB_DIRECT, net_relay.c)
 (T_LOOK, T_SIGNUP, T_WITHDRAW, T_CREATE, T_START, T_CANCEL, T_SEEDMODE, T_MOVE, T_DQ, T_RESULT, T_STAGE, T_READY,
  T_UNREADY, T_CHECKIN, T_OPEN_CHECKIN, T_LADDER_JOIN, T_LADDER_LEAVE,
- T_DECIDE, T_PROBLEM, T_HOLD, T_WATCH, T_CUT, T_MOD, T_LEAVE_SET) = range(24)       # 2.6 (2026-12-05): the organizer decides a game (sid u16, side i8: -1 again) / holds a set (sid u16); a player reports a problem (reason u8)
+ T_DECIDE, T_PROBLEM, T_HOLD, T_WATCH, T_CUT, T_MOD, T_LEAVE_SET, T_ON_STAGE) = range(25)       # 2.6 (2026-12-05): the organizer decides a game (sid u16, side i8: -1 again) / holds a set (sid u16); a player reports a problem (reason u8)
 # 2.7 (2026-12-05, owner: "pick a set in the bracket and watch it, as in the Ranked rooms"): T_WATCH (set u16; 0xFFFF stops)
 # any player of the tournament's build watches that set from its next game on (see t_watch_set)
 T_PLAY_FOR = 9 * 60.0            # 2.6: s a game is "playing" with no result from either game (7:00 + 2 min): it is played again
@@ -973,6 +982,13 @@ class TourneyMixin:
         for k in [k for k in self.t_station_of if k not in keep]:
             del self.t_station_of[k]
         used = set(self.t_station_of.values())
+        for k in live:                                  # 3.8: the set on the stage takes the stage when it is free
+            t = self.tourneys.get(k[0])
+            if t is not None and t.on_stage() == k[1] and self.t_station_of.get(k) != T_STAGE_STATION and T_STAGE_STATION not in used \
+                    and (k not in self.t_station_of or t.view[k[1]]["state"] == "ready"):
+                used.discard(self.t_station_of.get(k))
+                self.t_station_of[k] = T_STAGE_STATION
+                used.add(T_STAGE_STATION)
         for k in live:
             if k not in self.t_station_of:
                 n = next((n for n in range(1, T_STATIONS + 1) if n not in used), 0)
@@ -1224,6 +1240,12 @@ class TourneyMixin:
             else:
                 t.hold(sid)
             self.say("tournament %d: set %d: the mod %s %s" % (t.id, sid, c.ladder_why, "held it" if op == T_HOLD else "ordered a replay" if w < 0 else "gave the game to side %d" % w))
+        elif op == T_ON_STAGE:                          # 3.8: put a set on the stage (or take it off)
+            sid, on = struct.unpack_from(">HB", args, 0)
+            if not (org or t.is_staff(pid) or (self.shop is not None and self.shop.is_streamer(c.ladder_why))):
+                return "only the organizer, a mod or a streamer can choose the set on the stage"
+            t.put_on_stage(sid, bool(on))
+            self.say("tournament %d: set %d %s by %s" % (t.id, sid, "put on the stage" if on else "taken off the stage", c.ladder_why))
         elif op == T_MOD:
             if not org:
                 return "only the organizer (%s) can do that" % t.rules.get("organizer_name", "?")
@@ -1316,6 +1338,38 @@ class TourneyMixin:
                 self.t_send(x, now)
         for x in self.t_watchers(t, w[1]):
             self.t_send(x, now)
+
+    def tv_now(self):
+        """3.8: (stream id, name) on the giant screen now, or None (worked out at most every TV_EVERY s)"""
+        now = time.monotonic()
+        if now - getattr(self, "_tv_at", -1e9) < TV_EVERY:
+            return self._tv
+        self._tv_at, self._tv = now, None
+        if self.live is None or self.shop is None or self.ladder is None or live_mod is None:
+            return None
+        try:
+            own, yt, since = self.live.snapshot()
+            self._tv = live_mod.tv_pick(live_mod.accounts_live(self.ladder.path, own, {}), since, self.shop.is_streamer)
+        except Exception as e:          # (never stops the lobby)
+            self.say("tv: %r" % (e,))
+        if self._tv != getattr(self, "_tv_said", None):
+            self.say("tv: the giant screen shows %s" % ("%s (%s)" % (self._tv[1], self._tv[0]) if self._tv else "nothing"))
+            self._tv_said = self._tv
+        return self._tv
+
+    def tv_lines(self, ts):
+        out = []
+        tv = self.tv_now()
+        if tv:
+            out.append("tv %s %s" % (tv[0], tv[1]))
+        for t in ts:
+            sid = t.on_stage() if t.state == "running" else None
+            if sid is None or not 0 <= sid < len(t.view) or t.view[sid]["state"] not in ("waiting", "ready", "playing"):
+                continue
+            sc = t.score(sid)
+            out.append("onst %d %d %d %d %d %s|%s" % (t.id, sid, self.t_station(t, sid), sc[0], sc[1], t.side_name(sid, 0), t.side_name(sid, 1)))
+            break
+        return out
 
     def t_watch_line(self, c):
         """"wt <tournament> <set> <key hex> <go 0/1> <game> <on 0/1> <seat> <A> vs <B>" while c watches a set being played
@@ -1499,6 +1553,7 @@ class TourneyMixin:
             out.append("an %d %d %d %s %d %s %s" % (ad["id"], tt.id if tt else 0, ad.get("when") or 0, ad["style"],
                                                     1 if tt is not None and pid and tt.find(pid) >= 0 else 0, ad.get("art") or "-",
                                                     "\x1f".join([ad["title"], ad.get("sub") or ""] + list(ad.get("chips") or []))))
+        out += self.tv_lines(ts)                        # 3.8: the giant screen and the stage
         if focus is not None:
             out.append("f %d %d %d" % (focus.id, focus.version, (len(self.t_doc(focus)) + T_CHUNK - 1) // T_CHUNK))
         # 2.6: "rv <tournament> <set> <in review 0/1> <A> vs <B>: <the set's last line>" for the tournaments this player organizes
@@ -2243,6 +2298,8 @@ class TourneyMixin:
             t.hold(int(a["set"]))
         elif action == "feature":
             t.feature(int(a["set"]), str(a.get("code", "")))
+        elif action == "stage":                           # 3.8 (2026-12-15): the set played on the Tournament Room's stage
+            t.put_on_stage(int(a["set"]), bool(int(a.get("on", 1))))
         else:
             raise tournament_mod.Error("unknown action")
         self.t_changed(t, now)
@@ -5502,7 +5559,7 @@ function card(s, t, org) {
       ["ready", "playing", "done", "forfeit"].includes(s.state)) {
     tools = "<div class=org><button class=small data-set=" + s.id + " data-w=0>Ganó " + esc(s.players[0]) + "</button><button class=small data-set=" + s.id +
             " data-w=1>Ganó " + esc(s.players[1]) + "</button>" + (s.state === "done" ? "<button class=small data-set=" + s.id + " data-w=-1>Jugar de nuevo</button>" : "") +
-            (s.state !== "done" && s.state !== "forfeit" ? "<button class=small data-feat=" + s.id + ">" + (s.featured ? "Quitar del stream" : "En stream") + "</button>" : "") + "</div>";
+            (s.state !== "done" && s.state !== "forfeit" ? "<button class=small data-feat=" + s.id + ">" + (s.featured === "STAGE" ? "Quitar de la tarima" : "A la tarima (stream)") + "</button>" : "") + "</div>";
   }
   const staff = org || !!(window.ME && (t.mods || []).some(m => m.toLowerCase() === window.ME.toLowerCase()));      // 2.9: the mods too
   if (staff && t.state === "running" && (s.flag || /^game cut/.test(s.review || ""))) {      // 2.6: a dispute / a problem / held / (2.9) a cut game: the staff decides the game
@@ -5730,9 +5787,7 @@ function wire(t) {
   document.querySelectorAll("[data-hold]").forEach(b => b.onclick = () => act("hold", {set: +b.dataset.hold}));
   document.querySelectorAll("[data-feat]").forEach(b => b.onclick = () => {
     const s = t.sets.find(x => x.id === +b.dataset.feat);
-    if (s.featured) { act("feature", {set: s.id, code: ""}); return; }
-    const code = prompt("Código de la Battle Arena donde se juega este set (5 letras, lo ves en el juego al crear la arena):");
-    if (code) act("feature", {set: s.id, code});
+    act("stage", {set: s.id, on: s.featured === "STAGE" ? 0 : 1});      // 3.8: the set on the Tournament Room's stage
   });
 }
 async function load() {

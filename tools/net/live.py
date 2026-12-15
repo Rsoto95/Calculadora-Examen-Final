@@ -330,6 +330,21 @@ def accounts_live(db_path, own, yt):
         db.close()
 
 
+def tv_pick(live, since, ok):
+    """(2026-12-15) the stream on the Tournament Room's giant screen: live = accounts_live()'s dict, since = Watcher's
+    {"own:<stream id>": when first seen}, ok(name) = may this account show there (the streamers list). Of the accounts
+    allowed with a stream on THIS server (the game plays its HLS), the one live the longest. -> (stream id, name) or None"""
+    best = None
+    for v in live.values():
+        sid = v.get("stream_id")
+        if not sid or not ok(v.get("name")):
+            continue
+        t = since.get("own:" + sid, 0)
+        if best is None or (t, v["name"]) < best[0]:
+            best = ((t, v["name"]), sid, v["name"])
+    return None if best is None else (best[1], best[2])
+
+
 def today_record(db_path, name, now):
     """(wins, losses) of the account called name in counted games since the start of today"""
     db = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(db_path), uri=True)

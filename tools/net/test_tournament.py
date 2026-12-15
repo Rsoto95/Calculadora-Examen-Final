@@ -346,6 +346,24 @@ class OrganizerTest(unittest.TestCase):
             t.sign_up("p09", "Late")
 
 
+class StageTest(unittest.TestCase):
+    """(2026-12-15) the set on the Tournament Room's stage: one at a time, never a set that is over"""
+    def test_one_set_on_the_stage(self):
+        t = make(4, rules={"bo": 1, "bo_top8": 1, "bo_finals": 1})
+        t.start()
+        self.assertIsNone(t.on_stage())
+        t.put_on_stage(0)
+        self.assertEqual(t.on_stage(), 0)
+        t.put_on_stage(1)
+        self.assertEqual(t.on_stage(), 1)
+        self.assertEqual(t.featured(0), "")
+        play_game(t, 1, 0)
+        with self.assertRaises(T.Error):
+            t.put_on_stage(1)                     # (over)
+        t.put_on_stage(1, False)
+        self.assertIsNone(t.on_stage())
+
+
 class SeedingTest(unittest.TestCase):
     def test_rating_order_unrated_last(self):
         t = T.Tournament(1, "S", "org", salt=3)
