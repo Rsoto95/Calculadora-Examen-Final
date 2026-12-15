@@ -504,19 +504,21 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
 }
 
 /* ---- the bar at the top of the Ranked Room */
-static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
-    if (g_jk_open || (g_hm_view == 1 && g_hm_room != 0)) return;
+/* (2026-12-15, owner: "y tambien quien puso la cancion") "put on by <name>" */
+static void jk_bar_at(ImDrawList *dl, ImFont *f, float W, float H, float cx, float y) {
+    if (g_jk_open) return;
     char t[200], name[128];
     float s = H * 0.02f;
     if (!g_jk_known) return;
     if (g_jk.playing) {
         jk_name(g_jk.now.kind, g_jk.now.id, g_jk.now.title, name, sizeof name);
-        snprintf(t, sizeof t, "%s   -   %s", name, g_jk.now.who[0] ? g_jk.now.who : "the jukebox");
+        if (g_jk.now.who[0]) snprintf(t, sizeof t, "%s   -   put on by %s", name, g_jk.now.who);
+        else snprintf(t, sizeof t, "%s   -   chosen by the Rocola", name);
     } else snprintf(t, sizeof t, "Rocola: nothing plays. Choose a song!");
     char cut[200]; hs_fit(cut, sizeof cut, f, s, W * 0.34f, t);
     const char *k = "J: Rocola";
-    float w = s * 2.2f + hs_w(f, s, cut) + s * 1.2f + hs_w(f, s * 0.8f, k) + s;
-    ImVec2 p0(W * 0.5f - w * 0.5f, y), p1(W * 0.5f + w * 0.5f, y + s * 1.7f);
+    float w = s * 2.2f + hs_w(f, s, cut) + s * 2.6f + hs_w(f, s * 0.8f, k) + s;      /* (a wider gap: "J: Rocola" touched the title) */
+    ImVec2 p0(cx - w * 0.5f, y), p1(cx + w * 0.5f, y + s * 1.7f);
     ImVec2 mp = ImGui::GetIO().MousePos;
     int over = mp.x >= p0.x && mp.x <= p1.x && mp.y >= p0.y && mp.y <= p1.y;
     dl->AddRectFilled(p0, p1, over ? IM_COL32(60, 30, 110, 235) : IM_COL32(14, 10, 30, 215), s * 0.85f);
@@ -536,6 +538,11 @@ static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
         dl->AddLine(ImVec2(p0.x + s * 0.8f, p1.y - s * 0.12f), ImVec2(p0.x + s * 0.8f + (p1.x - p0.x - s * 1.6f) * fr, p1.y - s * 0.12f), pink, s * 0.1f);
     }
     if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open) jk_open("a click on the bar");
+}
+
+static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
+    if (g_hm_view == 1 && g_hm_room != 0) return;       /* (the Tournament Room, Smash Town, the Coliseo: not there) */
+    jk_bar_at(dl, f, W, H, W * 0.5f, y);
 }
 
 /* ---- the jukebox on the whole screen */
@@ -594,6 +601,31 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
         tx = b.x + s * 0.5f;
     }
     dl->AddText(f, s * 0.75f, ImVec2(tx + s * 0.4f, ty + s * 0.45f), dim, "L / R: tabs");
+    /* (2026-12-15, owner: "en la pantalla de la rocola tambien deberia salir como va la queue") the queue on every tab: the
+       next songs and my place, right of the tabs; a click goes to NOW PLAYING, where the whole queue is */
+    if (g_jk_tab != JK_NOW && g_jk_known) {
+        float qx0 = tx + s * 0.4f + hs_w(f, s * 0.75f, "L / R: tabs") + s * 1.5f, qx1 = W * 0.965f;
+        size_t L = 0;
+        if (g_jk.qlen == 0) L = (size_t)snprintf(t, sizeof t, "Queue: empty");
+        else {
+            L = (size_t)snprintf(t, sizeof t, "Next:");
+            for (int i = 0; i < g_jk.nrows && i < 3 && L < sizeof t; i++) {
+                const NetJukeRow *r = &g_jk.rows[i];
+                jk_name(r->kind, r->id, r->title, name, sizeof name);
+                L += (size_t)snprintf(t + L, sizeof t - L, "%s %d. %s (%s)", i ? "  " : "", i + 1, name, g_jk.my_place == i + 1 ? "you" : r->who);
+            }
+            if (g_jk.qlen > 3 && L < sizeof t) L += (size_t)snprintf(t + L, sizeof t - L, "  +%d more", g_jk.qlen - 3);
+        }
+        if (g_jk.my_place > 3 && L < sizeof t) snprintf(t + L, sizeof t - L, "  |  Your song: number %d", g_jk.my_place);
+        if (qx1 - qx0 > s * 4) {
+            hs_fit(cut, sizeof cut, f, s * 0.8f, qx1 - qx0, t);
+            float qw = hs_w(f, s * 0.8f, cut);
+            ImVec2 a(qx1 - qw, ty + s * 0.4f), b(qx1, ty + s * 1.4f);
+            int over = mp.x >= a.x && mp.x <= b.x && mp.y >= a.y && mp.y <= b.y;
+            dl->AddText(f, s * 0.8f, a, over ? white : g_jk.my_place ? gold : IM_COL32(200, 190, 230, 255), cut);
+            if (over && click) g_jk_tab = JK_NOW;
+        }
+    }
     /* (2026-12-15, owner: "tiene que tener un searchbox") SMASH / CLUB: the search box; MY SONGS: ADD SONGS */
     float sy0 = H * 0.292f, sy1 = sy0 + s * 1.75f;
     if (g_jk_tab == JK_SMASH || g_jk_tab == JK_CLUB) {

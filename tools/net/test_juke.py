@@ -114,7 +114,25 @@ class Queue(unittest.TestCase):
         j.tick([self.a], 91.5)
         self.assertEqual(j.now["name"], "")                                  # (its end: a random song)
         j.tick([], 92.0)
-        self.assertIsNone(j.now)                                             # (nobody: nothing plays)
+        song = j.now["id"]
+        self.assertIsNotNone(j.paused_at)                                    # (nobody: the song waits)
+        j.tick([self.a], 102.0)                                              # (back 10 s later: on from where it was)
+        self.assertEqual((j.now["id"], j.now["start"], j.paused_at), (song, 101.5, None))
+        j.tick([], 110.0)
+        j.tick([], 110.0 + juke.PAUSE_KEEP + 1)
+        self.assertIsNone(j.now)                                             # (nobody for long: nothing plays)
+
+    def test_club_song_not_again_soon(self):
+        class Lib:
+            songs = {1: {"ms": 60000, "title": "Mine"}}
+            def maybe_reload(self):
+                pass
+            def get(self, n):
+                return self.songs.get(n)
+        j = juke.Juke(self.games, Lib())
+        juke.random.seed(1)
+        picks = [j.pick_random()["kind"] for _ in range(40)]
+        self.assertEqual(picks.count(1), 1)                                  # (the one club song: once, not again soon)
 
     def test_state_packet(self):
         j = self.j

@@ -36,6 +36,7 @@ UP_SHORTEST, UP_LONGEST = 15000, 12 * 60000      # ms
 UP_PER_ACCOUNT = 40           # songs kept per account (its oldest go first)
 LIBRARY_MOST = 4 << 30        # bytes of the whole library
 CLUB_SHARE = 0.3              # of the random songs (when the library has some)
+PAUSE_KEEP = 600.0            # (2026-12-15) s a song waits, paused, for someone to come back to the room
 TITLE_MOST = 60
 NAME = 20
 
@@ -237,7 +238,8 @@ class Juke:
         self.sent_at = 0.0
         self.dirty = True
         self.asked_at = {}        # Client -> when it last queued
-        self.recent = []          # the last random picks (not again soon)
+        self.recent = []          # the last random picks (not again soon): Smash song ids, ("club", number)
+        self.paused_at = None     # (2026-12-15) nobody listens since then: the song waits where it was
         self.pay = None           # (2026-12-15) pay(c) -> a ledger ref, or None: no SotoCoin (None: songs are free)
         self.refund = None        # refund(c, ref): a paid song that never played
         self.broke = {}           # Client -> until when its "no SotoCoin" shows
@@ -321,9 +323,12 @@ class Juke:
         return "voted"
 
     def pick_random(self):
-        lib = list(self.lib.songs.items()) if self.lib is not None else []
+        # (2026-12-15, owner: "vuelve a sonar la cancion que yo descargue": with one club song, every club pick was it) a
+        # club song played lately is not picked again; none left: a Smash song
+        lib = [(n, s) for n, s in (self.lib.songs.items() if self.lib is not None else []) if ("club", n) not in self.recent]
         if lib and random.random() < CLUB_SHARE:
             n, s = random.choice(lib)
+            self.recent = (self.recent + [("club", n)])[-50:]
             return {"kind": 1, "id": n, "ms": s["ms"], "who": None, "name": "", "title": s["title"]}
         if not self.game:
             return None
@@ -338,6 +343,9 @@ class Juke:
     def next(self, now):
         row = self.queue.pop(0) if self.queue else self.pick_random()
         self.now = None if row is None else dict(row, start=now, votes=set())
+        self.paused_at = None
+        if row is not None and row.get("kind") == 1:
+            self.recent = (self.recent + [("club", row["id"])])[-50:]
         self.dirty = True
 
     def tick(self, present, now):
@@ -345,11 +353,22 @@ class Juke:
         if self.lib is not None:
             self.lib.maybe_reload()
         if not present:
-            if self.now is not None:              # (nobody listens: nothing plays; the queue waits)
-                self.now = None
+            # (nobody listens: the song waits where it was, PAUSE_KEEP s at most (2026-12-15: before, it was dropped, and a
+            # player back from the Tournament Room heard a new one from its start); the queue waits)
+            if self.now is not None and self.paused_at is None:
+                self.paused_at = now
                 self.dirty = True
-        elif self.now is None or now - self.now["start"] > self.now["ms"] / 1000.0 + 1.0:
-            self.next(now)
+            elif self.now is not None and now - self.paused_at > PAUSE_KEEP:
+                self.now, self.paused_at = None, None
+                self.dirty = True
+        else:
+            if self.paused_at is not None:        # (someone back: on from where it was)
+                if self.now is not None:
+                    self.now["start"] += now - self.paused_at
+                self.paused_at = None
+                self.dirty = True
+            if self.now is None or now - self.now["start"] > self.now["ms"] / 1000.0 + 1.0:
+                self.next(now)
         if self.dirty or now - self.sent_at > STATE_EVERY:
             self.dirty = False
             self.sent_at = now
@@ -375,7 +394,7 @@ class Juke:
         votes = len(cur["votes"] & set(present)) if cur is not None else 0
         head = struct.pack(">BBBBBBB", 1, flags, min(votes, 255), min(self.need(present), 255), min(mine, 255), min(len(self.queue), 255), len(rows))
         if cur is not None:
-            el = int(max(0.0, now - cur["start"]) * 1000)
+            el = int(max(0.0, (self.paused_at if self.paused_at is not None else now) - cur["start"]) * 1000)
             body += struct.pack(">BQII", cur["kind"], cur["id"], el, cur["ms"]) + _s(cur["name"], NAME) + _s(cur["title"], TITLE_MOST)
         else:
             body += struct.pack(">BQII", 0, 0, 0, 0) + _s("", NAME) + _s("", TITLE_MOST)

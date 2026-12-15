@@ -36,6 +36,8 @@ static float g_tv_vol = 0.8f; static int g_tv_lights = 1;
 static float g_jk_vol = 0.5f;                           /* (2026-12-15) the jukebox's volume (juke_screen.inc; hall_map.txt jkvol=) */
 static int jk_keys(uint64_t down);
 static void jk_open(const char *why);
+static void ad_when(long long when, char *big, size_t nb, char *brief, size_t nbr, char *left, size_t nl);      /* (ad_banner.inc) */
+static void test_shot(const char *what);                                                                         /* (menu.cpp, tests) */
 /* (2026-12-15, owner: "zoom in y zoom out a las salas para que podas ver todo el panorama"; "para ver bien la pantalla tenes que
  * estar muy cerca") the map's zoom: level 0 = the whole room, 3 = as before, 6 = closest. R stick click / + / the wheel up: in;
  * L stick click / - / the wheel down: out (hall_map.txt zoom=) */
@@ -950,6 +952,54 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             hs_pill(dl, f, s, p.x, p.y, hm_place_title(nm_), IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1);
         }
         if (an) { ImVec2 p = S(ax / an - 8, (float)ay + 12); hs_pill(dl, f, s, p.x, p.y, "ARCADE", IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1); }
+    }
+    /* (2026-12-15, owner: "el torneo tiene que estar promocionado en la sala ... como un asset tampoco tan invasivo pero que
+       este ahi") THE NEXT TOURNAMENT'S POSTER: a small sign on its easel beside the Tournament Room's door, made from the
+       lobby's tournament banner (the one with a tournament and a time: tools/net/tournament.py tourney_ad, while its
+       sign-ups are open): its name, its day and hour in this PC's own time, and how long until then, or that the player is
+       in. Its frame glows softly; a click opens the Tournament screen on it. Nothing when no tournament is scheduled. */
+    if (room == 0) {
+        const NetTourney *tt = hm_tour();
+        const NetAd *ad = NULL;
+        for (int i = 0; i < tt->nads && i < NET_ADS; i++) if (tt->ads[i].tid && tt->ads[i].when) { ad = &tt->ads[i]; break; }
+        static NetAd fake; static int fake_on = -1;      /* (test only) SSBU_HALL_POSTER_TEST=1: a tournament in 2 days when none */
+        if (fake_on < 0) { const char *e = getenv("SSBU_HALL_POSTER_TEST"); fake_on = e && e[0] == '1'; fake.tid = 1; fake.when = (long long)time(NULL) + 2 * 86400 + 3 * 3600; snprintf(fake.title, sizeof fake.title, "Torneo: Weekly"); }
+        if (!ad && fake_on) ad = &fake;
+        int door = -1;
+        for (int i = 0; i < g_hm.npl; i++) if (!strcmp(g_hm.pl[i].name, "tourney")) door = i;
+        if (ad && door >= 0) {
+            char big[96], brief[64], left[48], cut[120];
+            ad_when(ad->when, big, sizeof big, brief, sizeof brief, left, sizeof left);
+            for (char *c = brief; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 32);      /* ("JUE 17 DIC, 8 PM") */
+            float ts = H * 0.017f, pw = H * 0.23f, ph = ts * 4.6f;
+            ImVec2 foot = S((float)g_hm.pl[door].x - 118, (float)g_hm.pl[door].y + 2);      /* (left of the door, on the corridor) */
+            ImVec2 a(foot.x - pw * 0.5f, foot.y - ph - ts * 0.9f), b(foot.x + pw * 0.5f, foot.y - ts * 0.9f);
+            const ImU32 wood = IM_COL32(120, 78, 40, 255), gold_ = IM_COL32(255, 200, 70, 255);
+            dl->AddLine(ImVec2(foot.x - pw * 0.28f, b.y - ts * 0.2f), ImVec2(foot.x - pw * 0.36f, foot.y), wood, ts * 0.22f);      /* the easel's legs */
+            dl->AddLine(ImVec2(foot.x + pw * 0.28f, b.y - ts * 0.2f), ImVec2(foot.x + pw * 0.36f, foot.y), wood, ts * 0.22f);
+            dl->AddRectFilled(ImVec2(a.x + ts * 0.25f, a.y + ts * 0.3f), ImVec2(b.x + ts * 0.25f, b.y + ts * 0.3f), IM_COL32(0, 0, 0, 90), ts * 0.3f);      /* (its shadow) */
+            dl->AddRectFilledMultiColor(a, b, IM_COL32(120, 22, 34, 245), IM_COL32(120, 22, 34, 245), IM_COL32(44, 8, 16, 245), IM_COL32(44, 8, 16, 245));
+            ImVec2 mp_ = ImGui::GetIO().MousePos;
+            int over = mp_.x >= a.x && mp_.x <= b.x && mp_.y >= a.y && mp_.y <= b.y;
+            float glow = 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)now * 1.6f));      /* (slow: there, not blinking) */
+            dl->AddRect(a, b, hs_alpha(gold_, over ? 1.0f : glow), ts * 0.3f, 0, ts * (over ? 0.22f : 0.15f));
+            {   ImVec2 c(a.x + ts * 1.05f, a.y + ts * 1.15f); float r = ts * 0.62f; ImVec2 q[10];      /* a small star */
+                for (int k = 0; k < 10; k++) { float an_ = -1.5707963f + k * 0.6283185f, rr = k % 2 ? r * 0.45f : r; q[k] = ImVec2(c.x + cosf(an_) * rr, c.y + sinf(an_) * rr); }
+                for (int k = 0; k < 10; k += 2) dl->AddTriangleFilled(q[(k + 9) % 10], q[k], q[(k + 1) % 10], gold_);
+                for (int k = 1; k < 10; k += 2) dl->AddTriangleFilled(c, q[k], q[(k + 2) % 10], gold_); }
+            float tx = a.x + ts * 2.0f, tw = b.x - tx - ts * 0.5f;
+            hs_fit(cut, sizeof cut, F, ts * 1.05f, tw, ad->title);
+            hs_text_outline(dl, F, ts * 1.05f, ImVec2(tx, a.y + ts * 0.55f), IM_COL32(255, 255, 255, 255), IM_COL32(60, 0, 10, 255), cut);
+            hs_fit(cut, sizeof cut, f, ts, b.x - a.x - ts, brief);
+            dl->AddText(f, ts, ImVec2((a.x + b.x - hs_w(f, ts, cut)) * 0.5f, a.y + ts * 1.95f), gold_, cut);
+            const char *l3 = ad->signed_up ? "YA ESTAS INSCRITO" : fmodf((float)now, 8.0f) < 4.0f ? left : "CLIC: INSCRIBETE";
+            dl->AddText(f, ts * 0.85f, ImVec2((a.x + b.x - hs_w(f, ts * 0.85f, l3)) * 0.5f, a.y + ts * 3.25f), ad->signed_up ? IM_COL32(110, 235, 130, 255) : IM_COL32(230, 225, 240, 255), l3);
+            if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the tournament poster clicked (tournament %d)\n", ad->tid); fflush(stdout); menu_tourney_open_now(); }
+        }
+    }
+    {   static int shot = -2; static double t0;          /* (test only) SSBU_HALL_SHOT=<s>: a picture of the map <s> s after it is drawn */
+        if (shot == -2) { const char *e = getenv("SSBU_HALL_SHOT"); shot = e && e[0] ? atoi(e) : -1; t0 = now; }
+        if (shot >= 0 && now - t0 >= shot) { test_shot("hall"); shot = -1; }
     }
     /* the chat's newest lines as bubbles over their writers (6 s) */
     {   static NetChatLine cl[NET_CHAT_KEEP];
