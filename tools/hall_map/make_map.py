@@ -217,6 +217,7 @@ def ranked_room():
     rug(36, 19, 46, 29, 8, 16)
     for i, k in enumerate((218, 219, 218, 219)):
         prop("basement", k, 38 + 2 * i, 19.3, hi=24, solid=(38 + 2 * i, 21, 38 + 2 * i, 21))
+        obj("place", 38.5 + 2 * i, 22.3, name="arcade%d" % (i + 1))     # (2026-12-15: A here plays it, arcade.c)
     prop("bath", 66, 30, 26, hi=16, solid=(30, 27, 30, 27))
     obj("place", 30.5, 28.6, name="mirror")
     for x, y, k in ((26.2, 1.6, 197), (45, 2.2, 196), (17, 25, 197), (33, 21, 196), (45, 26, 197)):

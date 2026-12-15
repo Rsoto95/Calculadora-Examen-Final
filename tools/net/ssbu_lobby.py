@@ -240,7 +240,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.7"
+LOBBY_VERSION = "3.8"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -288,6 +288,16 @@ CHAT_EVERY = 2.0                             # 3.4: s between two messages of on
 # silent WALK_GONE s goes out once with look 0xFF. Seated players and the ones in a line are drawn at their station by
 # the games themselves (HALL_STATE), wherever they last walked. An older game never sends HALL_POS and is sent nothing.
 HALL_POS, HALL_WALK = 54, 55
+# 3.8 (2026-12-15, owner: "un emulador con varios juegos para 2 players en esos arcades"): the Ranked Room's arcade machines.
+# ARC game -> lobby: cookie u64, op u8 (1 wait here with a game, 2 join who waits here, 3 leave, 4 playing alone here),
+# machine u8 (1..ARC_CABS), hash u32 (of the game's file: both players need the very same one), size u32, title[40], file[64].
+# ARC_STATE lobby -> the room's games with the map: n u8, n x {machine u8, state u8 (0 free, 1 waiting, 2 playing, 3 alone),
+# p1 u32, p2 u32, hash u32, session u32, title[40], file[64]} (on a change and every ARC_EVERY s). ARC_GO lobby -> both
+# players when the second joins: session u32, machine u8, side u8 (0: player 1), rival u32, rival's name[32], hash u32,
+# file[64]. ARC_IN game -> lobby: cookie u64 + an inputs body (<= 96 bytes, its session first): passed on to the other
+# player of that session as ARC_IN + the body. Nothing of any game passes here: each player has its own files.
+ARC, ARC_STATE, ARC_IN, ARC_GO = 56, 57, 58, 59
+ARC_CABS, ARC_EVERY = 4, 3.0
 # 3.6 (2026-12-14, owner: "the tournaments in a room of their own with about 15 setups; when your set comes it gives you a
 # station, you go and sit there, and sitting opens the stage bans and all the rest"): every set being played (a bracket's,
 # an arena's) gets one of T_STATIONS stations of the Tournament Room while it is on, the lowest free one; with more sets
@@ -551,6 +561,8 @@ class Hall:
         self.chat_epoch = secrets.randbits(32) | 1
         self.roster_at = 0.0
         self.walk_dirty = set()   # 3.6: members whose walker changed since the last HALL_WALK
+        self.arc = {}             # 3.8: machine -> {"state", "p1", "p2", "hash", "title", "file", "session"} (a free machine is absent)
+        self.arc_at = 0.0
         self.walk_full_at = 0.0
 
     def station_of(self, c):
@@ -2510,6 +2522,10 @@ class Lobby(TourneyMixin):
             self.on_hall_chat(c, p, now)
         elif kind == HALL_POS and self.halls_on and len(p) >= 22 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_hall_pos(c, p, now)                 # 3.6
+        elif kind == ARC and self.halls_on and len(p) >= 126 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_arc(c, p, now)                      # 3.8
+        elif kind == ARC_IN and self.halls_on and 16 <= len(p) <= 12 + 96 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_arc_in(c, p)                        # 3.8
         elif kind == DATA and len(p) >= 16:
             self.on_data(c, p, 4, now, ())
         elif kind == BCAST and len(p) >= 5:
@@ -3715,6 +3731,78 @@ class Lobby(TourneyMixin):
                     self.send(out, x.at)
 
     # ---- 3.6 (2026-12-14): the Ranked Room's map (HALL_POS / HALL_WALK at the top of this file)
+    # ---- 3.8: the arcade machines
+    def arc_free_of(self, h, c, keep=None):
+        """c leaves every machine but keep; True when any changed"""
+        changed = False
+        for cab, m in list(h.arc.items()):
+            if cab != keep and c in (m["p1"], m["p2"]):
+                del h.arc[cab]
+                changed = True
+                self.say("hall %s: arcade %d: %s left (%s)" % (h.code, cab, c.name, m["title"]))
+        return changed
+
+    def on_arc(self, c, p, now):
+        h = c.hall
+        if h is None:
+            return
+        op, cab, ghash, size = struct.unpack_from(">BBII", p, 12)
+        title = p[22:62].split(b"\0")[0].decode("utf-8", "replace")
+        fname = p[62:126].split(b"\0")[0].decode("utf-8", "replace")
+        if not 1 <= cab <= ARC_CABS:
+            return
+        m = h.arc.get(cab)
+        changed = False
+        if op == 1 and (m is None or (m["p1"] is c and m["state"] != "playing")):          # wait here with a game
+            self.arc_free_of(h, c)
+            h.arc[cab] = {"state": "waiting", "p1": c, "p2": None, "hash": ghash, "title": title, "file": fname, "session": 0}
+            changed = True
+            self.say("hall %s: arcade %d: %s waits with %s (%s, %08x)" % (h.code, cab, c.name, title, fname, ghash))
+        elif op == 2 and m is not None and m["state"] == "waiting" and m["p1"] is not c and m["p1"] in h.members and m["hash"] == ghash:
+            self.arc_free_of(h, c)
+            m["state"], m["p2"], m["session"] = "playing", c, secrets.randbits(32) | 1
+            changed = True
+            for side, (x, y) in enumerate(((m["p1"], c), (c, m["p1"]))):
+                body = struct.pack(">IBBI", m["session"], cab, side, y.ip) + y.name.encode("utf-8", "replace")[:NAME_LEN].ljust(NAME_LEN, b"\0") + struct.pack(">I", m["hash"]) + m["file"].encode("utf-8")[:64].ljust(64, b"\0")
+                self.send(hdr(ARC_GO) + body, x.at)
+            self.say("hall %s: arcade %d: %s and %s play %s" % (h.code, cab, m["p1"].name, c.name, m["title"]))
+        elif op == 4 and (m is None or (m["p1"] is c and m["state"] != "playing")):          # playing alone
+            self.arc_free_of(h, c)
+            h.arc[cab] = {"state": "alone", "p1": c, "p2": None, "hash": ghash, "title": title, "file": fname, "session": 0}
+            changed = True
+            self.say("hall %s: arcade %d: %s plays %s alone" % (h.code, cab, c.name, title))
+        elif op == 3:
+            changed = self.arc_free_of(h, c)
+        if changed:
+            self.arc_send(h, now)
+
+    def on_arc_in(self, c, p):
+        h = c.hall
+        if h is None or len(p) < 16:
+            return
+        session = struct.unpack_from(">I", p, 12)[0]
+        for m in h.arc.values():
+            if m["state"] == "playing" and m["session"] == session and c in (m["p1"], m["p2"]):
+                other = m["p2"] if c is m["p1"] else m["p1"]
+                if other is not None:
+                    self.send(hdr(ARC_IN) + p[12:], other.at)
+                return
+
+    def arc_send(self, h, now):
+        h.arc_at = now
+        codes = {"waiting": 1, "playing": 2, "alone": 3}
+        rows = b""
+        n = 0
+        for cab in sorted(h.arc):
+            m = h.arc[cab]
+            rows += struct.pack(">BBIIII", cab, codes[m["state"]], m["p1"].ip if m["p1"] else 0, m["p2"].ip if m["p2"] else 0, m["hash"], m["session"])
+            rows += m["title"].encode("utf-8")[:40].ljust(40, b"\0") + m["file"].encode("utf-8")[:64].ljust(64, b"\0")
+            n += 1
+        out = hdr(ARC_STATE) + bytes((n,)) + rows
+        for x in h.members:
+            if x.walk_ok:                                # (the games with the map: 3.6 and newer)
+                self.send(out, x.at)
+
     def on_hall_pos(self, c, p, now):
         h = c.hall
         if h is None or now - c.walk_at < WALK_GAP:
@@ -4014,6 +4102,12 @@ class Lobby(TourneyMixin):
                     st_ = h.station_of(x) or h.line_of(x)
                     if st_ is not None and self.hall_gate(st_):
                         self.hall_try_pair(st_, now)
+            gone = [cab for cab, m in h.arc.items() if m["p1"] not in h.members or (m["p2"] is not None and m["p2"] not in h.members)]
+            for cab in gone:                             # 3.8: a machine whose player left the room is free again
+                self.say("hall %s: arcade %d freed (%s: a player left the room)" % (h.code, cab, h.arc[cab]["title"]))
+                del h.arc[cab]
+            if h.members and (gone or now - h.arc_at > ARC_EVERY):
+                self.arc_send(h, now)
             if h.members and (h.roster_dirty or now - h.roster_at > 10.0) and now - h.roster_at >= 1.0:
                 self.hall_roster_send(h, now)            # 2.5: the whole hall with ranks (changes at most once a second; every 10 s anyway)
             for st in list(h.stations.values()):       # 2.5: both ready for HALL_GO_AFTER s: the games are told, the pair is made
@@ -5022,8 +5116,9 @@ def game_charas(g):
 ICON_NAME_RE = re.compile(r"^[a-z0-9_]{1,24}$")
 
 
-MEDIA_NAME_RE = re.compile(r"^[a-z0-9_-]{1,40}\.(rgba|png|dll|mp3|map)$")     # (dll: libopus-0.dll, the music; run.py checks its pinned SHA-256; mp3: ranked_egg.mp3, the Ranked Room easter egg)
+MEDIA_NAME_RE = re.compile(r"^[a-z0-9_-]{1,40}\.(rgba|png|dll|mp3|map|zip)$")     # (3.8 zip: the arcade's emulators, arc_*.zip: fetched by the game itself when a machine is used; run.py's own list leaves them out)     # (dll: libopus-0.dll, the music; run.py checks its pinned SHA-256; mp3: ranked_egg.mp3, the Ranked Room easter egg)
 MEDIA_MOST = 8 * 1024 * 1024
+ARC_CORE_MOST = 48 * 1024 * 1024                  # 3.8: an arcade emulator's zip (FBNeo's: 21 MB)
 
 
 def media_list(folder):
@@ -5035,7 +5130,7 @@ def media_list(folder):
     except OSError:
         return out
     for name in names:
-        if not MEDIA_NAME_RE.match(name):
+        if not MEDIA_NAME_RE.match(name) or name.endswith(".zip"):      # (3.8: the arcade's emulators are no media of run.py's)
             continue
         try:
             with open(os.path.join(folder, name), "rb") as f:
@@ -6024,10 +6119,11 @@ def start_status_server(lobby, bind, port, started):
             if path.startswith("/media/") and lobby.media_dir:
                 name = path[len("/media/"):]
                 if MEDIA_NAME_RE.match(name):
+                    most = ARC_CORE_MOST if name.startswith("arc_") and name.endswith(".zip") else MEDIA_MOST
                     try:
                         with open(os.path.join(lobby.media_dir, name), "rb") as f:
-                            data = f.read(MEDIA_MOST + 1)
-                        if len(data) <= MEDIA_MOST:
+                            data = f.read(most + 1)
+                        if len(data) <= most:
                             return 200, data, "application/octet-stream"
                     except OSError:
                         pass

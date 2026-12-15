@@ -67,7 +67,9 @@ extern "C" {
 #include "gfx_options.h"
 #include "menu.h"
 #include "nnpad.h"
-#include "hall_art.h"                  /* (2026-12-04) the hall screen's pictures from the game's own files */
+#include "hall_art.h"
+#include "arcade.h"                     /* (2026-12-15) the Ranked Room's arcade machines */
+#include "libretro.h"                  /* (2026-12-04) the hall screen's pictures from the game's own files */
 uint64_t nnhid_preview(int id, int st[4]); void nnhid_kb_player_refresh(void); int nnhid_kb_player(void);      /* nnhid.c */
 void nnhid_test_key(int vk); long nnhid_test_result(uint64_t *buttons); int nnpad_kb_default(int idx);
 uint64_t nnhid_menu_buttons(void);                                   /* nnhid.c: every pad, Npad bit order, no effect on the game */
@@ -3189,7 +3191,12 @@ static void hs_member_a(const NetHall *hp, const NetHallMember *m, int can) {
 /* (2026-12-14) the Ranked Room's map (hall_map.inc, included before draw_hall_screen) */
 static int g_hm_view = -1;                              /* 1: the map is the Ranked Room's view; 0: the list (the default); -1: not read yet */
 static int g_hm_full;                                   /* (2026-12-14) the map on the whole screen (ZL: list -> map -> whole screen -> list; keyboard F; its button) */
-static int g_lr_open;                                   /* (2026-12-15) the game's own Ranking screen (ranking_screen.inc) */
+static int g_lr_open;
+static int ac_tick(const NetHall *h, uint64_t b, uint64_t down);      /* (2026-12-15) arcade_screen.inc */
+static void ac_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, const NetHall &h);
+static void ac_open_cab(const NetHall *h, int cab);
+static const char *ac_cab_title(int cab);
+static void ac_room_closed(void);                                   /* (2026-12-15) the game's own Ranking screen (ranking_screen.inc) */
 static int g_hm_av_open, g_hm_av_at, g_hm_intro;       /* the look picker (the mirror), its cursor; the first-time explanation */
 static int hm_ready(void);
 static void hm_set_view(int map, const char *why);
@@ -3200,6 +3207,7 @@ static int g_menu_kb_typing(void) { return ImGui::GetIO().WantTextInput; }
 static void hall_screen_tick(uint64_t b, uint64_t down) {
     if (shop_intro_tick(down)) return;
     NetHall h; net_hall_get(&h);
+    if (g_hall_open && ac_tick(&h, b, down)) return;     /* (2026-12-15) an arcade machine: its panel or its game takes every key */
     room_page_tick(&h, b, down);
     if (g_room_open) return;
     if (g_rs_open || rpl_play_active()) { if (g_hall_open) hall_screen_show(0, "the replays"); return; }      /* (2026-12-05) the Replays screen / a replay: the Ranked Room's screen waits */
@@ -3246,7 +3254,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
-    if (!g_hall_open) { g_lr_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
+    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
         int in_ = net_hall_member();
@@ -3732,7 +3740,8 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 }
 
 #include "ranking_screen.inc"                           /* (2026-12-15) the Ranking screen, inside the game */
-#include "hall_map.inc"                                 /* (2026-12-14) the Ranked Room's map */
+#include "hall_map.inc"
+#include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
 static void draw_hall_screen(void) {
     if (!g_hall_open) return;
     if (g_chat_osk && osk_active()) return;              /* (2026-12-09) the on-screen keyboard is drawn under it: it shows alone */
@@ -4462,6 +4471,8 @@ static void draw_hall_screen(void) {
         hs_button(dl, f, bs, &bx, by, "L", "Controls");
         if (hm_ready()) hs_button(dl, f, bs, &bx, by, "ZL", map_ ? (g_hm_full ? "List" : "Full screen") : "Map");      /* (2026-12-14) */
     }
+    ac_draw(dl, f, F, W, H, h);                          /* (2026-12-15) an arcade machine: its panel, or its game on the whole screen (over the room's buttons) */
+    if (arc_running()) hs_toast_draw(dl, f, W, H);
 }
 /* the hall over the game while F1 is closed and no online fight is shown: who is where, and a challenge waiting */
 static int hall_hud_on(void) {

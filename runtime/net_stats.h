@@ -360,6 +360,16 @@ void net_shop_op(int op, uint32_t arg, const char *text);      /* NET_SH_BUY <it
 typedef struct { char name[33]; int rating, rank, wins, losses, placed, placement; char rank_name[24]; char f[3][24]; } NetLadderRow;
 #define NET_LADDER_MAX 400
 void net_ladder_table_fetch(int force);
+/* (2026-12-15, lobby 3.8) the Ranked Room's arcade machines (arcade.c): their state for everyone, a game's ops, the start of a
+ * game online (both players get it once: net_arc_go_take) and the inputs (net_arc_send_in, arcade.c) */
+#define NET_ARC_CABS 4
+enum { NET_ARC_FREE = 0, NET_ARC_WAITING, NET_ARC_PLAYING, NET_ARC_ALONE };
+enum { NET_ARC_HOST = 1, NET_ARC_JOIN, NET_ARC_LEAVE, NET_ARC_SOLO };
+typedef struct { int cab, state; uint32_t p1, p2, hash, session; char title[41], file[65]; } NetArcCab;
+typedef struct { uint32_t session, rival, hash; int cab, side; char rival_name[33], file[65]; } NetArcGo;
+void net_arc_op(int op, int cab, uint32_t hash, uint32_t size, const char *title, const char *file);
+int net_arc_cabs(NetArcCab *out, int max);      /* -> how many known (0: an older lobby, or not in the room) */
+int net_arc_go_take(NetArcGo *out);             /* 1: a game online starts now */
 int net_ladder_table(NetLadderRow *out, int max, int *state);
 int net_skin_status(uint32_t id, float *done);  /* 0 not on this PC, 1 downloading (done 0..1), 2 here, -1 failed */
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha);

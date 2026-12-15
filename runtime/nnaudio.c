@@ -46,6 +46,7 @@
 #include <string.h>
 #include <math.h>
 #include <windows.h>
+#include "arcade.h"
 #include <mmsystem.h>
 #include "runtime.h"
 #include "hostrt.h"
@@ -341,6 +342,7 @@ static void audio_AppendAudioOutBuffer(Ctx *c) {      /* (AudioOut *, AudioOutBu
         s->frames = frames;
         s->prepared = 0;
         if (g_tone_left > 0) { g_tone_left--; peak = add_tone(s->pcm, frames, peak); }
+        if (arc_running()) arc_mix((int16_t *)s->pcm, (int)frames, (int)g_rate);      /* (2026-12-15) the arcade machine's sound (arcade.c) */
         if (peak && !g_heard) { g_heard = 1; printf("nn::audio: first buffer with sound (buffer %llu, peak %u)\n", g_total_appended, peak); }
         {   /* TEST ONLY, SSBU_AUDIO_HASH=<file> (round "four players"): one line per buffer the game hands to the device:
              * index, frames, peak, FNV-1a 64 of the game's own samples (before our stereo copy). Compares the mixer's output

@@ -188,7 +188,7 @@ static int art_on(void) {
 }
 static Art *art_find(int kind, const char *id, int add) {   /* (lock held) */
     for (int i = 0; i < g_nart; i++) if (g_art[i].kind == kind && !strcmp(g_art[i].id, id)) return &g_art[i];
-    if (!add || g_nart >= ART_MAX || g_next_tex >= 512 || strlen(id) >= sizeof g_art[0].id) return NULL;
+    if (!add || g_nart >= ART_MAX || g_next_tex >= 511 /* (511: MENU_STREAM) */ || strlen(id) >= sizeof g_art[0].id) return NULL;
     Art *a = &g_art[g_nart++];
     memset(a, 0, sizeof *a);
     snprintf(a->id, sizeof a->id, "%s", id); a->kind = kind; a->tex = g_next_tex++;

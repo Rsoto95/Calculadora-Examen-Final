@@ -30,7 +30,7 @@
 extern "C" int menu_shop_open(void);                    /* shop_screen.inc */
 extern "C" int menu_tourney_open(void);                 /* tourney_screen.inc */
 
-enum { HM_STATIONS = 30, HM_PLACES = 8, HM_SEEN = 128 };
+enum { HM_STATIONS = 30, HM_PLACES = 16, HM_SEEN = 128 };
 enum { HM_NONE = 0, HM_SEAT, HM_BENCH, HM_PLACE, HM_PLAYER };
 struct HmRoom {
     int ok; ULONGLONG try_t;                            /* (try_t: when its files were last looked for) */
@@ -131,6 +131,9 @@ static int hm_load(int room) {                          /* a room's .map and pic
             char pn[16];
             if (sscanf(line + 6, "%15s %d %d", pn, &a[0], &a[1]) == 3) { snprintf(R.pl[R.npl].name, sizeof R.pl[0].name, "%s", pn); R.pl[R.npl].x = a[0]; R.pl[R.npl].y = a[1]; R.npl++; }
         }
+        else if (sscanf(line, "arcade %d %d %d", &a[0], &a[1], &a[2]) == 3 && a[0] >= 1 && a[0] <= 9 && R.npl < HM_PLACES) {      /* (2026-12-15) a machine: older games skip the line */
+            snprintf(R.pl[R.npl].name, sizeof R.pl[0].name, "arcade%d", a[0]); R.pl[R.npl].x = a[1]; R.pl[R.npl].y = a[2]; R.npl++;
+        }
         else if (sscanf(line, "entry %d %d", &a[0], &a[1]) == 2) { R.ex = a[0]; R.ey = a[1]; }
         else if (sscanf(line, "door %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6 && R.ndr < 4 && (a[0] == 0 || a[0] == 1) && a[0] != room) {
             R.dr[R.ndr].to = a[0]; R.dr[R.ndr].x0 = a[1]; R.dr[R.ndr].y0 = a[2]; R.dr[R.ndr].x1 = a[3]; R.dr[R.ndr].y1 = a[4]; R.dr[R.ndr].dir = a[5] & 3; R.ndr++;
@@ -204,6 +207,7 @@ static void hm_front_of(int n, int side, float *x, float *y) {
 static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "shop")) return "Open the SHOP";
     if (!strcmp(name, "ranking")) return "See the live RANKING";
+    if (!strncmp(name, "arcade", 6)) return "Play at the ARCADE";
     if (!strcmp(name, "tourney")) return g_hmr[1].ok ? "Go to the TOURNAMENT ROOM" : "TOURNAMENTS";
     if (!strcmp(name, "replays")) return "REPLAYS";
     if (!strcmp(name, "mirror")) return "Make your character";
@@ -214,6 +218,7 @@ static const char *hm_place_label(const char *name) {
 static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "shop")) return "SHOP";
     if (!strcmp(name, "ranking")) return "RANKING";
+    if (!strncmp(name, "arcade", 6)) return "ARCADE";
     if (!strcmp(name, "tourney")) return g_hmr[1].ok ? "TOURNAMENT ROOM" : "TOURNAMENTS";
     if (!strcmp(name, "replays")) return "REPLAYS";
     if (!strcmp(name, "mirror")) return "MIRROR";
@@ -495,7 +500,8 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
             if (h->state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "the map's replays"); }
             else hs_toast("Leave your station or line first (B), then the replays", IM_COL32(255, 200, 90, 255));
         }
-        else if (!strcmp(nm, "ranking")) lr_open("the map's RANKING");      /* (2026-12-15: inside the game, no browser) */
+        else if (!strcmp(nm, "ranking")) lr_open("the map's RANKING");
+        else if (!strncmp(nm, "arcade", 6)) ac_open_cab(h, atoi(nm + 6));      /* (2026-12-15) arcade_screen.inc */      /* (2026-12-15: inside the game, no browser) */
         break; }
     default: break;
     }
@@ -721,11 +727,20 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     }
     if (hi) dl->AddImage((ImTextureID)(intptr_t)hi, o, ImVec2(o.x + mw, o.y + mh));
     /* the places' names */
-    for (int i = 0; i < g_hm.npl; i++) {
-        const char *t = hm_place_title(g_hm.pl[i].name);
-        ImVec2 p = S((float)g_hm.pl[i].x, (float)g_hm.pl[i].y + 12);
+    {   float ax = 0; int an = 0, ay = 0;               /* (2026-12-15) the arcade machines: one name under all of them */
+        for (int i = 0; i < g_hm.npl; i++) if (!strncmp(g_hm.pl[i].name, "arcade", 6)) { ax += (float)g_hm.pl[i].x; ay = g_hm.pl[i].y; an++; }
         float s = 4.0f * z; if (s < H * 0.022f) s = H * 0.022f;
-        hs_pill(dl, f, s, p.x, p.y, t, IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1);
+        for (int i = 0; i < g_hm.npl; i++) {
+            const char *nm_ = g_hm.pl[i].name;
+            if (!strncmp(nm_, "arcade", 6)) {             /* (a machine in use: a small tag over it) */
+                const char *u = ac_cab_title(atoi(nm_ + 6));
+                if (u) { ImVec2 q = S((float)g_hm.pl[i].x - 8, (float)g_hm.pl[i].y - 44); hs_pill(dl, f, s * 0.7f, q.x, q.y, u, IM_COL32(40, 10, 50, 220), IM_COL32(255, 120, 220, 255), 1); }
+                continue;
+            }
+            ImVec2 p = S((float)g_hm.pl[i].x, (float)g_hm.pl[i].y + 12);
+            hs_pill(dl, f, s, p.x, p.y, hm_place_title(nm_), IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1);
+        }
+        if (an) { ImVec2 p = S(ax / an - 8, (float)ay + 12); hs_pill(dl, f, s, p.x, p.y, "ARCADE", IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1); }
     }
     /* the chat's newest lines as bubbles over their writers (6 s) */
     {   static NetChatLine cl[NET_CHAT_KEEP];

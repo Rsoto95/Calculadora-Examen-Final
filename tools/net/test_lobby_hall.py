@@ -659,6 +659,75 @@ def run_walk(lob):
     check("walk: a player who left the room is no walker any more", b.ip not in w, w)
 
 
+def arc_op(x, op, cab, ghash=0, title=b"", fname=b""):
+    x.tx(L.ARC, struct.pack(">QBBII", x.cookie, op, cab, ghash, 1234) + title.ljust(40, b"\0") + fname.ljust(64, b"\0"))
+
+
+def arc_state(x, secs=1.0):
+    """the LATEST ARC_STATE within secs: {machine: (state, p1, p2, hash, session, title)}, or None"""
+    out, end = None, time.time() + secs
+    while time.time() < end:
+        try:
+            b = x.rx(L.ARC_STATE, max(0.05, end - time.time()))
+        except AssertionError:
+            break
+        n, out = b[0], {}
+        assert len(b) == 1 + 122 * n, (len(b), n)
+        for i in range(n):
+            o = 1 + 122 * i
+            cab, st, p1, p2, gh, ses = struct.unpack_from(">BBIIII", b, o)
+            out[cab] = (st, p1, p2, gh, ses, b[o + 18:o + 58].rstrip(b"\0"))
+    return out
+
+
+def run_arc(lob):
+    """3.8: the arcade machines: wait, join (same file only), ARC_GO to both, inputs passed on, leaving / going frees it"""
+    X, C = b"ssbu-recomp-ldn1-13.0.5", b"public"
+    a, b, c = (P(lob, n, X, T.mods(), C) for n in ("Ana", "Beto", "Caro"))
+    for x in (a, b, c):
+        x.join()
+    code = a.ask(L.H_MAKE)["code"]
+    for x in (b, c):
+        x.ask(L.H_STAY, 0, code)
+    for x, px in ((a, 100), (b, 120), (c, 140)):
+        walk_pos(x, px, 200, 3, 4)
+    time.sleep(0.2)
+    arc_op(a, 1, 2, 0xAABBCCDD, b"Street Fighter", b"ssf2t.zip")
+    st = arc_state(b, 1.0)
+    check("arc: a player waiting at machine 2 is seen", st and st.get(2, (0,))[0] == 1 and st[2][1] == a.ip and st[2][5] == b"Street Fighter", st)
+    arc_op(c, 2, 2, 0x11111111)                      # (another file: no game)
+    st = arc_state(c, 0.6)
+    check("arc: joining with another file does nothing", st is None or st.get(2, (0,))[0] == 1, st)
+    arc_op(b, 2, 2, 0xAABBCCDD)
+    ga, gb = a.rx(L.ARC_GO, 1.0), b.rx(L.ARC_GO, 1.0)
+    sa, cab_a, side_a, riv_a = struct.unpack_from(">IBBI", ga)
+    sb, cab_b, side_b, riv_b = struct.unpack_from(">IBBI", gb)
+    check("arc: ARC_GO to both: one session, sides 0 / 1, each the other's address",
+          sa == sb and sa and cab_a == cab_b == 2 and (side_a, side_b) == (0, 1) and riv_a == b.ip and riv_b == a.ip, (sa, sb, side_a, side_b))
+    check("arc: ARC_GO names the rival and the file", gb[10:42].rstrip(b"\0") == b"Ana" and gb[46:110].rstrip(b"\0") == b"ssf2t.zip", gb[10:110])
+    st = arc_state(c, 1.0)
+    check("arc: the machine shows playing", st and st.get(2, (0,))[0] == 2 and st[2][4] == sa, st)
+    body = struct.pack(">I", sa) + b"inputs!"
+    a.tx(L.ARC_IN, struct.pack(">Q", a.cookie) + body)
+    check("arc: inputs are passed on to the rival", b.rx(L.ARC_IN, 1.0) == body)
+    c.tx(L.ARC_IN, struct.pack(">Q", c.cookie) + body)
+    try:
+        a.rx(L.ARC_IN, 0.4); got = True
+    except AssertionError:
+        got = False
+    check("arc: inputs from someone not in the game go nowhere", not got)
+    arc_op(c, 4, 3, 0x22222222, b"Mario Kart", b"smk.sfc")
+    st = arc_state(a, 1.0)
+    check("arc: playing alone shows at its machine", st and st.get(3, (0,))[0] == 3 and st[3][1] == c.ip, st)
+    arc_op(b, 3, 2)
+    st = arc_state(a, 1.0)
+    check("arc: a player who leaves frees the machine", st is not None and 2 not in st, st)
+    c.ask(L.H_LEAVE)
+    time.sleep(0.2)
+    st = arc_state(a, 3.6)
+    check("arc: a player who leaves the room frees the machine", st is not None and 3 not in st, st)
+
+
 def lobby_up(cwd=None):
     """a lobby of its own for one test (the one Custom Room keeps everyone: tests would share it); the match starts as
     soon as both are ready (HALL_GO_AFTER 0)"""
@@ -682,7 +751,7 @@ def main():
     tmp = tempfile.mkdtemp()
     with open(os.path.join(tmp, "chat_muted.json"), "w", encoding="utf-8") as f:
         f.write('["malo"]')                          # (no ladder here: the lobby keeps the file in its folder)
-    for t in (run_walk, run_chat, run, run_line, run_watch, run_many, run_late):
+    for t in (run_arc, run_walk, run_chat, run, run_line, run_watch, run_many, run_late):
         proc, lines, lob = lobby_up(tmp if t is run_chat else None)
         try:
             t(lob)

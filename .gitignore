@@ -104,3 +104,6 @@ tools/net/arena_notify/baileys_auth*/
 
 # the Ranked Room map: baked files (made from the LimeZu pack, never in the repo; they go to the server media)
 tools/hall_map/out/
+
+# (2026-12-15) each player's own arcade games (runtime/arcade.c): never in the repository
+/arcade/

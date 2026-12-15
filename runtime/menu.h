@@ -41,7 +41,11 @@ int  menu_font_gen(void);                                    /* (2026-12-04) cha
  * free()s it once copied), *w, *h; 0 = nothing waiting. Commands with tex = id draw it once uploaded (the font's until then). */
 #define MENU_IMAGE_MAX 512
 int  menu_image_take(int *id, unsigned char **rgba, int *w, int *h);
-int  menu_image_nearest(int id);      /* (2026-12-14) 1: picture id is pixel art (the Ranked Room's map): sampled NEAREST, never blurred */
+int  menu_image_nearest(int id);
+/* (2026-12-15) a picture that changes every frame (the arcade machine's screen): texture MENU_STREAM; 1 = a new frame
+ * (*rgba malloc'd, the renderer free()s it), 0 = the last one stays */
+#define MENU_STREAM (MENU_IMAGE_MAX - 1)
+int  menu_stream_take(unsigned char **rgba, int *w, int *h);      /* (2026-12-14) 1: picture id is pixel art (the Ranked Room's map): sampled NEAREST, never blurred */
 int  menu_shot_wanted(char *path, int n);                    /* SSBU_MENU_TEST: 1 = read the swapchain image back after drawing this frame, into path */
 void menu_shot_done(const char *path, int w, int h, int ok); /* the BMP was written (or not) */
 

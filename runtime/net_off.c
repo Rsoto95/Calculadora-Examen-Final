@@ -123,6 +123,12 @@ int net_capture_ok(void) { return 0; }
 void net_shop_watch(void) {}
 void net_shop_op(int op, uint32_t arg, const char *text) { (void)op; (void)arg; (void)text; }
 void net_ladder_table_fetch(int force) { (void)force; }
+void net_arc_op(int op, int cab, uint32_t hash, uint32_t size, const char *title, const char *file) { (void)op; (void)cab; (void)hash; (void)size; (void)title; (void)file; }
+int net_arc_cabs(NetArcCab *out, int max) { (void)out; (void)max; return 0; }
+int net_arc_go_take(NetArcGo *out) { (void)out; return 0; }
+void net_arc_send_in(const uint8_t *body, int n) { (void)body; (void)n; }
+int net_media_get(const char *name, const char *out_path, volatile long *count, uint32_t most) { (void)name; (void)out_path; (void)count; (void)most; return -1; }
+int net_sha256_file(const char *path, char hex[65]) { (void)path; hex[0] = 0; return 0; }
 int net_ladder_table(NetLadderRow *out, int max, int *state) { (void)out; (void)max; if (state) *state = -1; return 0; }
 int net_skin_status(uint32_t id, float *done) { (void)id; if (done) *done = 0; return 0; }
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha) { (void)id; (void)size; (void)sha; }

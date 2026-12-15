@@ -2806,6 +2806,66 @@ void net_hall_walk_send(int x, int y, int look, int avatar, uint32_t code) {    
     p[16] = (uint8_t)look; p[17] = (uint8_t)avatar; s32(p + 18, code);
     tx(p, sizeof p, &g_lobby);
 }
+/* ---- (2026-12-15, lobby 3.8) the arcade machines: ARC (op, machine, the game's file, its hash) to the lobby; ARC_STATE (every
+ * machine) and ARC_GO (a game online starts: the session, the side, the rival) from it; ARC_IN both ways, the inputs (the
+ * lobby passes them to the other player of the session) */
+#define T_ARC 56
+#define T_ARC_STATE 57
+#define T_ARC_IN 58
+#define T_ARC_GO 59
+void arc_net_rx(const uint8_t *p, int n);                      /* arcade.c */
+static SRWLOCK g_arc_lock = SRWLOCK_INIT;
+static NetArcCab g_arc_cab[NET_ARC_CABS]; static int g_arc_ncab; static uint64_t g_arc_at;
+static NetArcGo g_arc_go; static int g_arc_go_new;
+void net_arc_op(int op, int cab, uint32_t hash, uint32_t size, const char *title, const char *file) {
+    if (!net_online() || !g_joined) return;
+    uint8_t p[4 + 8 + 2 + 8 + 40 + 64]; memset(p, 0, sizeof p);
+    hdr(p, T_ARC); s64(p + 4, g_cookie); p[12] = (uint8_t)op; p[13] = (uint8_t)cab; s32(p + 14, hash); s32(p + 18, size);
+    if (title) strncpy((char *)p + 22, title, 39);
+    if (file) strncpy((char *)p + 62, file, 63);
+    tx(p, sizeof p, &g_lobby);
+    say("arcade: to the lobby: op %d at machine %d (%s)", op, cab, title ? title : "");
+}
+void net_arc_send_in(const uint8_t *body, int n) {
+    if (!net_online() || !g_joined || n <= 0 || n > 96) return;
+    uint8_t p[4 + 8 + 96]; hdr(p, T_ARC_IN); s64(p + 4, g_cookie); memcpy(p + 12, body, (size_t)n);
+    tx(p, 12 + n, &g_lobby);
+}
+int net_arc_cabs(NetArcCab *out, int max) {
+    AcquireSRWLockShared(&g_arc_lock);
+    int n = ms_now() - g_arc_at < 10000 ? g_arc_ncab : 0; if (n > max) n = max;
+    memcpy(out, g_arc_cab, sizeof *out * (size_t)n);
+    ReleaseSRWLockShared(&g_arc_lock);
+    return n;
+}
+int net_arc_go_take(NetArcGo *out) {
+    AcquireSRWLockExclusive(&g_arc_lock);
+    int got = g_arc_go_new; if (got) { *out = g_arc_go; g_arc_go_new = 0; }
+    ReleaseSRWLockExclusive(&g_arc_lock);
+    return got;
+}
+static void arc_state_rx(const uint8_t *p, int n) {    /* n u8, n x {machine u8, state u8, p1 u32, p2 u32, hash u32, session u32, title[40], file[64]} */
+    if (n < 1) return;
+    int k = p[0]; if (k > NET_ARC_CABS) k = NET_ARC_CABS;
+    AcquireSRWLockExclusive(&g_arc_lock);
+    g_arc_ncab = 0;
+    for (int i = 0, o = 1; i < k && o + 122 <= n; i++, o += 122) {
+        NetArcCab *c = &g_arc_cab[g_arc_ncab++];
+        c->cab = p[o]; c->state = p[o + 1]; c->p1 = g32(p + o + 2); c->p2 = g32(p + o + 6); c->hash = g32(p + o + 10); c->session = g32(p + o + 14);
+        memcpy(c->title, p + o + 18, 40); c->title[40] = 0; memcpy(c->file, p + o + 58, 64); c->file[64] = 0;
+    }
+    g_arc_at = ms_now();
+    ReleaseSRWLockExclusive(&g_arc_lock);
+}
+static void arc_go_rx(const uint8_t *p, int n) {       /* session u32, machine u8, side u8, rival u32, rival's name[32], hash u32, file[64] */
+    if (n < 4 + 2 + 4 + 32 + 4 + 64) return;
+    AcquireSRWLockExclusive(&g_arc_lock);
+    g_arc_go.session = g32(p); g_arc_go.cab = p[4]; g_arc_go.side = p[5]; g_arc_go.rival = g32(p + 6);
+    hall_name(g_arc_go.rival_name, p + 10); g_arc_go.hash = g32(p + 42); memcpy(g_arc_go.file, p + 46, 64); g_arc_go.file[64] = 0;
+    g_arc_go_new = 1;
+    ReleaseSRWLockExclusive(&g_arc_lock);
+    say("arcade: a game online starts: machine %d, player %d, with %s (%s)", g_arc_go.cab, g_arc_go.side + 1, g_arc_go.rival_name, g_arc_go.file);
+}
 static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
     if (n < 1) return;
     int k = p[0];
@@ -4271,6 +4331,15 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_HALL_WALK:                               /* (lobby 3.6) the Ranked Room's map */
             if (g_joined) walk_rx(buf + 4, n - 4);
+            break;
+        case T_ARC_STATE:                               /* (lobby 3.8) the arcade machines */
+            if (g_joined) arc_state_rx(buf + 4, n - 4);
+            break;
+        case T_ARC_GO:
+            if (g_joined) arc_go_rx(buf + 4, n - 4);
+            break;
+        case T_ARC_IN:
+            if (g_joined) arc_net_rx(buf + 4, n - 4);
             break;
         case T_HALL_ROSTER:
             if (g_joined) hall_roster(buf + 4, n - 4);

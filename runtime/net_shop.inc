@@ -339,6 +339,13 @@ static DWORD WINAPI lt_thread(void *arg) {
     InterlockedExchange(&g_lt_busy, 0);
     return 0;
 }
+/* (2026-12-15) the arcade's emulators: <server>/media/<name> into a file (arcade.c), and a file's SHA-256 */
+int net_media_get(const char *name, const char *out_path, volatile LONG *count, uint32_t most) {
+    for (const char *q = name; *q; q++) if (!((*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '_' || *q == '.' || *q == '-')) return -1;
+    char path[128]; snprintf(path, sizeof path, "/media/%s", name);
+    return sk_http("GET", path, NULL, out_path, count, most);
+}
+int net_sha256_file(const char *path, char hex[65]) { return sk_sha_file(path, hex); }
 void net_ladder_table_fetch(int force) {
     if (!force && g_lt_at && GetTickCount64() - g_lt_at < 20000) return;
     if (InterlockedExchange(&g_lt_busy, 1)) return;

@@ -28,6 +28,8 @@ static struct {
     VkBuffer vb[MU_RING], ib[MU_RING]; VMem vbm[MU_RING], ibm[MU_RING]; uint64_t vcap[MU_RING], icap[MU_RING]; int ring;
     VkBuffer shot; VMem shot_mem; int shot_pending, shot_w, shot_h; char shot_path[300];
     LONG64 frames;
+    /* (2026-12-15) MENU_STREAM: the arcade machine's screen, copied in from a staging buffer per ring slot every new frame */
+    VkImage st_img; VMem st_mem; VkImageView st_view; int st_w, st_h, st_ready; VkBuffer st_buf[MU_RING]; VMem st_bmem[MU_RING]; int st_k;
 } g_mu;
 
 const char *nvn_vk_device_name(void) { return V.props.deviceName; }
@@ -157,6 +159,52 @@ static void mu_images(void) {                      /* (2026-12-04) up to 6 new p
         if (++g_mu.nimg == 1 || g_mu.nimg % 50 == 0) printf("menu: %d picture(s) uploaded\n", g_mu.nimg);
     }
 }
+static void mu_stream(void) {                      /* (2026-12-15) the streamed picture: a new frame copied in (every frame at most) */
+    unsigned char *px = NULL; int w = 0, h = 0;
+    if (!g_mu.sampler || !menu_stream_take(&px, &w, &h)) return;
+    if (!px || w <= 0 || h <= 0 || w > 2048 || h > 2048) { free(px); return; }
+    if (w != g_mu.st_w || h != g_mu.st_h) {        /* (a new size: everything made again, once the GPU is done with the old) */
+        vkQueueWaitIdle_();
+        if (g_mu.st_view) vkDestroyImageView(V.device, g_mu.st_view, NULL);
+        if (g_mu.st_img) { vkDestroyImage(V.device, g_mu.st_img, NULL); vmem_free(g_mu.st_mem); }
+        for (int k = 0; k < MU_RING; k++) if (g_mu.st_buf[k]) { vkDestroyBuffer(V.device, g_mu.st_buf[k], NULL); vmem_free(g_mu.st_bmem[k]); g_mu.st_buf[k] = NULL; }
+        g_mu.st_img = NULL; g_mu.st_view = NULL; g_mu.st_ready = 0;
+        VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; VkMemoryRequirements rq;
+        ci.imageType = VK_IMAGE_TYPE_2D; ci.format = VK_FORMAT_R8G8B8A8_UNORM; ci.extent.width = (uint32_t)w; ci.extent.height = (uint32_t)h; ci.extent.depth = 1;
+        ci.mipLevels = 1; ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT; ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        VKC(vkCreateImage(V.device, &ci, NULL, &g_mu.st_img));
+        vkGetImageMemoryRequirements(V.device, g_mu.st_img, &rq);
+        g_mu.st_mem = vmem_alloc(rq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+        VKC(vkBindImageMemory(V.device, g_mu.st_img, g_mu.st_mem.mem, g_mu.st_mem.off));
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = g_mu.st_img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = ci.format; vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; vi.subresourceRange.levelCount = 1; vi.subresourceRange.layerCount = 1;
+        VKC(vkCreateImageView(V.device, &vi, NULL, &g_mu.st_view));
+        for (int k = 0; k < MU_RING; k++) g_mu.st_buf[k] = vbuf_new((uint64_t)w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &g_mu.st_bmem[k]);
+        if (!g_mu.img_set[MENU_STREAM]) {
+            VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            ai.descriptorPool = g_mu.dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &g_mu.dsl;
+            VKC(vkAllocateDescriptorSets(V.device, &ai, &g_mu.img_set[MENU_STREAM]));
+        }
+        VkDescriptorImageInfo ii = {g_mu.sampler_near ? g_mu.sampler_near : g_mu.sampler, g_mu.st_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        wr.dstSet = g_mu.img_set[MENU_STREAM]; wr.descriptorCount = 1; wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; wr.pImageInfo = &ii;
+        vkUpdateDescriptorSets(V.device, 1, &wr, 0, NULL);
+        g_mu.st_w = w; g_mu.st_h = h;
+        printf("menu: the streamed picture is %dx%d now\n", w, h);
+    }
+    int k = g_mu.st_k; g_mu.st_k = (g_mu.st_k + 1) % MU_RING;
+    memcpy(g_mu.st_bmem[k].map, px, (size_t)w * h * 4);
+    free(px);
+    mu_linear((uint8_t *)g_mu.st_bmem[k].map, (size_t)w * h);
+    image_barrier(g_mu.st_img, VK_IMAGE_ASPECT_COLOR_BIT, g_mu.st_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy cp; memset(&cp, 0, sizeof cp);
+    cp.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; cp.imageSubresource.layerCount = 1;
+    cp.imageExtent.width = (uint32_t)w; cp.imageExtent.height = (uint32_t)h; cp.imageExtent.depth = 1;
+    vkCmdCopyBufferToImage(R.cmd, g_mu.st_buf[k], g_mu.st_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+    image_barrier(g_mu.st_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    g_mu.st_ready = 1;
+}
 static void mu_font(void) {                        /* the atlas, uploaded once inside the present's command buffer (again when rebuilt) */
     if (g_mu.font_ok && g_mu.font_gen != menu_font_gen()) {      /* (2026-12-04) the atlas was built again: the old one goes */
         vkQueueWaitIdle_();
@@ -265,6 +313,7 @@ static void menu_vk_draw(uint32_t index) {
     mu_pipeline(fmt);
     mu_font();
     mu_images();
+    mu_stream();
     VkImageView view = mu_view(index);
     if (!g_mu.font_ok || !view) return;
     int r = g_mu.ring = (g_mu.ring + 1) % MU_RING;

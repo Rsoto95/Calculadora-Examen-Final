@@ -401,7 +401,10 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
         s = st[n]
         lines.append("station %d" % n + " %d" * 10 % (tuple(int(round(v)) for v in (s["tv"] + s["seat1"] + s["seat2"] + s["bench"][:2] + s["bench"][2:]))))
     for name, (x, y) in sorted(places.items()):
-        lines.append("place %s %d %d" % (name, round(x), round(y)))
+        if name.startswith("arcade"):                 # (2026-12-15) the arcade machines: a line of their own, which older games skip
+            lines.append("arcade %s %d %d" % (name[6:], round(x), round(y)))
+        else:
+            lines.append("place %s %d %d" % (name, round(x), round(y)))
     lines.append("entry %d %d" % (round(entry[0][0]), round(entry[0][1])))
     for kind, name, x, y, p in spots:                 # (2026-12-14) the doors: to room, its rectangle (px), the way in
         if kind == "door":
