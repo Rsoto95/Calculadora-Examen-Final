@@ -594,6 +594,31 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
         tx = b.x + s * 0.5f;
     }
     dl->AddText(f, s * 0.75f, ImVec2(tx + s * 0.4f, ty + s * 0.45f), dim, "L / R: tabs");
+    /* (2026-12-15, owner: "en la pantalla de la rocola tambien deberia salir como va la queue") the queue on every tab: the
+       next songs and my place, right of the tabs; a click goes to NOW PLAYING, where the whole queue is */
+    if (g_jk_tab != JK_NOW && g_jk_known) {
+        float qx0 = tx + s * 0.4f + hs_w(f, s * 0.75f, "L / R: tabs") + s * 1.5f, qx1 = W * 0.965f;
+        size_t L = 0;
+        if (g_jk.qlen == 0) L = (size_t)snprintf(t, sizeof t, "Queue: empty");
+        else {
+            L = (size_t)snprintf(t, sizeof t, "Next:");
+            for (int i = 0; i < g_jk.nrows && i < 3 && L < sizeof t; i++) {
+                const NetJukeRow *r = &g_jk.rows[i];
+                jk_name(r->kind, r->id, r->title, name, sizeof name);
+                L += (size_t)snprintf(t + L, sizeof t - L, "%s %d. %s (%s)", i ? "  " : "", i + 1, name, g_jk.my_place == i + 1 ? "you" : r->who);
+            }
+            if (g_jk.qlen > 3 && L < sizeof t) L += (size_t)snprintf(t + L, sizeof t - L, "  +%d more", g_jk.qlen - 3);
+        }
+        if (g_jk.my_place > 3 && L < sizeof t) snprintf(t + L, sizeof t - L, "  |  Your song: number %d", g_jk.my_place);
+        if (qx1 - qx0 > s * 4) {
+            hs_fit(cut, sizeof cut, f, s * 0.8f, qx1 - qx0, t);
+            float qw = hs_w(f, s * 0.8f, cut);
+            ImVec2 a(qx1 - qw, ty + s * 0.4f), b(qx1, ty + s * 1.4f);
+            int over = mp.x >= a.x && mp.x <= b.x && mp.y >= a.y && mp.y <= b.y;
+            dl->AddText(f, s * 0.8f, a, over ? white : g_jk.my_place ? gold : IM_COL32(200, 190, 230, 255), cut);
+            if (over && click) g_jk_tab = JK_NOW;
+        }
+    }
     /* (2026-12-15, owner: "tiene que tener un searchbox") SMASH / CLUB: the search box; MY SONGS: ADD SONGS */
     float sy0 = H * 0.292f, sy1 = sy0 + s * 1.75f;
     if (g_jk_tab == JK_SMASH || g_jk_tab == JK_CLUB) {
