@@ -191,8 +191,8 @@ static const char *const k_core_zip[ARC_NCORES] = {
 static const char *const k_core_sha[ARC_NCORES] = {
 #ifdef _WIN32
     "4b1b903f2f6da31a8d958abe3bb619bd22b9a921384095c5378d978980d47e25", "86d5a6c2aaef4635cbadbd1a672632af17171df09f3b3a4d2a55c4a0536ef040"
-#else
-    "", ""
+#else                                                   /* (2026-12-15) the buildbot's Linux x86_64 builds (glibc 2.17 and newer) */
+    "8af94b606e4e56ba8ce8d4bc305f0effffd3c275a6aabb61d712f003b919d654", "ad83043f394df66d635b5e44c8038b2906ffbe737c8d0cef19fdf5d8c8edfcae"
 #endif
 };
 static volatile LONG g_core_st[ARC_NCORES], g_core_bytes[ARC_NCORES];

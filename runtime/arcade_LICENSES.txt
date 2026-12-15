@@ -1,7 +1,7 @@
 The Ranked Room's arcade machines (runtime/arcade.c) load two emulators, downloaded the first time a machine is used
-(the server's media folder: arc_fbneo_win.zip, arc_snes9x_win.zip). Each is an unmodified Windows x64 build from the
-libretro buildbot (https://buildbot.libretro.com/nightly/windows/x86_64/latest/), used free of charge, for no commercial
-purpose, under its own license:
+(the server's media folder: arc_fbneo_win.zip, arc_snes9x_win.zip; on Linux arc_fbneo_linux.zip, arc_snes9x_linux.zip).
+Each is an unmodified x86_64 build from the libretro buildbot (https://buildbot.libretro.com/nightly/windows/x86_64/latest/
+and .../nightly/linux/x86_64/latest/), used free of charge, for no commercial purpose, under its own license:
 
   FinalBurn Neo (fbneo_libretro.dll)   https://github.com/libretro/FBNeo   license: src/license.txt there (non-commercial)
   Snes9x (snes9x_libretro.dll)         https://github.com/libretro/snes9x  license: LICENSE there (non-commercial)

@@ -32,8 +32,8 @@ static const char *ac_cab_title(int cab) {             /* (hall_map.inc: the sma
 }
 static void ac_open_cab(const NetHall *h, int cab) {
     if (h->state != NET_HP_FREE) { hs_toast("Leave your station or line first (B), then the arcade", IM_COL32(255, 200, 90, 255)); return; }
-#ifndef _WIN32
-    hs_toast("The arcade machines work on Windows only for now", IM_COL32(255, 200, 90, 255)); return;
+#ifdef __APPLE__
+    hs_toast("The arcade machines work on Windows and Linux only for now", IM_COL32(255, 200, 90, 255)); return;
 #endif
     g_ac_open = 1; g_ac_cab = cab; g_ac_sel = 0; g_ac_scan = 0; g_ac_mine = 0;
     ac_refresh();
@@ -126,6 +126,10 @@ static int ac_tick(const NetHall *h, uint64_t b, uint64_t down) {
     if (down & BIT(B_Y)) {                              /* (the folder, in Explorer) */
 #ifdef _WIN32
         ShellExecuteA(NULL, "open", arc_dir(), NULL, NULL, SW_SHOWNORMAL);
+#else
+        pid_t k_ = fork();                              /* (Linux: the file manager, by xdg-open in a grandchild: no zombie left) */
+        if (k_ == 0) { if (fork() == 0) { execlp("xdg-open", "xdg-open", arc_dir(), (char *)NULL); _exit(127); } _exit(0); }
+        if (k_ > 0) waitpid(k_, NULL, 0);
 #endif
     }
     if (c && c->state == NET_ARC_WAITING && c->p1 != h->me) {
