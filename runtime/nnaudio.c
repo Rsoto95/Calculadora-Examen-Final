@@ -48,6 +48,7 @@
 #include <windows.h>
 #include "arcade.h"
 #include "tv_stream.h"                  /* (2026-12-15) the Tournament Room's giant screen */
+#include "juke.h"                       /* (2026-12-15) the Ranked Room's jukebox */
 #include <mmsystem.h>
 #include "runtime.h"
 #include "hostrt.h"
@@ -344,7 +345,10 @@ static void audio_AppendAudioOutBuffer(Ctx *c) {      /* (AudioOut *, AudioOutBu
         s->prepared = 0;
         if (g_tone_left > 0) { g_tone_left--; peak = add_tone(s->pcm, frames, peak); }
         if (arc_running()) arc_mix((int16_t *)s->pcm, (int)frames, (int)g_rate);      /* (2026-12-15) the arcade machine's sound (arcade.c) */
-        else if (tv_running()) tv_mix((int16_t *)s->pcm, (int)frames, (int)g_rate);  /* (2026-12-15) the giant screen's stream (tv_stream.c) */
+        else {
+            if (tv_running()) tv_mix((int16_t *)s->pcm, (int)frames, (int)g_rate);  /* (2026-12-15) the giant screen's stream (tv_stream.c) */
+            if (juke_running()) juke_mix((int16_t *)s->pcm, (int)frames, (int)g_rate);    /* (2026-12-15) the Ranked Room's jukebox (juke.c) */
+        }
         if (peak && !g_heard) { g_heard = 1; printf("nn::audio: first buffer with sound (buffer %llu, peak %u)\n", g_total_appended, peak); }
         {   /* TEST ONLY, SSBU_AUDIO_HASH=<file> (round "four players"): one line per buffer the game hands to the device:
              * index, frames, peak, FNV-1a 64 of the game's own samples (before our stereo copy). Compares the mixer's output
@@ -646,6 +650,23 @@ static int (*p_opus_decoder_init)(void *st, int rate, int channels);
 static int (*p_opus_decode)(void *st, const unsigned char *data, int len, int16_t *pcm, int frame_size, int fec);
 static volatile LONG64 g_opus_packets, g_opus_errors, g_opus_frames;
 static void egg_apply(uint64_t self, int16_t *out, int frames);     /* the Ranked Room easter egg (end of this file) */
+/* (2026-12-15, owner: "ahorita solo se escucha la rola de la pantalla principal que ya no se deberia de escuchar") while the
+ * Ranked Room / Tournament Room screen is shown (juke_room_shown: its menu frames call juke_frame), the game's music (its
+ * stereo 48 kHz Opus decoders) fades out in 0.5 s, and back in when the room is left. The game's own state is not touched:
+ * only the decoded samples (as egg_apply). One gain for all of them (they are the music's streams). */
+static void room_quiet(uint64_t self, int16_t *out, int frames) {
+    static float gain = 1.0f;
+    (void)self;
+    float want = juke_room_shown() ? 0.0f : 1.0f;
+    if (gain == want && want == 1.0f) return;
+    float step = 1.0f / (48000 * 0.5f);
+    for (int i = 0; i < frames; i++) {
+        if (gain < want) { gain += step; if (gain > want) gain = want; }
+        else if (gain > want) { gain -= step; if (gain < want) gain = want; }
+        out[i * 2] = (int16_t)(out[i * 2] * gain);
+        out[i * 2 + 1] = (int16_t)(out[i * 2 + 1] * gain);
+    }
+}
 
 static void opus_load(void) {
     if (g_opus_tried) return;
@@ -669,6 +690,14 @@ static void opus_load(void) {
         if (!p_opus_decoder_get_size || !p_opus_decoder_init || !p_opus_decode) g_opus_dll = NULL;
     }
     printf("nn::codec: libopus %s%s\n", g_opus_dll ? "loaded from " : "NOT FOUND: Opus streams will be silent (set SSBU_OPUS_DLL)", g_opus_dll ? used : "");
+}
+
+/* (2026-12-15) libopus for the jukebox (juke.c plays the game's own songs with it): 1 = loaded */
+int nnaudio_opus(int (**get_size)(int), int (**init)(void *, int, int), int (**decode)(void *, const unsigned char *, int, int16_t *, int, int)) {
+    opus_load();
+    if (!g_opus_dll) return 0;
+    *get_size = p_opus_decoder_get_size; *init = p_opus_decoder_init; *decode = p_opus_decode;
+    return 1;
 }
 
 static uint32_t be32(uint64_t a) { uint32_t v = rd32(a); return (v >> 24) | ((v >> 8) & 0xff00) | ((v << 8) & 0xff0000) | (v << 24); }
@@ -720,6 +749,7 @@ static void opus_DecodeInterleaved(Ctx *c) {          /* (this, size_t *consumed
             return;
         }
         if (channels == 2 && rate == EGG_RATE_DEC) egg_apply(self, out, frames);
+        if (channels == 2 && rate == EGG_RATE_DEC) room_quiet(self, out, frames);
     } else {
         frames = rate / 50;                           /* a 20 ms packet of silence */
         if (frames > room) frames = room;

@@ -126,9 +126,14 @@ void net_shop_op(int op, uint32_t arg, const char *text) { (void)op; (void)arg; 
 void net_ladder_table_fetch(int force) { (void)force; }
 void net_arc_op(int op, int cab, uint32_t hash, uint32_t size, const char *title, const char *file) { (void)op; (void)cab; (void)hash; (void)size; (void)title; (void)file; }
 int net_arc_cabs(NetArcCab *out, int max) { (void)out; (void)max; return 0; }
+void net_juke_op(int op, int kind, uint64_t id, const char *title) { (void)op; (void)kind; (void)id; (void)title; }
+int net_juke_state(NetJuke *out) { (void)out; return 0; }
 int net_arc_go_take(NetArcGo *out) { (void)out; return 0; }
 void net_arc_send_in(const uint8_t *body, int n) { (void)body; (void)n; }
 int net_media_get(const char *name, const char *out_path, volatile long *count, uint32_t most) { (void)name; (void)out_path; (void)count; (void)most; return -1; }
+int net_juke_list(const char *out_path) { (void)out_path; return -1; }
+int net_juke_get(uint32_t n, const char *out_path, volatile long *count) { (void)n; (void)out_path; (void)count; return -1; }
+int net_juke_up(const char *mp3_path, const char *title_utf8, uint32_t *id) { (void)mp3_path; (void)title_utf8; *id = 0; return -1; }
 int net_web_fetch(const char *path, uint8_t **out, size_t *len, uint32_t most) { (void)path; (void)most; *out = NULL; *len = 0; return -1; }
 int net_sha256_file(const char *path, char hex[65]) { (void)path; hex[0] = 0; return 0; }
 int net_ladder_table(NetLadderRow *out, int max, int *state) { (void)out; (void)max; if (state) *state = -1; return 0; }

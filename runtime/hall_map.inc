@@ -33,6 +33,9 @@ static void tv_screen_open(const char *why);            /* (2026-12-15) tv_scree
 static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back);
 static int tv_keys(uint64_t down);
 static float g_tv_vol = 0.8f; static int g_tv_lights = 1;
+static float g_jk_vol = 0.5f;                           /* (2026-12-15) the jukebox's volume (juke_screen.inc; hall_map.txt jkvol=) */
+static int jk_keys(uint64_t down);
+static void jk_open(const char *why);
 /* (2026-12-15, owner: "zoom in y zoom out a las salas para que podas ver todo el panorama"; "para ver bien la pantalla tenes que
  * estar muy cerca") the map's zoom: level 0 = the whole room, 3 = as before, 6 = closest. R stick click / + / the wheel up: in;
  * L stick click / - / the wheel down: out (hall_map.txt zoom=) */
@@ -107,7 +110,7 @@ static void hm_config_save(void) {
     char p[MAX_PATH + 64]; hm_dir_file(p, sizeof p, "hall_map.txt", "..\\config\\");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom);
+    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f));
     fclose(f);
 }
 static void hm_config_load(void) {
@@ -123,6 +126,7 @@ static void hm_config_load(void) {
         else if (!strncmp(line, "code=", 5)) g_hm_code = (uint32_t)strtoul(line + 5, NULL, 10);
         else if (!strncmp(line, "tvvol=", 6)) { int v = atoi(line + 6); g_tv_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
         else if (!strncmp(line, "tvlights=", 9)) g_tv_lights = atoi(line + 9) != 0;
+        else if (!strncmp(line, "jkvol=", 6)) { int v = atoi(line + 6); g_jk_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
         else if (!strncmp(line, "zoom=", 5)) { int v = atoi(line + 5); g_hm_zoom = v < 0 ? 0 : v > 6 ? 6 : v; }
     }
     fclose(f);
@@ -243,6 +247,7 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "bracket")) return "TOURNAMENTS: sign up, the bracket";
     if (!strcmp(name, "exit")) return "Back to the Ranked Room";
     if (!strcmp(name, "stage")) return hm_tour()->tv_sid[0] ? "Watch the STREAM full screen" : "THE STAGE: the stream shows here";
+    if (!strcmp(name, "jukebox")) return "Choose a SONG at the JUKEBOX";
     return name;
 }
 static const char *hm_place_title(const char *name) {
@@ -255,6 +260,7 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "bracket")) return "TOURNAMENTS";
     if (!strcmp(name, "exit")) return "RANKED ROOM";
     if (!strcmp(name, "stage")) return "STAGE";
+    if (!strcmp(name, "jukebox")) return "JUKEBOX";
     return name;
 }
 static void hm_station_label(const NetHall *h, int n, char *out, size_t sz) {      /* the A of a station's seat or bench */
@@ -617,6 +623,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         else if (!strcmp(nm, "bracket")) menu_tourney_open();
         else if (!strcmp(nm, "exit")) hm_door_go(0, "A at the door");
         else if (!strcmp(nm, "stage")) tv_screen_open("A in front of the stage");      /* (2026-12-15) tv_screen.inc */
+        else if (!strcmp(nm, "jukebox")) jk_open("A at the jukebox");      /* (2026-12-15) juke_screen.inc */
         else if (!strcmp(nm, "replays")) {
             if (h->state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "the map's replays"); }
             else hs_toast("Leave your station or line first (B), then the replays", IM_COL32(255, 200, 90, 255));
@@ -674,6 +681,7 @@ static void hm_cz_step(int row, int dir) {
 }
 /* the look picker and the first-time explanation: their own keys (1 = taken) */
 static int hm_popup_keys(const NetHall *h, uint64_t down) {
+    if (jk_keys(down)) return 1;                        /* (2026-12-15) the jukebox (juke_screen.inc; J opens it) */
     if (lr_keys(h, down)) return 1;                     /* (2026-12-15) the Ranking screen */
     if (tv_keys(down)) return 1;                        /* (2026-12-15) the stream on the whole screen (tv_screen.inc) */
     if (g_hm_intro) {
@@ -746,8 +754,8 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         if (zz < 0.25f) zz = 0.25f;
         z = zz;
         ImGuiIO &io_ = ImGui::GetIO(); ImVec2 mp_ = io_.MousePos;      /* the wheel over the map */
-        if (io_.MouseWheel != 0.0f && !g_lr_open && !g_tv_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
-        if (!g_menu_kb_typing() && !g_lr_open && !g_tv_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
+        if (io_.MouseWheel != 0.0f && !g_lr_open && !g_tv_open && !g_jk_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
+        if (!g_menu_kb_typing() && !g_lr_open && !g_tv_open && !g_jk_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
             if (ImGui::IsKeyPressed(ImGuiKey_Equal, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, true)) hm_zoom_step(1, "+");
             if (ImGui::IsKeyPressed(ImGuiKey_Minus, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, true)) hm_zoom_step(-1, "-");
         }

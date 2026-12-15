@@ -7,7 +7,7 @@ quick_dirs[], stream_hash_to_entries[] (HashToIndex: u32 crc, u8 len, u24 index)
 (HashToIndex path + u32 flags), stream_file_indices[u32], stream_datas[] {u64 size, u64 offset}.
 StreamEntry.path.index -> stream_file_indices[index] -> stream_datas[that] (offset is absolute in the file)."""
 import os, struct, sys
-sys.path.insert(0, r'<project>/recomp-study\ro_study')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arc_extract
 LABELS = os.environ.get('PARAM_LABELS') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'reference', 'param-labels', 'ParamLabels.csv')
 

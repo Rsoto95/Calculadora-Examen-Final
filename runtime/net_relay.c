@@ -2866,6 +2866,47 @@ static void arc_go_rx(const uint8_t *p, int n) {       /* session u32, machine u
     ReleaseSRWLockExclusive(&g_arc_lock);
     say("arcade: a game online starts: machine %d, player %d, with %s (%s)", g_arc_go.cab, g_arc_go.side + 1, g_arc_go.rival_name, g_arc_go.file);
 }
+/* ---- (2026-12-15, lobby 3.9) the Ranked Room's jukebox: JUKE (op, kind, id, title) to the lobby; JUKE_STATE from it (juke.py) */
+#define T_JUKE 60
+#define T_JUKE_STATE 61
+double juke_now_s(void);                                /* juke.c */
+static SRWLOCK g_juke_lock = SRWLOCK_INIT;
+static NetJuke g_juke; static uint64_t g_juke_at;
+void net_juke_op(int op, int kind, uint64_t id, const char *title) {
+    if (!net_online() || !g_joined) return;
+    uint8_t p[4 + 8 + 1 + 1 + 8 + 60]; memset(p, 0, sizeof p);
+    hdr(p, T_JUKE); s64(p + 4, g_cookie); p[12] = (uint8_t)op; p[13] = (uint8_t)kind; s64(p + 14, id);
+    if (title) strncpy((char *)p + 22, title, 59);
+    tx(p, sizeof p, &g_lobby);
+    if (op != NET_JUKE_LOOK) say("jukebox: to the lobby: op %d, %s %llx (%s)", op, kind ? "club song" : "Smash song", (unsigned long long)id, title ? title : "");
+}
+int net_juke_state(NetJuke *out) {
+    AcquireSRWLockShared(&g_juke_lock);
+    int ok = g_juke_at && ms_now() - g_juke_at < 15000;
+    if (ok) *out = g_juke;
+    ReleaseSRWLockShared(&g_juke_lock);
+    return ok;
+}
+static void juke_row(NetJukeRow *r, const uint8_t *p, int with_elapsed, uint32_t *el) {
+    r->kind = p[0]; r->id = g64(p + 1);
+    int o = 9;
+    if (with_elapsed) { *el = g32(p + o); o += 4; }
+    r->ms = g32(p + o); o += 4;
+    memcpy(r->who, p + o, 20); r->who[20] = 0; memcpy(r->title, p + o + 20, 60); r->title[60] = 0;
+}
+static void juke_state_rx(const uint8_t *p, int n) {   /* version, flags, votes, need, my place, queue length, rows; the song now; rows */
+    if (n < 7 + 97 || p[0] != 1) return;
+    NetJuke j; memset(&j, 0, sizeof j);
+    int fl = p[1];
+    j.playing = fl & 1; j.voted = (fl >> 1) & 1; j.admin = (fl >> 2) & 1; j.mine_now = (fl >> 3) & 1;
+    j.votes = p[2]; j.need = p[3]; j.my_place = p[4]; j.qlen = p[5]; j.nrows = p[6]; if (j.nrows > 10) j.nrows = 10;
+    juke_row(&j.now, p + 7, 1, &j.elapsed_ms);
+    for (int i = 0; i < j.nrows; i++) { if (7 + 97 + (i + 1) * 93 > n) { j.nrows = i; break; } juke_row(&j.rows[i], p + 7 + 97 + i * 93, 0, NULL); }
+    j.rx_s = juke_now_s();
+    AcquireSRWLockExclusive(&g_juke_lock);
+    g_juke = j; g_juke_at = ms_now();
+    ReleaseSRWLockExclusive(&g_juke_lock);
+}
 static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
     if (n < 1) return;
     int k = p[0];
@@ -4342,6 +4383,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_HALL_WALK:                               /* (lobby 3.6) the Ranked Room's map */
             if (g_joined) walk_rx(buf + 4, n - 4);
+            break;
+        case T_JUKE_STATE:                              /* (lobby 3.9) the jukebox */
+            if (g_joined) juke_state_rx(buf + 4, n - 4);
             break;
         case T_ARC_STATE:                               /* (lobby 3.8) the arcade machines */
             if (g_joined) arc_state_rx(buf + 4, n - 4);

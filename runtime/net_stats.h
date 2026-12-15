@@ -378,6 +378,18 @@ typedef struct { uint32_t session, rival, hash; int cab, side; char rival_name[3
 void net_arc_op(int op, int cab, uint32_t hash, uint32_t size, const char *title, const char *file);
 int net_arc_cabs(NetArcCab *out, int max);      /* -> how many known (0: an older lobby, or not in the room) */
 int net_arc_go_take(NetArcGo *out);             /* 1: a game online starts now */
+/* (2026-12-15, lobby 3.9) the Ranked Room's jukebox (tools/net/juke.py): JUKE ops to the lobby, JUKE_STATE from it */
+enum { NET_JUKE_QUEUE = 1, NET_JUKE_UNQUEUE, NET_JUKE_SKIP, NET_JUKE_LOOK, NET_JUKE_REMOVE };
+typedef struct { int kind; uint64_t id; uint32_t ms; char who[21], title[61]; } NetJukeRow;      /* kind 0 a Smash song, 1 a club song */
+typedef struct {
+    int playing;                    /* a song plays (now) */
+    int voted, admin, mine_now;     /* I voted to skip it; I may skip at once; it is my song */
+    int votes, need, my_place, qlen, nrows;
+    NetJukeRow now; uint32_t elapsed_ms; double rx_s;      /* rx_s: when it came (juke_now_s's clock): the song began rx_s - elapsed */
+    NetJukeRow rows[10];            /* the first ones of the queue */
+} NetJuke;
+void net_juke_op(int op, int kind, uint64_t id, const char *title);
+int net_juke_state(NetJuke *out);   /* 1: the lobby's latest (at most 15 s old); 0: none (an older lobby, not in the room) */
 int net_ladder_table(NetLadderRow *out, int max, int *state);
 int net_skin_status(uint32_t id, float *done);  /* 0 not on this PC, 1 downloading (done 0..1), 2 here, -1 failed */
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha);

@@ -226,6 +226,12 @@ try:                         # (2026-12-04) live.py, the same way: the players' 
     _spec.loader.exec_module(live_mod)
 except (ImportError, OSError):
     live_mod = None
+try:                         # (2026-12-15) juke.py, the same way: the Ranked Room's jukebox
+    _spec = importlib.util.spec_from_file_location("juke", os.path.join(os.path.dirname(os.path.abspath(__file__)), "juke.py"))
+    juke_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(juke_mod)
+except (ImportError, OSError):
+    juke_mod = None
 try:                         # (2026-12-10) shop.py, the same way: SotoCoins, the skin shop, moneymatches
     _spec = importlib.util.spec_from_file_location("shop", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shop.py"))
     shop_mod = importlib.util.module_from_spec(_spec)
@@ -298,6 +304,11 @@ HALL_POS, HALL_WALK = 54, 55
 # player of that session as ARC_IN + the body. Nothing of any game passes here: each player has its own files.
 ARC, ARC_STATE, ARC_IN, ARC_GO = 56, 57, 58, 59
 ARC_CABS, ARC_EVERY = 4, 3.0
+# 3.9 (2026-12-15, owner: "una rockola que podas elegir la cancion de los ranked rooms", "rolas en cola y saber quien puso la
+# rola"; "each one of the persons can upload their songs"): the Ranked Room's jukebox. JUKE game -> lobby and JUKE_STATE
+# lobby -> the room's games with the map: see juke.py. The club's songs: POST /api/juke/up (an MP3 from a game in the lobby),
+# GET /juke.tsv, GET /juke/<n>.mp3 (--juke-dir, default juke beside --ladder-db; --juke-add / --juke-del on the command line).
+JUKE, JUKE_STATE = 60, 61
 # 3.6 (2026-12-14, owner: "the tournaments in a room of their own with about 15 setups; when your set comes it gives you a
 # station, you go and sit there, and sitting opens the stage bans and all the rest"): every set being played (a bracket's,
 # an arena's) gets one of T_STATIONS stations of the Tournament Room while it is on, the lowest free one; with more sets
@@ -571,6 +582,7 @@ class Hall:
         self.roster_at = 0.0
         self.walk_dirty = set()   # 3.6: members whose walker changed since the last HALL_WALK
         self.arc = {}             # 3.8: machine -> {"state", "p1", "p2", "hash", "title", "file", "session"} (a free machine is absent)
+        self.juke = None          # 3.9: its jukebox (juke.Juke), made when someone with the map is in it
         self.arc_at = 0.0
         self.walk_full_at = 0.0
 
@@ -2317,6 +2329,8 @@ class Lobby(TourneyMixin):
         # (2026-12-08, owner) the main menu's banners (tournament.py Announcements; "an" lines of TOURNEY_STATE)
         self.ads = tournament_mod.Announcements(ladder.db) if self.tourneys is not None else None
         self.media_dir = ""           # (2026-12-08) pictures the game fetches at launch (main: --media-dir)
+        self.juke_lib = None          # 3.9: the jukebox's club songs (juke.Library; main: --juke-dir)
+        self.juke_games = juke_mod.load_game_songs() if juke_mod is not None else {}
         self.icons_dir = ""           # (2026-11-03) the tournament pages' fighter icons (main: --icons-dir)
         self.tourney_admins = {x.lower() for x in tourney_admins} if tourney_admins else None   # (None: any account may organize)
         self.tourney_admin_ids = set()                # (2026-12-05) their account ids: resolve_tadmins
@@ -2584,6 +2598,8 @@ class Lobby(TourneyMixin):
             self.on_hall_pos(c, p, now)                 # 3.6
         elif kind == ARC and self.halls_on and len(p) >= 126 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_arc(c, p, now)                      # 3.8
+        elif kind == JUKE and self.halls_on and len(p) >= 82 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_juke(c, p, now)                     # 3.9
         elif kind == ARC_IN and self.halls_on and 16 <= len(p) <= 12 + 96 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_arc_in(c, p)                        # 3.8
         elif kind == DATA and len(p) >= 16:
@@ -3836,6 +3852,69 @@ class Lobby(TourneyMixin):
         if changed:
             self.arc_send(h, now)
 
+    # ---- 3.9 (2026-12-15): the Ranked Room's jukebox (juke.py)
+    def juke_present(self, h):
+        """the members who hear it: not playing a match, not in the Tournament Room"""
+        playing = {x for st in h.stations.values() if st.playing for x in st.players}
+        return [x for x in h.members if x.walk_ok and x not in playing and not (x.walk is not None and x.walk[2] & 0x08)]
+
+    def juke_admin(self, c):
+        return c.ladder_id is not None and self.tourney_admins is not None and self.is_tadmin(c.ladder_id)
+
+    def on_juke(self, c, p, now):
+        h = c.hall
+        if h is None or juke_mod is None:
+            return
+        if h.juke is None:
+            h.juke = juke_mod.Juke(self.juke_games, self.juke_lib)
+        j = h.juke
+        op, kind, sid = struct.unpack_from(">BBQ", p, 12)
+        title = p[22:82].split(b"\0")[0].decode("utf-8", "replace")
+        present = self.juke_present(h)
+        if op == 1:
+            why = j.queue_song(c, shown_name(c), kind, sid, title, now)
+            self.say("hall %s: jukebox: %s asks for %s %x%s" % (h.code, c.name, "club song" if kind else "Smash song", sid, " (%s)" % why if why else ""))
+        elif op == 2:
+            if j.unqueue(c):
+                self.say("hall %s: jukebox: %s took its song out of the queue" % (h.code, c.name))
+        elif op == 3:
+            r = j.vote(c, self.juke_admin(c), present, now)
+            if r:
+                self.say("hall %s: jukebox: %s %s" % (h.code, c.name, "skipped the song" if r == "skipped" else "votes to skip"))
+        elif op == 5 and self.juke_admin(c) and j.now is not None and j.now["kind"] == 1 and self.juke_lib is not None:
+            n = j.now["id"]
+            if self.juke_lib.delete(n):
+                self.say("hall %s: jukebox: %s took club song %d out of the library" % (h.code, c.name, n))
+            j.queue = [r for r in j.queue if not (r["kind"] == 1 and r["id"] == n)]
+            j.next(now)
+        if op != 4:
+            j.dirty = True
+        self.juke_send(h, now, only=None if op != 4 else c)
+
+    def juke_send(self, h, now, only=None):
+        j = h.juke
+        if j is None:
+            return
+        present = self.juke_present(h)
+        for x in ([only] if only is not None else h.members):
+            if x.walk_ok:
+                self.send(hdr(JUKE_STATE) + j.state_for(x, self.juke_admin(x), present, now), x.at)
+
+    def juke_sweep(self, h, now):
+        if juke_mod is None or not self.halls_on:
+            return
+        present = self.juke_present(h)
+        if h.juke is None:
+            if not present:
+                return
+            h.juke = juke_mod.Juke(self.juke_games, self.juke_lib)
+        j = h.juke
+        for r in list(j.queue):                         # (a player who left the room: its song goes too)
+            if r["who"] not in h.members:
+                j.drop_member(r["who"])
+        if j.tick(present, now):
+            self.juke_send(h, now)
+
     def on_arc_in(self, c, p):
         h = c.hall
         if h is None or len(p) < 16:
@@ -4168,6 +4247,7 @@ class Lobby(TourneyMixin):
                 del h.arc[cab]
             if h.members and (gone or now - h.arc_at > ARC_EVERY):
                 self.arc_send(h, now)
+            self.juke_sweep(h, now)                      # 3.9
             if h.members and (h.roster_dirty or now - h.roster_at > 10.0) and now - h.roster_at >= 1.0:
                 self.hall_roster_send(h, now)            # 2.5: the whole hall with ranks (changes at most once a second; every 10 s anyway)
             for st in list(h.stations.values()):       # 2.5: both ready for HALL_GO_AFTER s: the games are told, the pair is made
@@ -6029,6 +6109,37 @@ def start_status_server(lobby, bind, port, started):
             self.head(code, body, "application/json")
             self.wfile.write(body)
 
+        def juke_upload(self, bucket, hex_title):
+            """3.9: POST /api/juke/up/<the title's UTF-8 in hex> (the MP3; a plain path: the Linux game sends it with curl):
+            from the address of a game in the lobby with an account. 200 {"id": n} (the same file again: its number),
+            400 {"error"}, 403"""
+            lib = lobby.juke_lib
+            if lib is None or self.limited(bucket):
+                if lib is None:
+                    self.head(404, b"{}", "application/json")
+                    self.wfile.write(b"{}")
+                return
+            ip, code, out = self.caller(), 400, {"error": "a malformed request"}
+            try:
+                n = int(self.headers.get("Content-Length") or -1)
+                if n <= 0 or n > juke_mod.UP_MOST:
+                    raise ValueError("size")
+                title = chat_tidy(bytes.fromhex(hex_title[:240]).decode("utf-8", "replace") if len(hex_title) % 2 == 0 else "")
+                blob = self.rfile.read(n)
+                who = [x for at, x in list(lobby.by_at.items()) if at[0] == ip and x.ladder_id is not None]
+                if ip is not None and not who:
+                    code, out = 403, {"error": "not a game in the lobby"}
+                else:
+                    x = who[0] if who else None
+                    num, why = lib.add(blob, title, shown_name(x) if x else "the club", x.ladder_id.hex() if x else "", chat_filter)
+                    code, out = (200, {"id": num}) if num else (400, {"error": why})
+                    lobby.say("jukebox: %s sent a song (%d bytes, \"%s\"): %s" % (x.name if x else "the server", n, title, "number %d" % num if num else why))
+            except Exception:                          # noqa: BLE001 (a busy lobby, a cut upload: refused, never a crash)
+                pass
+            body = json.dumps(out).encode()
+            self.head(code, body, "application/json")
+            self.wfile.write(body)
+
         def replay_suspect(self, bucket, rid):
             """(2026-12-06) POST /api/replay/<id>/suspect: a game (in the lobby) played this replay and its checksums differed
             from the fight's: marked POSSIBLY CORRUPTED in the list. 200 {"ok"}, 404 no such replay, 403 not a lobby member"""
@@ -6172,6 +6283,13 @@ def start_status_server(lobby, bind, port, started):
                         return 404, b"not here (yet)", "text/plain"
             if path == "/shop.json" and getattr(lobby, "shop", None) is not None:
                 return 200, json.dumps(shop_week_json(lobby.shop_dir, ld.path)).encode(), "application/json"
+            if path == "/juke.tsv" and lobby.juke_lib is not None:      # 3.9: the jukebox's club songs
+                return 200, lobby.juke_lib.tsv(), "text/plain; charset=utf-8"
+            if path.startswith("/juke/") and path.endswith(".mp3") and lobby.juke_lib is not None and path[6:-4].isdigit():
+                data = lobby.juke_lib.file(int(path[6:-4]))
+                if data is not None:
+                    return 200, data, "audio/mpeg"
+                return 404, b"no such song", "text/plain"
             if path == "/media.json" and lobby.media_dir:      # (2026-12-08) the game's pictures kept on the server (the owner's logo)
                 return 200, json.dumps(media_list(lobby.media_dir)).encode(), "application/json"
             if path.startswith("/media/") and lobby.media_dir:
@@ -6299,6 +6417,9 @@ def start_status_server(lobby, bind, port, started):
                 return
             if path.startswith("/api/shop/up/"):               # 3.5: a skin's file from the game of a player who owns it
                 self.shop_upload(replay_limit, path[len("/api/shop/up/"):])
+                return
+            if path == "/api/juke/up" or path.startswith("/api/juke/up/"):      # 3.9: a player's MP3 for the jukebox, from its game
+                self.juke_upload(replay_limit, path[len("/api/juke/up/"):] if path.startswith("/api/juke/up/") else "")
                 return
             if path.startswith("/api/replay/") and path.endswith("/suspect"):      # (2026-12-06) it did not play as the fight did
                 self.replay_suspect(replay_limit, path[len("/api/replay/"):-len("/suspect")])
@@ -6435,6 +6556,10 @@ def main():
     ap.add_argument("--shop-dir", default="", help="SotoCoins shop: catalog.json, items/, thumbs/, wanted.txt (default: shop beside --ladder-db; tools/shop)")
     ap.add_argument("--coins-give", nargs=2, metavar=("NAME", "COINS"), help="SotoCoins: give (negative: take) coins to an account, and exit")
     ap.add_argument("--coins-ledger", metavar="NAME", help="SotoCoins: an account's balance and its last movements, and exit")
+    ap.add_argument("--juke-dir", default="", help="the jukebox's club songs (default: juke beside --ladder-db)")
+    ap.add_argument("--juke-add", metavar="MP3", help="jukebox: add an MP3 to the club's songs (--juke-title its title), and exit")
+    ap.add_argument("--juke-title", default="", help="with --juke-add: the song's title (default: the file's name)")
+    ap.add_argument("--juke-del", type=int, metavar="N", help="jukebox: take club song N out (see /juke.tsv), and exit")
     ap.add_argument("--item-retire", type=int, metavar="ID", help="shop: take an item out (an author asked; its buyers get their coins back), and exit")
     ap.add_argument("--shop-status", action="store_true", help="shop: this week, the catalog, the moneymatches, and exit")
     ap.add_argument("--no-halls", action="store_true", help="halls (1.9: several pairs playing at once) off: HALL is not answered, as an older lobby")
@@ -6465,6 +6590,17 @@ def main():
             for g in ladder.reviews():
                 print("%6d  %-7s %-24s %s vs %s  stocks %s  %d s  (%s)" % (g["id"], g["state"], time.strftime("%Y-%m-%d %H:%M", time.localtime(g["at"])),
                                                                          g["players"][0], g["players"][1], "-".join(map(str, g["stocks"])), g["seconds"], g["why"]))
+            return 0
+        if (o.juke_add or o.juke_del) and juke_mod is not None:      # 3.9: the jukebox's library from the command line
+            lib = juke_mod.Library(o.juke_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "juke"))
+            if o.juke_del:
+                print("club song %d %s" % (o.juke_del, "taken out" if lib.delete(o.juke_del) else "not found"))
+            else:
+                with open(o.juke_add, "rb") as f:
+                    blob = f.read()
+                title = o.juke_title or os.path.splitext(os.path.basename(o.juke_add))[0]
+                num, why = lib.add(blob, title, "the club", "")
+                print("added as club song %d" % num if num else "not added: %s" % why)
             return 0
         if (o.coins_give or o.coins_ledger or o.item_retire or o.shop_status) and shop_mod is not None:
             sh = shop_mod.Shop(ladder.db, o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop"), lobby=False)
@@ -6518,6 +6654,9 @@ def main():
             lobby.relay_secret = f.read().strip()
         lobby.say("relay near the players: RELAY_HB accepted (key from %s)" % o.relay_secret)
     lobby.media_dir = o.media_dir or (os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "media") if o.ladder_db else "")
+    if juke_mod is not None and o.ladder_db:              # 3.9: the jukebox's club songs
+        lobby.juke_lib = juke_mod.Library(o.juke_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "juke"))
+        lobby.say("jukebox: %d Smash songs, %d club songs in %s" % (len(lobby.juke_games), len(lobby.juke_lib.songs), lobby.juke_lib.dir))
     lobby.icons_dir = o.icons_dir or (os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "icons") if o.ladder_db else "")
     if ladder is not None and shop_mod is not None:      # 3.5 (2026-12-10) SotoCoins
         lobby.shop_dir = o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop")

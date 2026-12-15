@@ -185,7 +185,36 @@ def light(lo, hi, W, H, TS, LED=LED):
     hi.paste(strip_rgba, (0, 0), mask)                                                      # (the strip is never under anyone)
 
 
-ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", "mirror")),     # the Ranked Room
+def juke_art(lo, doc, TS):
+    """(2026-12-15, owner: "una rockola que podas elegir la cancion de los ranked rooms") the Ranked Room's jukebox: a
+    rounded cabinet with an arched dome of neon tubes (pink -> purple -> cyan), the record window, the speaker grille, its
+    glow on the floor"""
+    for x0, y0, x1, y1 in rects(doc, "jukebox", TS):
+        w, h = x1 - x0, y1 - y0
+        glow = Image.new("RGBA", (w + 40, 24), (0, 0, 0, 0))
+        dg = ImageDraw.Draw(glow)
+        dg.ellipse((4, 2, w + 36, 22), fill=(255, 70, 200, 110))
+        lo.alpha_composite(glow.filter(ImageFilter.GaussianBlur(5)), (x0 - 20, y1 - 12))
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        r = w // 2
+        d.rounded_rectangle((0, r // 2, w - 1, h - 1), radius=4, fill=(58, 24, 40, 255), outline=(24, 10, 18, 255))      # the cabinet
+        d.pieslice((0, 0, w - 1, w - 1), 180, 360, fill=(58, 24, 40, 255), outline=(24, 10, 18, 255))                  # its arched top
+        for i, col in enumerate(((255, 70, 200), (170, 80, 255), (60, 220, 255))):                                       # the neon tubes
+            k = 2 + i * 3
+            d.arc((k, k, w - 1 - k, w - 1 - k), 180, 360, fill=col + (255,), width=2)
+            d.line((k, r, k, h - 6), fill=col + (255,), width=2)
+            d.line((w - 1 - k, r, w - 1 - k, h - 6), fill=col + (255,), width=2)
+        d.rounded_rectangle((11, r - 3, w - 12, r + 9), radius=2, fill=(250, 214, 120, 255), outline=(120, 70, 20, 255))     # the record window
+        d.ellipse((w // 2 - 4, r - 1, w // 2 + 4, r + 7), fill=(20, 16, 24, 255))                                       # a record in it
+        d.rectangle((12, r + 13, w - 13, h - 8), fill=(30, 14, 24, 255))                                                # the speaker grille
+        for gy in range(r + 15, h - 9, 2):
+            d.line((13, gy, w - 14, gy), fill=(90, 40, 70, 255))
+        d.rectangle((2, h - 4, w - 3, h - 1), fill=(24, 10, 18, 255))                                                   # its foot
+        lo.alpha_composite(im, (x0, y0))
+
+
+ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", "mirror", "jukebox")),     # the Ranked Room
          ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit", "stage")))                                  # the Tournament Room
 
 
@@ -357,6 +386,7 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
     for x, y, im in logos:                       # (after the light: the logo keeps its own colours)
         lo.alpha_composite(im, (x, y))
     stage_art(lo, doc, TS)
+    juke_art(lo, doc, TS)
     for l in doc["layers"]:                      # (2026-12-14) a doorway in a side wall: no LED strip across it, its frame, the
         if l["type"] != "objectgroup":           # other room's light coming through
             continue

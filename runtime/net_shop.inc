@@ -345,6 +345,24 @@ int net_media_get(const char *name, const char *out_path, volatile LONG *count, 
     char path[128]; snprintf(path, sizeof path, "/media/%s", name);
     return sk_http("GET", path, NULL, out_path, count, most);
 }
+/* (2026-12-15, lobby 3.9) the jukebox's club songs (juke.c, juke_screen.inc): the list, one song, a player's upload */
+int net_juke_list(const char *out_path) { return sk_http("GET", "/juke.tsv", NULL, out_path, NULL, 4u << 20); }
+int net_juke_get(uint32_t n, const char *out_path, volatile long *count) {
+    char path[64]; snprintf(path, sizeof path, "/juke/%u.mp3", n);
+    return sk_http("GET", path, NULL, out_path, (volatile LONG *)count, 16u << 20);
+}
+int net_juke_up(const char *mp3_path, const char *title_utf8, uint32_t *id) {
+    char path[300], tmp[MAX_PATH + 32]; size_t k = snprintf(path, sizeof path, "/api/juke/up/");
+    for (const unsigned char *q = (const unsigned char *)title_utf8; *q && k + 3 < sizeof path; q++) k += (size_t)snprintf(path + k, sizeof path - k, "%02x", *q);
+    snprintf(tmp, sizeof tmp, "%s.answer", mp3_path);
+    int st = sk_http("POST", path, mp3_path, tmp, NULL, 4096);
+    *id = 0;
+    FILE *f = fopen(tmp, "rb");
+    if (f) { char b[256] = ""; size_t n = fread(b, 1, sizeof b - 1, f); b[n] = 0; fclose(f); const char *q = strstr(b, "\"id\""); if (q) { q = strchr(q, ':'); if (q) *id = (uint32_t)strtoul(q + 1, NULL, 10); } }
+    remove(tmp);
+    say("jukebox: a song of mine sent to the server: HTTP %d, club song %u", st, *id);
+    return st == 200 && *id ? 200 : st == 200 ? -1 : st;
+}
 /* (2026-12-15, lobby 3.8) the giant screen's stream: one GET of the club's web server into memory (the HLS playlist, its
  * fMP4 pieces: tv_stream.c). path: "/hls/..." only. -> the HTTP status (200: *out malloc'd, *len bytes; the caller frees it),
  * -1 failed, -2 more than `most`. Windows: one WinHTTP session kept open (keep-alive: a piece every second); else curl. */

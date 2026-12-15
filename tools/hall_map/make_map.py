@@ -227,6 +227,13 @@ def ranked_room():
     obj("entry", 24.0, H - 3.5)
     logo(28.6, 10.0, 64)                                                # the club's logo on the floor (owner: "everyone sees it")
 
+    # ---- (2026-12-15, owner: "una rockola que podas elegir la cancion de los ranked rooms") the jukebox, by the logo: its
+    # cabinet (bake.py juke_art), solid; A in front of it opens it (juke_screen.inc)
+    rect("jukebox", 31.0, 14.6, 2, 3.2)
+    for x in (31, 32):
+        layers["solid"][17 * W + x] = FIRST["solid"]
+    obj("place", 32.0, 18.6, name="jukebox")
+
 
 def rect(kind, x, y, w, h, **props):
     """(2026-12-15) a rectangle spot (tiles): the stage, the giant screen; bake.py draws them and writes their lines"""
