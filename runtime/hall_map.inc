@@ -119,7 +119,36 @@ static struct { int kind, station, side, place; uint32_t ip; char label[96]; } g
 static struct { uint32_t ip; float x, y; int look, av; uint32_t code; double t; } g_hm_show[NET_HALL_MEMBERS];      /* the others, smoothed */
 static int g_hm_nshow;
 static uint32_t g_hm_chat_from;                         /* chat lines above this number are shown as bubbles */
-static struct { uint32_t seq; double t; char name[33]; char text[100]; } g_hm_bub[12];
+static struct { uint32_t seq; double t; char name[33]; char text[256]; } g_hm_bub[12];
+/* (2026-12-15, owner: "los mensajes cuando uno habla salen cortados si es muy largo encima del avatar no deberia de salir
+ * cortado") a bubble's text in lines no wider than maxw: broken at spaces, a word wider than a line broken inside (never
+ * inside a UTF-8 character). -> the number of lines; each is line[i] (NUL-ended), the widest in *wide. */
+enum { HM_BUB_LINES = 12 };
+static int hm_bub_wrap(ImFont *f, float size, float maxw, const char *text, char line[HM_BUB_LINES][260], float *wide) {
+    int n = 0; *wide = 0;
+    const char *p = text;
+    while (*p && n < HM_BUB_LINES) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        const char *end = p, *fit = NULL;               /* fit: the last space-break that fits */
+        for (;;) {
+            const char *q = end;
+            while (*q && *q != ' ') q++;                /* one more word */
+            if (f->CalcTextSizeA(size, FLT_MAX, 0.0f, p, q).x <= maxw || n == HM_BUB_LINES - 1) { fit = q; end = q; while (*end == ' ') end++; if (!*end) break; continue; }
+            break;
+        }
+        const char *stop = fit;
+        if (!stop) {                                    /* the first word alone is too wide: as many characters as fit */
+            stop = p;
+            for (;;) { const char *q = stop + 1; while ((*q & 0xC0) == 0x80) q++; if (f->CalcTextSizeA(size, FLT_MAX, 0.0f, p, q).x > maxw && stop > p) break; stop = q; if (!*stop) break; }
+        }
+        int len = (int)(stop - p); if (len > 259) len = 259;
+        memcpy(line[n], p, (size_t)len); line[n][len] = 0;
+        float w = f->CalcTextSizeA(size, FLT_MAX, 0.0f, line[n], NULL).x; if (w > *wide) *wide = w;
+        n++; p = stop;
+    }
+    return n;
+}
 /* the mirror: the look being made (sel: index in each kind's list; acc -1 none), ready-made or pieces, its row */
 static int g_hm_cz_row, g_hm_cz_own, g_hm_cz_av, g_hm_cz_sel[HP_KINDS];
 
@@ -1010,6 +1039,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         for (int i = 0; i < n; i++) {
             if (cl[i].kind != 0 || !cl[i].seq || cl[i].seq <= g_hm_chat_from) continue;
             g_hm_chat_from = cl[i].seq;
+            for (int k = 0; k < 12; k++) if (g_hm_bub[k].seq && !strcmp(g_hm_bub[k].name, cl[i].name)) g_hm_bub[k].seq = 0, g_hm_bub[k].t = 0;      /* (its newer line takes the place of the one before) */
             int slot = 0; for (int k = 1; k < 12; k++) if (g_hm_bub[k].t < g_hm_bub[slot].t) slot = k;
             g_hm_bub[slot].seq = cl[i].seq; g_hm_bub[slot].t = now;
             snprintf(g_hm_bub[slot].name, sizeof g_hm_bub[slot].name, "%s", cl[i].name);
@@ -1047,14 +1077,21 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             dl->AddTriangleFilled(ImVec2(feet.x - 3 * z, a - 3 * z), ImVec2(feet.x + 3 * z, a - 3 * z), ImVec2(feet.x, a), gold);
         }
         for (int k = 0; k < 12; k++) {
-            if (!g_hm_bub[k].seq || now - g_hm_bub[k].t > 6.0 || strcmp(g_hm_bub[k].name, m->name)) continue;
-            float bs = ns * 1.05f, al = (float)(now - g_hm_bub[k].t > 5.5 ? (6.0 - (now - g_hm_bub[k].t)) / 0.5 : 1.0);
-            char bt[100]; hs_fit(bt, sizeof bt, f, bs, 110 * z, g_hm_bub[k].text);
-            float bw = hs_w(f, bs, bt) + bs, by = top - ns * 2.0f - bs * 1.4f;
-            ImVec2 b0(feet.x - bw * 0.5f, by), b1(feet.x + bw * 0.5f, by + bs * 1.4f);
+            if (!g_hm_bub[k].seq || strcmp(g_hm_bub[k].name, m->name)) continue;
+            const double keep = 6.0 + 0.05 * (double)strlen(g_hm_bub[k].text), age = now - g_hm_bub[k].t;      /* (a long line stays longer: up to ~19 s) */
+            if (age > keep) continue;
+            float bs = ns * 1.05f, al = (float)(age > keep - 0.5 ? (keep - age) / 0.5 : 1.0);
+            static char bl[HM_BUB_LINES][260]; float tw = 0;      /* (2026-12-15) the whole line, in as many rows as it needs: never cut */
+            float maxw = 150 * z, scr = ImGui::GetIO().DisplaySize.x; if (maxw < scr * 0.16f) maxw = scr * 0.16f;
+            int nl = hm_bub_wrap(f, bs, maxw, g_hm_bub[k].text, bl, &tw);
+            if (nl <= 0) continue;
+            float lh = bs * 1.12f, bw = tw + bs, bh = lh * nl + bs * 0.35f, by = top - ns * 2.0f - bh;
+            float bxm = feet.x; if (bxm - bw * 0.5f < 4) bxm = 4 + bw * 0.5f; if (bxm + bw * 0.5f > scr - 4) bxm = scr - 4 - bw * 0.5f;      /* (kept on the screen) */
+            if (by < 4) by = 4;
+            ImVec2 b0(bxm - bw * 0.5f, by), b1(bxm + bw * 0.5f, by + bh);
             dl->AddRectFilled(b0, b1, hs_alpha(IM_COL32(250, 250, 255, 240), al), bs * 0.5f);
             dl->AddTriangleFilled(ImVec2(feet.x - bs * 0.4f, b1.y), ImVec2(feet.x + bs * 0.4f, b1.y), ImVec2(feet.x, b1.y + bs * 0.5f), hs_alpha(IM_COL32(250, 250, 255, 240), al));
-            dl->AddText(f, bs, ImVec2(b0.x + bs * 0.5f, b0.y + bs * 0.2f), hs_alpha(IM_COL32(20, 20, 40, 255), al), bt);
+            for (int li = 0; li < nl; li++) dl->AddText(f, bs, ImVec2(bxm - hs_w(f, bs, bl[li]) * 0.5f, b0.y + bs * 0.18f + lh * li), hs_alpha(IM_COL32(20, 20, 40, 255), al), bl[li]);
         }
     }
     /* (2026-12-14) this player's set is ready and it is in the Ranked Room: YOUR SET over the Tournament Room's door */

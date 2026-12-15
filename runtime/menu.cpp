@@ -3235,6 +3235,7 @@ static int g_lr_open;
 static int g_tv_open;                                   /* (2026-12-15) the stream on the whole screen (tv_screen.inc) */
 static int g_jk_open;                                   /* (2026-12-15) the jukebox (juke_screen.inc) */
 static int g_cl_open;                                   /* (2026-12-15) the Coliseo's screen (coli_screen.inc) */
+static int jk_keys(uint64_t down);                      /* (juke_screen.inc) */
 static int ac_tick(const NetHall *h, uint64_t b, uint64_t down);      /* (2026-12-15) arcade_screen.inc */
 static void ac_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, const NetHall &h);
 static void ac_open_cab(const NetHall *h, int cab);
@@ -3297,6 +3298,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
+    if (!g_hall_open && g_jk_open && g_ct_on && g_ct_mode) ct_stop("the room's screen closed (the Rocola's search)");
     if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_jk_open = 0; g_cl_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
@@ -3306,6 +3308,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     if (InterlockedExchange(&g_chat_fail, 0)) hs_toast("Typing is not possible here: use the quick messages (right stick)", IM_COL32(255, 120, 90, 255));
     if (g_ct_on) {                                       /* typing: the controller's B cancels; nothing else until it ends */
         if (h.from) ct_stop("a challenge came");
+        else if (g_ct_mode && g_jk_open) { jk_keys(down); return; }      /* (2026-12-15, owner: "no podes teclear ahi ... las teclas te salen en el chat") the Rocola's search: its own */
         else { if (down & BIT(B_B)) ct_stop("B"); return; }
     }
     if (g_chat_panel) {                                  /* (2026-12-08) the quick messages: their own keys */
@@ -3840,7 +3843,7 @@ static void draw_hall_screen(void) {
     const float x0 = W * 0.065f, cw = W * 0.42f, top = H * 0.155f, rh = H * 0.185f;
     const int map_ = g_hm_view == 1 && hm_ready();      /* (2026-12-14) the map instead of the stations' cards */
     const int full_ = map_ && g_hm_full && !h.from && !(h.mm_known && h.mm_n > 0) && !g_hs_pick_open && !g_hs_stage_open && !g_hs_ctl_open && !g_hs_ask_watch
-                      && !g_hs_ask_unqueue && !g_hs_ask_leave && !g_hs_ask_join && !g_hs_mm_to && !g_ct_on && !g_chat_panel;      /* (2026-12-14) the map on the whole screen (not while a choice is asked) */
+                      && !g_hs_ask_unqueue && !g_hs_ask_leave && !g_hs_ask_join && !g_hs_mm_to && !(g_ct_on && !g_ct_mode) && !g_chat_panel;      /* (2026-12-14) the map on the whole screen (not while a choice is asked) */
     if (map_ && !full_) draw_hall_map(dl, f, F, h, ImVec2(W * 0.02f, H * 0.13f), ImVec2(W * 0.497f, H * 0.905f), H);
     else {
     int nslots = hall_slot_count(&h), first = 0;
@@ -4243,7 +4246,7 @@ static void draw_hall_screen(void) {
             if (cdrag && th > kh) { float r = (mp.y - ty - kh * 0.5f) / (th - kh); if (r < 0) r = 0; if (r > 1) r = 1; g_chat_scroll = most - (int)(r * (float)most + 0.5f); }
             dl->AddRectFilled(ImVec2(tx, ky), ImVec2(tx + tw, ky + kh), cdrag || over ? white : IM_COL32(150, 140, 230, 255), tw * 0.5f);
         }
-        if (g_ct_on) {                                   /* (2026-12-09) the line being typed, with its cursor */
+        if (g_ct_on && !g_ct_mode) {                     /* (2026-12-09) the line being typed, with its cursor (a chat message: not a search) */
             char typed[512]; ct_text(typed, sizeof typed);
             const float bs_ = H * 0.0205f, by0 = hint_y + H * 0.002f, by1 = by0 + H * 0.028f, bx1 = ix + cwid;
             dl->AddRectFilled(ImVec2(ix - H * 0.004f, by0), ImVec2(bx1, by1), IM_COL32(10, 12, 30, 245), H * 0.006f);
@@ -4499,9 +4502,10 @@ static void draw_hall_screen(void) {
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
         double age = ImGui::GetTime() - opened; if (age < 0.25) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, (int)(255 * (1 - age / 0.25)))); }
     /* ---- the buttons: on a dark bar at the bottom */
-    if (!g_hs_pick_open && !g_hs_stage_open) dl->AddRectFilledMultiColor(ImVec2(0, H * 0.918f), ImVec2(W, H), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
+    const int own_keys_ = g_jk_open || g_lr_open || g_tv_open || g_cl_open;      /* (2026-12-15) the Rocola / Ranking / stream screens show their own keys: the room's are not drawn over them */
+    if (!g_hs_pick_open && !g_hs_stage_open && !own_keys_) dl->AddRectFilledMultiColor(ImVec2(0, H * 0.918f), ImVec2(W, H), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
     float bx = x0, by = H * 0.955f, bs = H * 0.026f;
-    if (g_hs_pick_open || g_hs_stage_open) by = -H;    /* (the grids show their own keys) */
+    if (g_hs_pick_open || g_hs_stage_open || own_keys_) by = -H;    /* (the grids show their own keys) */
     if (h.from) { hs_button(dl, f, bs, &bx, by, "A", "Accept"); hs_button(dl, f, bs, &bx, by, "B", "Decline"); }
     else {
         int rematch = h.state == NET_HP_MATCHED && !net_hall_ready();
