@@ -29,7 +29,7 @@ static struct {
     VkBuffer shot; VMem shot_mem; int shot_pending, shot_w, shot_h; char shot_path[300];
     LONG64 frames;
     /* (2026-12-15) MENU_STREAM: the arcade machine's screen, copied in from a staging buffer per ring slot every new frame */
-    VkImage st_img; VMem st_mem; VkImageView st_view; int st_w, st_h, st_ready; VkBuffer st_buf[MU_RING]; VMem st_bmem[MU_RING]; int st_k;
+    VkImage st_img; VMem st_mem; VkImageView st_view; int st_w, st_h, st_ready; VkBuffer st_buf[MU_RING]; VMem st_bmem[MU_RING]; int st_k, st_near;
 } g_mu;
 
 const char *nvn_vk_device_name(void) { return V.props.deviceName; }
@@ -163,6 +163,15 @@ static void mu_stream(void) {                      /* (2026-12-15) the streamed 
     unsigned char *px = NULL; int w = 0, h = 0;
     if (!g_mu.sampler || !menu_stream_take(&px, &w, &h)) return;
     if (!px || w <= 0 || h <= 0 || w > 2048 || h > 2048) { free(px); return; }
+    int near_ = menu_image_nearest(MENU_STREAM) && g_mu.sampler_near;      /* (2026-12-15: the arcade NEAREST, the giant screen's video LINEAR) */
+    if (g_mu.st_view && near_ != g_mu.st_near) {
+        VkDescriptorImageInfo ii = {near_ ? g_mu.sampler_near : g_mu.sampler, g_mu.st_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        wr.dstSet = g_mu.img_set[MENU_STREAM]; wr.descriptorCount = 1; wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; wr.pImageInfo = &ii;
+        vkQueueWaitIdle_();
+        vkUpdateDescriptorSets(V.device, 1, &wr, 0, NULL);
+    }
+    g_mu.st_near = near_;
     if (w != g_mu.st_w || h != g_mu.st_h) {        /* (a new size: everything made again, once the GPU is done with the old) */
         vkQueueWaitIdle_();
         if (g_mu.st_view) vkDestroyImageView(V.device, g_mu.st_view, NULL);
@@ -186,7 +195,7 @@ static void mu_stream(void) {                      /* (2026-12-15) the streamed 
             ai.descriptorPool = g_mu.dpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &g_mu.dsl;
             VKC(vkAllocateDescriptorSets(V.device, &ai, &g_mu.img_set[MENU_STREAM]));
         }
-        VkDescriptorImageInfo ii = {g_mu.sampler_near ? g_mu.sampler_near : g_mu.sampler, g_mu.st_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo ii = {near_ ? g_mu.sampler_near : g_mu.sampler, g_mu.st_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         wr.dstSet = g_mu.img_set[MENU_STREAM]; wr.descriptorCount = 1; wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; wr.pImageInfo = &ii;
         vkUpdateDescriptorSets(V.device, 1, &wr, 0, NULL);
@@ -194,9 +203,10 @@ static void mu_stream(void) {                      /* (2026-12-15) the streamed 
         printf("menu: the streamed picture is %dx%d now\n", w, h);
     }
     int k = g_mu.st_k; g_mu.st_k = (g_mu.st_k + 1) % MU_RING;
+    mu_linear(px, (size_t)w * h);                  /* (in the picture's own memory: the staging buffer is write-combined, reading it back took
+                                                    * ~550 ms a frame for the giant screen's 1280x720, 2026-12-15) */
     memcpy(g_mu.st_bmem[k].map, px, (size_t)w * h * 4);
     free(px);
-    mu_linear((uint8_t *)g_mu.st_bmem[k].map, (size_t)w * h);
     image_barrier(g_mu.st_img, VK_IMAGE_ASPECT_COLOR_BIT, g_mu.st_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy cp; memset(&cp, 0, sizeof cp);
     cp.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; cp.imageSubresource.layerCount = 1;

@@ -11,7 +11,11 @@ static unsigned g_ac_gen;                               /* (menu_stream_take) th
 static double g_ac_minus_t0, g_ac_end_t; static int g_ac_end_shown;
 static char g_ac_end_msg[240];
 
-extern "C" int menu_stream_take(unsigned char **rgba, int *w, int *h) { return arc_running() ? arc_frame(rgba, w, h, &g_ac_gen) : 0; }
+static unsigned g_tv_gen;                               /* (2026-12-15) the giant screen's last frame handed over */
+extern "C" int menu_stream_take(unsigned char **rgba, int *w, int *h) {
+    if (arc_running()) return arc_frame(rgba, w, h, &g_ac_gen);
+    return tv_running() ? tv_frame(rgba, w, h, &g_tv_gen) : 0;      /* (the Tournament Room's giant screen, tv_stream.c) */
+}
 
 static const NetArcCab *ac_cab(int cab) { for (int i = 0; i < g_ac_ncab; i++) if (g_ac_cabs[i].cab == cab) return &g_ac_cabs[i]; return NULL; }
 static const ArcGame *ac_game_of(uint32_t hash) { for (int i = 0; i < g_ac_ng; i++) if (g_ac_games[i].hash == hash) return &g_ac_games[i]; return NULL; }

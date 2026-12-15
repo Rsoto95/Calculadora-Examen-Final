@@ -551,6 +551,7 @@ static uint64_t desired_language(void) {
     return v;
 }
 static void oe_GetDesiredLanguage(Ctx *c) { RET(desired_language()); }   /* LanguageCode (8 chars) by value in x0 */
+void nnmisc_language(char out[16]) { uint64_t v = desired_language(); memset(out, 0, 16); memcpy(out, &v, 8); }      /* (2026-12-15, the jukebox: the game's language, "es-419") */
 
 /* ---------------------------------------------------------------- nn::err
  * [sdk] ErrorResultVariant { uint32_t state @0 (0 none, 1 Result, 2 ErrorCode); payload @4:

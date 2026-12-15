@@ -2866,6 +2866,47 @@ static void arc_go_rx(const uint8_t *p, int n) {       /* session u32, machine u
     ReleaseSRWLockExclusive(&g_arc_lock);
     say("arcade: a game online starts: machine %d, player %d, with %s (%s)", g_arc_go.cab, g_arc_go.side + 1, g_arc_go.rival_name, g_arc_go.file);
 }
+/* ---- (2026-12-15, lobby 3.9) the Ranked Room's jukebox: JUKE (op, kind, id, title) to the lobby; JUKE_STATE from it (juke.py) */
+#define T_JUKE 60
+#define T_JUKE_STATE 61
+double juke_now_s(void);                                /* juke.c */
+static SRWLOCK g_juke_lock = SRWLOCK_INIT;
+static NetJuke g_juke; static uint64_t g_juke_at;
+void net_juke_op(int op, int kind, uint64_t id, const char *title) {
+    if (!net_online() || !g_joined) return;
+    uint8_t p[4 + 8 + 1 + 1 + 8 + 60]; memset(p, 0, sizeof p);
+    hdr(p, T_JUKE); s64(p + 4, g_cookie); p[12] = (uint8_t)op; p[13] = (uint8_t)kind; s64(p + 14, id);
+    if (title) strncpy((char *)p + 22, title, 59);
+    tx(p, sizeof p, &g_lobby);
+    if (op != NET_JUKE_LOOK) say("jukebox: to the lobby: op %d, %s %llx (%s)", op, kind ? "club song" : "Smash song", (unsigned long long)id, title ? title : "");
+}
+int net_juke_state(NetJuke *out) {
+    AcquireSRWLockShared(&g_juke_lock);
+    int ok = g_juke_at && ms_now() - g_juke_at < 15000;
+    if (ok) *out = g_juke;
+    ReleaseSRWLockShared(&g_juke_lock);
+    return ok;
+}
+static void juke_row(NetJukeRow *r, const uint8_t *p, int with_elapsed, uint32_t *el) {
+    r->kind = p[0]; r->id = g64(p + 1);
+    int o = 9;
+    if (with_elapsed) { *el = g32(p + o); o += 4; }
+    r->ms = g32(p + o); o += 4;
+    memcpy(r->who, p + o, 20); r->who[20] = 0; memcpy(r->title, p + o + 20, 60); r->title[60] = 0;
+}
+static void juke_state_rx(const uint8_t *p, int n) {   /* version, flags, votes, need, my place, queue length, rows; the song now; rows */
+    if (n < 7 + 97 || p[0] != 1) return;
+    NetJuke j; memset(&j, 0, sizeof j);
+    int fl = p[1];
+    j.playing = fl & 1; j.voted = (fl >> 1) & 1; j.admin = (fl >> 2) & 1; j.mine_now = (fl >> 3) & 1; j.broke = (fl >> 4) & 1;
+    j.votes = p[2]; j.need = p[3]; j.my_place = p[4]; j.qlen = p[5]; j.nrows = p[6]; if (j.nrows > 10) j.nrows = 10;
+    juke_row(&j.now, p + 7, 1, &j.elapsed_ms);
+    for (int i = 0; i < j.nrows; i++) { if (7 + 97 + (i + 1) * 93 > n) { j.nrows = i; break; } juke_row(&j.rows[i], p + 7 + 97 + i * 93, 0, NULL); }
+    j.rx_s = juke_now_s();
+    AcquireSRWLockExclusive(&g_juke_lock);
+    g_juke = j; g_juke_at = ms_now();
+    ReleaseSRWLockExclusive(&g_juke_lock);
+}
 static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
     if (n < 1) return;
     int k = p[0];
@@ -3312,6 +3353,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     a->cut_secs = -1; a->cut_culprit = 0; a->cut_mine = a->cut_theirs = -1; a->cut_cmine = a->cut_ctheirs = 0; a->cut_why[0] = 0; a->spw_n = a->spw_secs = 0;
     a->nads = 0;
     memset(a->l_arena, 0, sizeof a->l_arena); a->leave_secs = -1;
+    a->tv_sid[0] = a->tv_name[0] = 0; a->onst_tid = 0; a->onst_set = -1; a->onst_station = a->onst_a = a->onst_b = 0; a->onst_names[0] = 0; a->can_stage = 0;
     int focus = 0; char *ctx = NULL;
     for (char *line = strtok_s(text, "\n", &ctx); line; line = strtok_s(NULL, "\n", &ctx)) {
         char *rest = strchr(line, ' '); if (rest) *rest++ = 0; else rest = line + strlen(line);
@@ -3334,6 +3376,15 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
         else if (!strcmp(line, "score")) sscanf(rest, "%d %d %d %d", &a->mine, &a->theirs, &a->need, &a->game);
         else if (!strcmp(line, "rules")) sscanf(rest, "%d", &a->rule_stocks);
         else if (!strcmp(line, "stn")) sscanf(rest, "%d", &a->station);      /* (lobby 3.6) */
+        else if (!strcmp(line, "tv")) {                  /* (lobby 3.8) "tv <stream id> <name>": the giant screen's stream */
+            char sid[16] = ""; if (sscanf(rest, "%15s", sid) == 1) { int ok = sid[0] == 's'; for (const char *q = sid; *q; q++) if (!isalnum((unsigned char)*q)) ok = 0;
+                if (ok) { snprintf(a->tv_sid, sizeof a->tv_sid, "%s", sid); t_rest(rest, 1, a->tv_name, sizeof a->tv_name); } }
+        } else if (!strcmp(line, "stg")) {
+            a->can_stage = atoi(rest) == 1;
+        } else if (!strcmp(line, "onst")) {              /* (lobby 3.8) "onst <tid> <set> <station> <a> <b> <A>|<B>": the set on the stage */
+            if (sscanf(rest, "%d %d %d %d %d", &a->onst_tid, &a->onst_set, &a->onst_station, &a->onst_a, &a->onst_b) == 5) t_rest(rest, 5, a->onst_names, sizeof a->onst_names);
+            else a->onst_tid = 0;
+        }
         else if (!strcmp(line, "phase")) { if (sscanf(rest, "%7s %d %d %d", a->phase, &a->my_turn, &a->left, &a->turn_secs) < 4) a->turn_secs = -1; }
         else if (!strcmp(line, "ar")) {                  /* (2026-12-12) an arena of the list */
             int id, left, me, pts, place, in; long long end;
@@ -3550,6 +3601,7 @@ void net_tourney_dq(int tid, int entrant) { uint8_t a[2] = {8, (uint8_t)entrant}
 void net_tourney_result(int tid, int set, int winner) { uint8_t a[4] = {9, 0, 0, (uint8_t)(int8_t)winner}; s16(a + 1, (uint16_t)set); t_request(tid, a, 4); }
 void net_tourney_decide(int tid, int set, int side) { uint8_t a[4] = {17, 0, 0, (uint8_t)(int8_t)side}; s16(a + 1, (uint16_t)set); say("tournament: the organizer's decision on set %d: %d", set, side); t_request(tid, a, 4); }
 void net_tourney_hold(int tid, int set) { uint8_t a[3] = {19, 0, 0}; s16(a + 1, (uint16_t)set); t_request(tid, a, 3); }
+void net_tourney_on_stage(int tid, int set, int on) { uint8_t a[4] = {24, 0, 0, (uint8_t)!!on}; s16(a + 1, (uint16_t)set); say("tournament: set %d %s the stage", set, on ? "onto" : "off"); t_request(tid, a, 4); }
 void net_tourney_cut(int tid, int choice) { uint8_t a[2] = {21, (uint8_t)choice}; say("tournament: the cut game: %s", choice == 1 ? "play it again" : "dispute it"); t_request(tid, a, 2); }
 void net_tourney_problem(int reason) {
     AcquireSRWLockShared(&g_t_lock); int tid = g_t.focus; ReleaseSRWLockShared(&g_t_lock);
@@ -4331,6 +4383,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_HALL_WALK:                               /* (lobby 3.6) the Ranked Room's map */
             if (g_joined) walk_rx(buf + 4, n - 4);
+            break;
+        case T_JUKE_STATE:                              /* (lobby 3.9) the jukebox */
+            if (g_joined) juke_state_rx(buf + 4, n - 4);
             break;
         case T_ARC_STATE:                               /* (lobby 3.8) the arcade machines */
             if (g_joined) arc_state_rx(buf + 4, n - 4);

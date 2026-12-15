@@ -682,3 +682,97 @@ HRESULT IMFTransform_ProcessOutput(IMFTransform *t, DWORD flags, DWORD count, MF
     ob->pSample = smp;
     return S_OK;
 }
+
+/* ---- (2026-12-15) the Tournament Room's giant screen (tv_stream.c): the stream's H.264 pictures and Opus sound, decoded
+ * here so that they use the same FFmpeg as the movies (Windows: the DLLs mf_ffmpeg.c loads; else the system's). The
+ * packets come from tv_stream.c's own fMP4 reader: no demuxer, no network in FFmpeg. */
+typedef struct TvDec {
+    AVCodecContext *cx; AVPacket *pk; AVFrame *fr;
+    struct SwsContext *sws; SwrContext *swr; int out_rate, swr_in_rate, swr_in_fmt, swr_in_ch;
+} TvDec;
+static TvDec *tvd_new(enum AVCodecID id, const uint8_t *extra, int n) {
+    const AVCodec *c = avcodec_find_decoder(id);
+    if (!c) return NULL;
+    TvDec *d = (TvDec *)calloc(1, sizeof *d);
+    if (!d) return NULL;
+    d->cx = avcodec_alloc_context3(c); d->pk = av_packet_alloc(); d->fr = av_frame_alloc();
+    if (!d->cx || !d->pk || !d->fr) goto fail;
+    if (n > 0) {
+        d->cx->extradata = (uint8_t *)av_malloc((size_t)n + AV_INPUT_BUFFER_PADDING_SIZE);
+        if (!d->cx->extradata) goto fail;
+        memcpy(d->cx->extradata, extra, (size_t)n); memset(d->cx->extradata + n, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+        d->cx->extradata_size = n;
+    }
+    d->cx->thread_count = 1;                         /* (no frame threads: no extra pictures of delay) */
+    if (avcodec_open2(d->cx, c, NULL) < 0) goto fail;
+    return d;
+fail:
+    if (d->fr) av_frame_free(&d->fr);
+    if (d->pk) av_packet_free(&d->pk);
+    if (d->cx) avcodec_free_context(&d->cx);
+    free(d);
+    return NULL;
+}
+TvDec *tvd_open_video(const uint8_t *avcc, int n) { return tvd_new(AV_CODEC_ID_H264, avcc, n); }
+TvDec *tvd_open_audio(const uint8_t *opus_head, int n, int out_rate) {
+    TvDec *d = tvd_new(AV_CODEC_ID_OPUS, opus_head, n);
+    if (d) d->out_rate = out_rate;
+    return d;
+}
+void tvd_close(TvDec *d) {
+    if (!d) return;
+    if (d->sws) sws_freeContext(d->sws);
+    if (d->swr) swr_free(&d->swr);
+    av_frame_free(&d->fr); av_packet_free(&d->pk); avcodec_free_context(&d->cx);
+    free(d);
+}
+static int tvd_send(TvDec *d, const uint8_t *p, int n) {
+    if (n <= 0) return -1;
+    d->pk->data = (uint8_t *)p; d->pk->size = n;     /* (not reference-counted: the decoder copies what it keeps) */
+    int r = avcodec_send_packet(d->cx, d->pk);
+    d->pk->data = NULL; d->pk->size = 0;
+    return r;
+}
+/* a picture's packet: the newest picture it gives scaled into rgba (ow x oh, 4 bytes a pixel) when rgba is not NULL
+ * (NULL: decoded only, a picture skipped to catch up). -> 1 a picture was written, 0 none (yet), -1 an error */
+int tvd_video(TvDec *d, const uint8_t *p, int n, uint8_t *rgba, int ow, int oh) {
+    if (!d || tvd_send(d, p, n) < 0) return -1;
+    int got = 0;
+    while (avcodec_receive_frame(d->cx, d->fr) >= 0) {
+        if (rgba && d->fr->width > 0 && d->fr->height > 0) {
+            d->sws = sws_getCachedContext(d->sws, d->fr->width, d->fr->height, (enum AVPixelFormat)d->fr->format, ow, oh, AV_PIX_FMT_RGBA,
+                                          SWS_BILINEAR, NULL, NULL, NULL);
+            if (d->sws) {
+                uint8_t *dst[4] = {rgba, NULL, NULL, NULL}; int pitch[4] = {ow * 4, 0, 0, 0};
+                sws_scale(d->sws, (const uint8_t *const *)d->fr->data, d->fr->linesize, 0, d->fr->height, dst, pitch);
+                got = 1;
+            }
+        }
+        av_frame_unref(d->fr);
+    }
+    return got;
+}
+void tvd_video_size(TvDec *d, int *w, int *h) { *w = d ? d->cx->width : 0; *h = d ? d->cx->height : 0; }
+/* a sound packet: 16-bit stereo at out_rate into out (at most max frames). -> frames written, -1 an error */
+int tvd_audio(TvDec *d, const uint8_t *p, int n, int16_t *out, int max) {
+    if (!d || tvd_send(d, p, n) < 0) return -1;
+    int done = 0;
+    while (avcodec_receive_frame(d->cx, d->fr) >= 0) {
+        AVFrame *f = d->fr;
+        int ch = f->ch_layout.nb_channels;
+        if (!d->swr || d->swr_in_rate != f->sample_rate || d->swr_in_fmt != f->format || d->swr_in_ch != ch) {
+            if (d->swr) swr_free(&d->swr);
+            AVChannelLayout stereo; av_channel_layout_default(&stereo, 2);
+            if (swr_alloc_set_opts2(&d->swr, &stereo, AV_SAMPLE_FMT_S16, d->out_rate, &f->ch_layout, (enum AVSampleFormat)f->format, f->sample_rate, 0, NULL) < 0
+                || swr_init(d->swr) < 0) { if (d->swr) swr_free(&d->swr); av_frame_unref(f); return -1; }
+            d->swr_in_rate = f->sample_rate; d->swr_in_fmt = f->format; d->swr_in_ch = ch;
+        }
+        if (done < max) {
+            uint8_t *o[1] = {(uint8_t *)(out + 2 * done)};
+            int k = swr_convert(d->swr, o, max - done, (const uint8_t **)f->extended_data, f->nb_samples);
+            if (k > 0) done += k;
+        }
+        av_frame_unref(f);
+    }
+    return done;
+}

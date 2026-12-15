@@ -24,6 +24,12 @@ typedef struct {
                              * no pipeline made ahead from pipes.bin, a container met is not made whole into memory, a stage library only when a
                              * pipeline needs it (nvn_vk_m4.c). Measured on the owner's PC: a rollback fight ~4.7 GB in RAM instead of ~8 GB */
     int low_mem_auto;       /* (appended) what auto chooses on this PC: 1 under 12 GB of RAM */
+    int light_rooms;        /* 2026-12-15 (appended; owner: "tengo miedo ... 8gb de ram o poco poder de procesamiento ... el stream"): 1 = the rooms'
+                             * light mode (graphics.ini light_rooms = auto: on with low-memory mode or 4 CPU threads or fewer | on | off;
+                             * env SSBU_LIGHT_ROOMS=0/1 wins): the giant screen's stream only when opened, 640x360 at 15 fps, no stage
+                             * lights by default, the Rocola's cache 100 MB (menu.cpp rooms_light) */
+    int light_rooms_auto;   /* (appended) what auto chooses on this PC */
+    int cpu_threads;        /* (appended) this PC's CPU threads (GetSystemInfo) */
 } GfxOptions;
 const GfxOptions *gfx_options(void);      /* any thread; read once (the file is written with defaults when it does not exist) */
 /* U1 (settings menu, menu.cpp): the keys of graphics.ini that are not in GfxOptions, and the writer */

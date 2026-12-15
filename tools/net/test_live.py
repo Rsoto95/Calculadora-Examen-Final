@@ -153,6 +153,19 @@ class KeysTest(unittest.TestCase):
         self.assertEqual(LV.stream_auth(self.path, dict(pub, token=key))[0], False)                    # (banned)
 
 
+class TvPickTest(unittest.TestCase):
+    """(2026-12-15) the stream on the Tournament Room's giant screen"""
+    def test_pick(self):
+        ok = lambda n: n in ("Kaine", "Soto")
+        live = {b"a": {"name": "Kaine", "stream_id": "s00000001", "yt": None},
+                b"b": {"name": "Other", "stream_id": "s00000002", "yt": None},
+                b"c": {"name": "Soto", "stream_id": None, "yt": "UCx"}}
+        self.assertEqual(LV.tv_pick(live, {"own:s00000001": 50}, ok), ("s00000001", "Kaine"))
+        self.assertIsNone(LV.tv_pick({b"b": live[b"b"], b"c": live[b"c"]}, {}, ok))     # not listed / YouTube only
+        live[b"d"] = {"name": "Soto", "stream_id": "s00000003", "yt": None}
+        self.assertEqual(LV.tv_pick(live, {"own:s00000001": 50, "own:s00000003": 10}, ok), ("s00000003", "Soto"))  # live longest
+
+
 class FakeWatcher:
     def __init__(self, own=None, yt=None):
         self.own, self.yt = own or {}, yt or {}

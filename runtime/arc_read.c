@@ -25,6 +25,8 @@ static uint8_t *g_ar_t;                         /* the decompressed file-system 
 static size_t g_ar_tn;
 static uint64_t g_ar_file_off;
 static uint32_t g_ar_n_bucket;
+static size_t g_ar_o_s_h2e, g_ar_o_s_entries, g_ar_o_s_fidx, g_ar_o_s_datas;      /* (2026-12-15) the stream section's tables (the jukebox) */
+static uint32_t g_ar_n_stream;
 static size_t g_ar_o_bucket, g_ar_o_hash2path, g_ar_o_path, g_ar_o_info_index, g_ar_o_folder_off, g_ar_o_info, g_ar_o_i2d, g_ar_o_data;
 static Ctx *g_ar_ctx;
 static uint8_t *g_ar_stack;
@@ -106,7 +108,11 @@ static int ar_open(void) {
     uint32_t extra_folder = u32at(t + 64), extra_count = u32at(t + 68), extra_count2 = u32at(t + 80), extra_sub_count = u32at(t + 84);
     size_t p = 0x100;
     uint32_t qd = u32at(t + p), sh = u32at(t + p + 4), sfi = u32at(t + p + 8), soe = u32at(t + p + 12); p += 16;
-    p += (size_t)qd * 12 + (size_t)sh * 8 + (size_t)sh * 12 + (size_t)sfi * 4 + (size_t)soe * 16;
+    p += (size_t)qd * 12;
+    g_ar_n_stream = sh; g_ar_o_s_h2e = p; p += (size_t)sh * 8;
+    g_ar_o_s_entries = p; p += (size_t)sh * 12;
+    g_ar_o_s_fidx = p; p += (size_t)sfi * 4;
+    g_ar_o_s_datas = p; p += (size_t)soe * 16;
     uint32_t n_hash_group = u32at(t + p); g_ar_n_bucket = u32at(t + p + 4); p += 8;
     g_ar_o_bucket = p; p += (size_t)g_ar_n_bucket * 8;
     g_ar_o_hash2path = p; p += (size_t)n_hash_group * 8;
@@ -149,7 +155,8 @@ int arc_has(const char *path) {
     LeaveCriticalSection(&g_ar_lock);
     return r;
 }
-int arc_read(const char *path, uint8_t **out, size_t *n) {
+int arc_read(const char *path, uint8_t **out, size_t *n) { return arc_read_region(path, -1, out, n); }
+int arc_read_region(const char *path, int region, uint8_t **out, size_t *n) {
     *out = NULL; *n = 0;
     if (!ar_ready()) return 0;
     int ok = 0;
@@ -161,8 +168,8 @@ int arc_read(const char *path, uint8_t **out, size_t *n) {
         uint32_t info_idx = u32at(t + g_ar_o_info_index + (size_t)pidx * 8 + 4);
         const uint8_t *fi = t + g_ar_o_info + (size_t)info_idx * 16;
         uint32_t i2d_i = u32at(fi + 8), iflags = u32at(fi + 12);  /* (+0 path index, +4 indice index, +8 info-to-data, +12 flags) */
-        if ((iflags >> 15) & 3) i2d_i += 1;     /* regional / localized: one row per region; 1 = US English (0, Japanese, is empty
-                                                 * for some, e.g. Smashville's stage picture) */
+        if ((iflags >> 15) & 3) i2d_i += region < 0 ? 1 : (uint32_t)region;     /* regional / localized: one row per region (arc_read: 1,
+                                                 * as before; 0 is empty for some, e.g. Smashville's stage picture; arc_read_region: the caller's) */
         const uint8_t *i2d = t + g_ar_o_i2d + (size_t)i2d_i * 12;
         uint32_t fo_i = u32at(i2d), fd_i = u32at(i2d + 4);
         uint64_t folder_offset = u64at(t + g_ar_o_folder_off + (size_t)fo_i * 28);
@@ -176,6 +183,36 @@ int arc_read(const char *path, uint8_t **out, size_t *n) {
         }
         free(raw);
         if (ok) { *out = dst; *n = decomp; } else free(dst);
+    }
+    LeaveCriticalSection(&g_ar_lock);
+    return ok;
+}
+
+/* (2026-12-15) a file of the stream section (music, movies): stored whole, uncompressed, at an absolute offset. StreamEntry
+ * (hash40 | index << 40, flags u32) -> stream_file_indices[index] -> stream_datas[that] {u64 size, u64 offset}
+ * (tools/nro/arc_stream.py). A linear search (about 10 000 entries, once per song). */
+int arc_read_stream(uint64_t h, uint8_t **out, size_t *n) {
+    *out = NULL; *n = 0;
+    if (!ar_ready()) return 0;
+    const uint8_t *t = g_ar_t;
+    int ok = 0;
+    h &= 0xffffffffffULL;
+    for (uint32_t i = 0; i < g_ar_n_stream; i++) {
+        uint64_t q = u64at(t + g_ar_o_s_entries + (size_t)i * 12);
+        if ((q & 0xffffffffffULL) != h) continue;
+        uint32_t idx = (uint32_t)(q >> 40) & 0xffffff;
+        uint32_t fi = u32at(t + g_ar_o_s_fidx + (size_t)idx * 4);
+        uint64_t size = u64at(t + g_ar_o_s_datas + (size_t)fi * 16), off = u64at(t + g_ar_o_s_datas + (size_t)fi * 16 + 8);
+        if (size == 0 || size > (64u << 20)) break;
+        uint8_t *buf = malloc((size_t)size);
+        uint64_t done = 0;
+        while (buf && done < size) {                /* (ReadFile takes at most 4 GB, and the file is read in 8 MB steps) */
+            uint32_t k = size - done > (8u << 20) ? (8u << 20) : (uint32_t)(size - done);
+            if (!ar_read_at(off + done, buf + done, k)) break;
+            done += k;
+        }
+        if (buf && done == size) { *out = buf; *n = (size_t)size; ok = 1; } else free(buf);
+        break;
     }
     LeaveCriticalSection(&g_ar_lock);
     return ok;

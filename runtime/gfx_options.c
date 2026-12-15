@@ -538,7 +538,7 @@ static void ini_migrate_latency(const char *path) {
 static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     (void)once; (void)arg; (void)ctx;
     GfxOptions *o = &g_opt;
-    int written = 0, unknown = 0, low_mem_key = -1;
+    int written = 0, unknown = 0, low_mem_key = -1, light_key = -1;
     memset(o, 0, sizeof *o);
     o->width = 1280; o->height = 720; o->scale = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
     o->shader_load_auto = 1;                                                  /* shader_load = auto when the key is missing (2026-11-02) */
@@ -579,6 +579,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "latency")) g_gfx_latency = !_stricmp(val, "lowest") ? 2 : !_stricmp(val, "low") ? 1 : 0;      /* track L1 (display.c latency_mode) */
         else if (!_stricmp(key, "shader_prepare")) o->shader_prepare = !_stricmp(val, "background") ? 1 : !_stricmp(val, "off") ? 2 : 0;
         else if (!_stricmp(key, "low_memory")) low_mem_key = !_stricmp(val, "on") || !strcmp(val, "1") ? 1 : !_stricmp(val, "off") || !strcmp(val, "0") ? 0 : -1;      /* auto -1 (default) | on | off (2026-12-07) */
+        else if (!_stricmp(key, "light_rooms")) light_key = !_stricmp(val, "on") || !strcmp(val, "1") ? 1 : !_stricmp(val, "off") || !strcmp(val, "0") ? 0 : -1;      /* auto -1 (default) | on | off (2026-12-15) */
         else if (!_stricmp(key, "shader_load")) { o->shader_load_auto = !_stricmp(val, "auto"); o->shader_load = !_stricmp(val, "loading") ? 1 : !_stricmp(val, "background") ? 2 : 0; }
         else if (!_stricmp(key, "stats_overlay")) g_gfx_stats = !_stricmp(val, "on") || !strcmp(val, "1");      /* U1 (menu.cpp, F2) */
         else if (!_stricmp(key, "menu")) g_gfx_menu = !_stricmp(val, "on") || !strcmp(val, "1");      /* U1 (menu.cpp) */
@@ -630,6 +631,16 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         if (o->low_mem && o->shader_load_auto) o->shader_load = 1;
         printf("graphics options: low-memory mode %s (%s; this PC has %d GB of RAM)%s\n", o->low_mem ? "ON" : "off", t && t[0] ? "SSBU_LOW_MEM" : low_mem_key >= 0 ? "graphics.ini low_memory, F1 > Graphics" : "auto: on under 12 GB of RAM, else off",
                o->ram_gb, o->low_mem ? ": no pipeline made ahead, shaders kept in memory only as they are used (~3 GB less)" : "");
+    }
+    {   /* (2026-12-15) the rooms' light mode: auto = on with low-memory mode or 4 CPU threads or fewer */
+        SYSTEM_INFO si; memset(&si, 0, sizeof si); GetSystemInfo(&si);
+        o->cpu_threads = (int)si.dwNumberOfProcessors;
+        const char *t = getenv("SSBU_LIGHT_ROOMS");
+        o->light_rooms_auto = o->low_mem || (o->cpu_threads > 0 && o->cpu_threads <= 4);
+        o->light_rooms = t && t[0] ? atoi(t) != 0 : light_key >= 0 ? light_key : o->light_rooms_auto;
+        printf("rooms: light mode %s (%s; this PC has %d GB of RAM, %d CPU threads)%s\n", o->light_rooms ? "ON" : "off",
+               t && t[0] ? "SSBU_LIGHT_ROOMS" : light_key >= 0 ? "graphics.ini light_rooms, F1 > Graphics" : "auto: on with low-memory mode or 4 CPU threads or fewer",
+               o->ram_gb, o->cpu_threads, o->light_rooms ? ": the giant screen's stream only when opened, 640x360 at 15 fps, no stage lights, the Rocola's cache 100 MB" : "");
     }
     if (o->profile == 1) {       /* the low-end profile wins over the three keys it sets, wherever they stand in the file (values: O1_options.md, session 9) */
         o->scale = GFX_LOW_SCALE; o->aniso = 0; o->present = 0;

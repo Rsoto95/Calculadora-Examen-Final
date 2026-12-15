@@ -29,6 +29,26 @@
 
 extern "C" int menu_shop_open(void);                    /* shop_screen.inc */
 extern "C" int menu_tourney_open(void);                 /* tourney_screen.inc */
+static void tv_screen_open(const char *why);            /* (2026-12-15) tv_screen.inc: the stream on the whole screen */
+static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back);
+static int tv_keys(uint64_t down);
+static float g_tv_vol = 0.8f; static int g_tv_lights = 1;
+static float g_jk_vol = 0.5f;                           /* (2026-12-15) the jukebox's volume (juke_screen.inc; hall_map.txt jkvol=) */
+static int jk_keys(uint64_t down);
+static void jk_open(const char *why);
+/* (2026-12-15, owner: "zoom in y zoom out a las salas para que podas ver todo el panorama"; "para ver bien la pantalla tenes que
+ * estar muy cerca") the map's zoom: level 0 = the whole room, 3 = as before, 6 = closest. R stick click / + / the wheel up: in;
+ * L stick click / - / the wheel down: out (hall_map.txt zoom=) */
+static int g_hm_zoom = 3;
+static void hm_config_save(void);
+static const float k_hm_zoom[7] = {0.0f, 0.65f, 0.8f, 1.0f, 1.3f, 1.7f, 2.2f};      /* (0: fit the room) */
+static double g_hm_zoom_t = -100;                       /* when it last changed (its level shown a moment) */
+static void hm_zoom_step(int d, const char *why) {
+    int z = g_hm_zoom + d; if (z < 0) z = 0; if (z > 6) z = 6;
+    if (z == g_hm_zoom) return;
+    g_hm_zoom = z; g_hm_zoom_t = ImGui::GetTime(); hm_config_save();
+    printf("menu: hall map: zoom %d (%s)\n", z, why); fflush(stdout);
+}   /* (2026-12-15) the stream's volume, the stage's moving lights (hall_map.txt) */
 
 enum { HM_STATIONS = 30, HM_PLACES = 16, HM_SEEN = 128 };
 enum { HM_NONE = 0, HM_SEAT, HM_BENCH, HM_PLACE, HM_PLAYER };
@@ -40,6 +60,7 @@ struct HmRoom {
     struct { char name[16]; int x, y; } pl[HM_PLACES]; int npl;
     int ex, ey;
     struct { int to, x0, y0, x1, y1, dir; } dr[4]; int ndr;      /* (2026-12-14) the doors to the other room: walking into one goes through */
+    int stg[4], big[4], has_stg, has_big;               /* (2026-12-15) the Tournament Room's stage and its giant screen (px: x0 y0 x1 y1) */
 };
 static HmRoom g_hmr[2];
 static int g_hm_room;                                   /* the room this player is in: 0 the Ranked Room, 1 the Tournament Room */
@@ -58,6 +79,12 @@ static ULONGLONG g_hm_tick_t;                          /* hm_tick's last run (a 
 static int g_hm_last_st, g_hm_last_side;                /* the station it sat at (side 1 / 2) or waited at (side 0) */
 static int g_hm_tsit, g_hm_tside;                       /* the Tournament Room's station this player sits at (0 none), its side (1 / 2) */
 static int g_hm_nag_set = -2, g_hm_nag_game = -1;       /* the set (and game) this player was last sent to its station for */
+/* (2026-12-15, owner: "cada vez que se inicie una pelea se tiene que ver la animacion de el avatar caminando hacia la estacion
+ * donde le toca... en torneo") the walk to the set's station by itself: through the Tournament Room's door when in the Ranked
+ * Room, along a path of free tiles, then it sits (the set's screen); a direction or B: the player walks itself */
+static int g_hm_auto_want, g_hm_auto;                   /* the station to walk to (asked / walking now) */
+static int g_hm_apath[1024][2], g_hm_anp, g_hm_ai, g_hm_aroom = -1; static double g_hm_aat, g_hm_auntil;
+static void hm_auto_stop(const char *why);
 static NetTourney g_hm_t; static ULONGLONG g_hm_t_at;
 /* (2026-12-14, owner: "the tournament needs an entrance, now you just appear there") going through a door: the map fades
  * out, the other room fades in with this player walking in through its door; and the map on the whole screen */
@@ -83,7 +110,7 @@ static void hm_config_save(void) {
     char p[MAX_PATH + 64]; hm_dir_file(p, sizeof p, "hall_map.txt", "..\\config\\");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code);
+    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f));
     fclose(f);
 }
 static void hm_config_load(void) {
@@ -97,6 +124,10 @@ static void hm_config_load(void) {
         else if (!strncmp(line, "avatar=", 7)) g_hm_avatar = atoi(line + 7);
         else if (!strncmp(line, "intro=", 6)) g_hm_intro_seen = atoi(line + 6);
         else if (!strncmp(line, "code=", 5)) g_hm_code = (uint32_t)strtoul(line + 5, NULL, 10);
+        else if (!strncmp(line, "tvvol=", 6)) { int v = atoi(line + 6); g_tv_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
+        else if (!strncmp(line, "tvlights=", 9)) g_tv_lights = atoi(line + 9) != 0;
+        else if (!strncmp(line, "jkvol=", 6)) { int v = atoi(line + 6); g_jk_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
+        else if (!strncmp(line, "zoom=", 5)) { int v = atoi(line + 5); g_hm_zoom = v < 0 ? 0 : v > 6 ? 6 : v; }
     }
     fclose(f);
 }
@@ -135,6 +166,8 @@ static int hm_load(int room) {                          /* a room's .map and pic
             snprintf(R.pl[R.npl].name, sizeof R.pl[0].name, "arcade%d", a[0]); R.pl[R.npl].x = a[1]; R.pl[R.npl].y = a[2]; R.npl++;
         }
         else if (sscanf(line, "entry %d %d", &a[0], &a[1]) == 2) { R.ex = a[0]; R.ey = a[1]; }
+        else if (sscanf(line, "stage %d %d %d %d", &a[0], &a[1], &a[2], &a[3]) == 4) { memcpy(R.stg, a, sizeof R.stg); R.has_stg = 1; }
+        else if (sscanf(line, "bigscreen %d %d %d %d", &a[0], &a[1], &a[2], &a[3]) == 4 && a[2] > a[0] && a[3] > a[1]) { memcpy(R.big, a, sizeof R.big); R.has_big = 1; }
         else if (sscanf(line, "door %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6 && R.ndr < 4 && (a[0] == 0 || a[0] == 1) && a[0] != room) {
             R.dr[R.ndr].to = a[0]; R.dr[R.ndr].x0 = a[1]; R.dr[R.ndr].y0 = a[2]; R.dr[R.ndr].x1 = a[3]; R.dr[R.ndr].y1 = a[4]; R.dr[R.ndr].dir = a[5] & 3; R.ndr++;
         }
@@ -165,7 +198,7 @@ static int hm_ready(void) { hm_config_load(); return hm_room_ready(0); }
 static int hm_troom_ready(void) { return hm_ready() && hm_room_ready(1); }
 static const NetTourney *hm_tour(void) {                /* the tournament, read again at most 4 times a second */
     ULONGLONG now = GetTickCount64();
-    if (!g_hm_t_at || now - g_hm_t_at > 250) { net_tourney_peek(&g_hm_t); g_hm_t_at = now; }
+    if (!g_hm_t_at || now - g_hm_t_at > 250) { if (g_hm_room == 1 && g_hm_view == 1) net_tourney_get(&g_hm_t); else net_tourney_peek(&g_hm_t); g_hm_t_at = now; }      /* (in the Tournament Room: asked every second, the giant screen and the stage) */
     return &g_hm_t;
 }
 /* this player's set's station when the Tournament Room is the way to it (0: the old way, the Tournament screen by itself) */
@@ -213,6 +246,8 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "mirror")) return "Make your character";
     if (!strcmp(name, "bracket")) return "TOURNAMENTS: sign up, the bracket";
     if (!strcmp(name, "exit")) return "Back to the Ranked Room";
+    if (!strcmp(name, "stage")) return hm_tour()->tv_sid[0] ? "Watch the STREAM full screen" : "THE STAGE: the stream shows here";
+    if (!strcmp(name, "jukebox")) return "Choose a SONG at the ROCOLA";
     return name;
 }
 static const char *hm_place_title(const char *name) {
@@ -224,6 +259,8 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "mirror")) return "MIRROR";
     if (!strcmp(name, "bracket")) return "TOURNAMENTS";
     if (!strcmp(name, "exit")) return "RANKED ROOM";
+    if (!strcmp(name, "stage")) return "STAGE";
+    if (!strcmp(name, "jukebox")) return "ROCOLA";
     return name;
 }
 static void hm_station_label(const NetHall *h, int n, char *out, size_t sz) {      /* the A of a station's seat or bench */
@@ -316,7 +353,7 @@ static void hm_tstand(const char *why) {               /* up from the Tournament
 static void hm_set_view(int map, const char *why) {
     if (map && !hm_ready()) return;
     g_hm_view = map ? 1 : 0;
-    if (!map) { if (g_hm_tsit) hm_tstand("the list"); if (g_hm_room) g_hm_room = 0, g_hm_x = -1; hm_off_map(); g_hm_full = 0; g_hm_door_to = -1; }
+    if (!map) { hm_auto_stop("the list"); if (g_hm_tsit) hm_tstand("the list"); if (g_hm_room) g_hm_room = 0, g_hm_x = -1; hm_off_map(); g_hm_full = 0; g_hm_door_to = -1; }
     if (map && !g_hm_intro_seen) g_hm_intro = 1;
     hm_config_save();
     printf("menu: hall screen: %s view (%s)\n", map ? "map" : "list", why); fflush(stdout);
@@ -331,7 +368,8 @@ static int hm_go_station(const char *why) {
     g_hm_nag_set = t->set; g_hm_nag_game = t->game;
     if (!g_hall_open) hall_screen_show(1, "this player's tournament set has a station");
     if (g_hm_view != 1) hm_set_view(1, "a tournament station");
-    char m[120]; snprintf(m, sizeof m, g_hm_room == 1 ? "YOUR SET IS READY: walk to station %d (gold) and sit down" : "YOUR SET IS READY: go through the TOURNAMENT ROOM's door (gold), station %d", n);
+    g_hm_auto_want = n;                                 /* (hm_tick: the walk there by itself) */
+    char m[120]; snprintf(m, sizeof m, "YOUR SET IS READY: walking to station %d (a direction or B: walk yourself)", n);
     hs_toast(m, IM_COL32(255, 196, 60, 255));
     printf("menu: hall map: sent to tournament station %d (%s)\n", n, why); fflush(stdout);
     return 1;
@@ -374,6 +412,91 @@ static void hm_tseat_a(int n) {                         /* A at a Tournament Roo
     }
     hs_toast(s ? "This set is about to start: wait for its first game to watch it" : "A free station: when your set is ready the lobby gives you one", IM_COL32(200, 210, 240, 255));
 }
+/* a path of free tiles from (x, y) to the tile of (tx, ty) in this room (px): its tile centres, the last one (tx, ty); 0 none */
+static int hm_path(float x, float y, float tx, float ty) {
+    const int W = g_hm.w, H = g_hm.h, ts = g_hm.ts > 0 ? g_hm.ts : 16;
+    if (W <= 0 || H <= 0 || W > 128 || H > 128) return 0;
+    static short prev[128 * 128]; static int q[128 * 128];
+    int sx = (int)(x / ts), sy = (int)(y / ts), gx = (int)(tx / ts), gy = (int)(ty / ts);
+    if (sx < 0 || sy < 0 || sx >= W || sy >= H || gx < 0 || gy < 0 || gx >= W || gy >= H) return 0;
+    for (int i = 0; i < W * H; i++) prev[i] = -1;
+    int qh = 0, qt = 0, start = sy * W + sx, goal = gy * W + gx, found = 0;
+    prev[start] = (short)start; q[qt++] = start;
+    while (qh < qt) {
+        int c = q[qh++];
+        if (c == goal) { found = 1; break; }
+        int cx = c % W, cy = c / W;
+        static const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        for (int k = 0; k < 4; k++) {
+            int nx = cx + dx[k], ny = cy + dy[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            int ni = ny * W + nx;
+            if (prev[ni] >= 0 || (g_hm.solid[ni] && ni != goal)) continue;
+            prev[ni] = (short)c; q[qt++] = ni;
+        }
+    }
+    if (!found) return 0;
+    int n = 0, c = goal; static int rev[128 * 128];
+    while (c != start && n < 128 * 128) { rev[n++] = c; c = prev[c]; }
+    g_hm_anp = 0;
+    for (int i = n - 1; i >= 0 && g_hm_anp < 1023; i--) { g_hm_apath[g_hm_anp][0] = (rev[i] % W) * ts + ts / 2; g_hm_apath[g_hm_anp][1] = (rev[i] / W) * ts + ts / 2; g_hm_anp++; }
+    if (g_hm_anp > 0) g_hm_anp--;                       /* (the goal's own tile centre: the exact spot instead) */
+    g_hm_apath[g_hm_anp][0] = (int)tx; g_hm_apath[g_hm_anp][1] = (int)ty; g_hm_anp++;
+    g_hm_ai = 0;
+    return g_hm_anp;
+}
+static void hm_auto_stop(const char *why) {
+    if (!g_hm_auto && !g_hm_auto_want) return;
+    printf("menu: hall map: the walk to station %d stopped (%s)\n", g_hm_auto ? g_hm_auto : g_hm_auto_want, why); fflush(stdout);
+    g_hm_auto = g_hm_auto_want = 0; g_hm_anp = 0; g_hm_aroom = -1;
+}
+/* one frame of the walk (1: it moved this player, nothing else moves it this frame) */
+static int hm_auto_step(const NetHall *h, uint64_t b, uint64_t down) {
+    if (g_hm_auto_want) {
+        if (h->state != NET_HP_FREE) { g_hm_auto_want = 0; return 0; }      /* (sat / in line in the Ranked Room: the toast says where) */
+        g_hm_auto = g_hm_auto_want; g_hm_auto_want = 0; g_hm_aroom = -1; g_hm_anp = 0; g_hm_auntil = 0;
+        printf("menu: hall map: walking to tournament station %d by itself\n", g_hm_auto); fflush(stdout);
+    }
+    if (!g_hm_auto) return 0;
+    const int n = g_hm_auto;
+    if (hm_tflow() != n || g_hm_tsit) { hm_auto_stop("the set moved or this player sat"); return 0; }
+    if (down & BIT(B_B)) { hm_auto_stop("B"); return 1; }                  /* (B only stops the walk: not out of the room too) */
+    if (b & (BIT(B_LEFT) | BIT(B_RIGHT) | BIT(B_UP) | BIT(B_DOWN))) { hm_auto_stop("the player walks itself"); return 0; }
+    if (g_hm_aroom != g_hm_room) {                      /* (a path in this room: to the door, or to the seat) */
+        g_hm_aroom = g_hm_room; g_hm_anp = 0;
+        float tx, ty;
+        if (g_hm_room == 1) {
+            const NetTourney *t = hm_tour(); int side = t->side == 1 ? 2 : 1;
+            tx = (float)(side == 2 ? g_hm.st[n].s2x : g_hm.st[n].s1x); ty = (float)(side == 2 ? g_hm.st[n].s2y : g_hm.st[n].s1y);
+        } else {
+            int d = -1; for (int i = 0; i < g_hm.ndr; i++) if (g_hm.dr[i].to == 1) d = i;
+            if (d < 0) { hm_auto_stop("no door to the Tournament Room"); return 0; }
+            tx = (g_hm.dr[d].x0 + g_hm.dr[d].x1) * 0.5f; ty = (g_hm.dr[d].y0 + g_hm.dr[d].y1) * 0.5f;
+        }
+        if (!hm_path(g_hm_x, g_hm_y, tx, ty)) { hm_auto_stop("no path"); return 0; }
+        g_hm_aat = ImGui::GetTime();
+    }
+    if (g_hm_ai >= g_hm_anp) {                          /* (there) */
+        if (g_hm_room == 0) { hm_door_go(1, "walking to the set's station"); return 1; }
+        double now = ImGui::GetTime();
+        if (!g_hm_auntil) { g_hm_auntil = now + 0.35; g_hm_dir = 1; }      /* (a moment facing the station, then down on the chair) */
+        if (now < g_hm_auntil) { hm_send(h, 0); return 1; }
+        g_hm_auto = 0; g_hm_anp = 0; g_hm_aroom = -1;
+        hm_tseat_a(n);
+        return 1;
+    }
+    float dt = ImGui::GetIO().DeltaTime; if (dt > 0.1f) dt = 0.1f; if (dt <= 0) dt = 1.0f / 60;
+    float step = 100.0f * dt;
+    while (step > 0 && g_hm_ai < g_hm_anp) {
+        float dx = g_hm_apath[g_hm_ai][0] - g_hm_x, dy = g_hm_apath[g_hm_ai][1] - g_hm_y, d = sqrtf(dx * dx + dy * dy);
+        if (d > 0.01f) g_hm_dir = fabsf(dx) > fabsf(dy) ? (dx > 0 ? 0 : 2) : (dy < 0 ? 1 : 3);
+        if (d <= step) { g_hm_x = (float)g_hm_apath[g_hm_ai][0]; g_hm_y = (float)g_hm_apath[g_hm_ai][1]; g_hm_ai++; step -= d; }
+        else { g_hm_x += dx / d * step; g_hm_y += dy / d * step; step = 0; }
+    }
+    g_hm_walking = 1;
+    hm_send(h, 0);
+    return 1;
+}
 static int hm_a_not_play(void) { return g_hm_view == 1 && g_hmr[0].ok && (g_hm_room == 1 || g_hm_near.kind == HM_NONE || g_hm_near.kind == HM_PLACE); }
 /* the map's keys: called by hall_screen_tick instead of the list's (after every pop-up, before Y / X / R / L / - / B);
  * the buttons it used are given back (the list's meaning is not theirs then) */
@@ -401,6 +524,8 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
     g_hm_walking = 0; g_hm_tick_t = GetTickCount64();
     uint64_t used = 0;
     hm_door_step();
+    if (down & BIT(B_RS)) { hm_zoom_step(1, "R stick"); used |= BIT(B_RS); }      /* (2026-12-15) the zoom */
+    if (down & BIT(B_LS)) { hm_zoom_step(-1, "L stick"); used |= BIT(B_LS); }
     if (g_hm_door_to >= 0) return down & (BIT(B_A) | BIT(B_B));      /* (going through a door: nothing else) */
     if (ImGui::GetTime() < g_hm_walk_in_until && !sitting) {      /* (just through a door: a few steps in) */
         float dt = ImGui::GetIO().DeltaTime; if (dt > 0.1f) dt = 0.1f;
@@ -410,6 +535,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         g_hm_dir = g_hm_walk_in_dir; g_hm_walking = 1; hm_send(h, 0);
         return down & (BIT(B_A) | BIT(B_B));
     }
+    if (!sitting && hm_auto_step(h, b, down)) { g_hm_near.kind = HM_NONE; g_hm_near.label[0] = 0; return down & (BIT(B_A) | BIT(B_B)); }      /* (2026-12-15) walking to the set's station by itself */
     if (g_hm_tsit && (down & BIT(B_B))) { hm_tstand("B"); return BIT(B_B); }
     if (g_hm_tsit) {                                    /* (seated at its tournament station: A opens the set's screen again) */
         g_hm_near.kind = HM_SEAT; g_hm_near.station = g_hm_tsit; snprintf(g_hm_near.label, sizeof g_hm_near.label, "%s", "Your set: the stage bans");
@@ -496,6 +622,8 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         }
         else if (!strcmp(nm, "bracket")) menu_tourney_open();
         else if (!strcmp(nm, "exit")) hm_door_go(0, "A at the door");
+        else if (!strcmp(nm, "stage")) tv_screen_open("A in front of the stage");      /* (2026-12-15) tv_screen.inc */
+        else if (!strcmp(nm, "jukebox")) jk_open("A at the jukebox");      /* (2026-12-15) juke_screen.inc */
         else if (!strcmp(nm, "replays")) {
             if (h->state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "the map's replays"); }
             else hs_toast("Leave your station or line first (B), then the replays", IM_COL32(255, 200, 90, 255));
@@ -553,7 +681,9 @@ static void hm_cz_step(int row, int dir) {
 }
 /* the look picker and the first-time explanation: their own keys (1 = taken) */
 static int hm_popup_keys(const NetHall *h, uint64_t down) {
+    if (jk_keys(down)) return 1;                        /* (2026-12-15) the jukebox (juke_screen.inc; J opens it) */
     if (lr_keys(h, down)) return 1;                     /* (2026-12-15) the Ranking screen */
+    if (tv_keys(down)) return 1;                        /* (2026-12-15) the stream on the whole screen (tv_screen.inc) */
     if (g_hm_intro) {
         if (down & (BIT(B_A) | BIT(B_B) | BIT(B_PLUS))) { g_hm_intro = 0; g_hm_intro_seen = 1; hm_config_save(); }
         return 1;
@@ -617,6 +747,19 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     if (h.state == NET_HP_FREE) hm_send(&h, 0);         /* (still there for the others while a pop-up covers the map: at least once a second) */
     const float vw = v1.x - v0.x, vh = v1.y - v0.y;
     float z = floorf(vh / (16.0f * 20.0f) * 2.0f) * 0.5f; if (z < 1.5f) z = 1.5f;      /* (about 20 tiles high, in half steps: most of the room) */
+    {   /* (2026-12-15) the player's zoom: level 0 the whole room in view, the others a share of the usual size (quarter steps) */
+        float fit = lw > 0 && lh > 0 ? fminf(vw / (float)lw, vh / (float)lh) : z;
+        float zz = g_hm_zoom <= 0 ? fit : floorf(z * k_hm_zoom[g_hm_zoom] * 4.0f + 0.5f) * 0.25f;
+        if (zz < fit) zz = fit;                         /* (smaller than the whole room: nothing more to see) */
+        if (zz < 0.25f) zz = 0.25f;
+        z = zz;
+        ImGuiIO &io_ = ImGui::GetIO(); ImVec2 mp_ = io_.MousePos;      /* the wheel over the map */
+        if (io_.MouseWheel != 0.0f && !g_lr_open && !g_tv_open && !g_jk_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
+        if (!g_menu_kb_typing() && !g_lr_open && !g_tv_open && !g_jk_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
+            if (ImGui::IsKeyPressed(ImGuiKey_Equal, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, true)) hm_zoom_step(1, "+");
+            if (ImGui::IsKeyPressed(ImGuiKey_Minus, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, true)) hm_zoom_step(-1, "-");
+        }
+    }
     const float mw = (float)lw * z, mh = (float)lh * z;
     /* this player's place this frame: its seat / bench when the lobby says so, else where it walks */
     static HmEnt ents[NET_HALL_MEMBERS]; int nents = 0;
@@ -682,6 +825,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     auto S = [&](float x, float y) { return ImVec2(o.x + x * z, o.y + y * z); };
     dl->PushClipRect(v0, v1, true);
     dl->AddImage((ImTextureID)(intptr_t)lo, o, ImVec2(o.x + mw, o.y + mh));
+    if (room == 1) hm_stage_draw(dl, f, F, o, z, H, meX, meY, 1);      /* (2026-12-15) the giant screen and the stage's lights, under the players */
     /* the stations' state over their TVs: the number on a pill (red: a battle, amber: about to play, blue: one waiting) */
     const int my_t = room == 1 ? hm_tflow() : 0;
     for (int n = 1; n <= HM_STATIONS; n++) {
@@ -726,6 +870,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         else hm_sprite(dl, ct, cw, ch, e.av, e.dir, e.walk, e.walk ? fr_walk : fr_idle, feet, z, 32, IM_COL32(255, 255, 255, 255), e.code);
     }
     if (hi) dl->AddImage((ImTextureID)(intptr_t)hi, o, ImVec2(o.x + mw, o.y + mh));
+    if (room == 1) hm_stage_draw(dl, f, F, o, z, H, meX, meY, 0);      /* (the beams, EN VIVO, the VS and the score: over them) */
     /* the places' names */
     {   float ax = 0; int an = 0, ay = 0;               /* (2026-12-15) the arcade machines: one name under all of them */
         for (int i = 0; i < g_hm.npl; i++) if (!strncmp(g_hm.pl[i].name, "arcade", 6)) { ax += (float)g_hm.pl[i].x; ay = g_hm.pl[i].y; an++; }
@@ -817,6 +962,35 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddText(f, fs, ImVec2(b0.x + fs * 0.7f, (b0.y + b1.y) * 0.5f - fs * 0.5f), IM_COL32(235, 238, 248, 255), ft);
         if (over && !g_lr_open && ImGui::IsMouseClicked(0)) { g_hm_full = !g_hm_full; printf("menu: hall map: full screen %s (click)\n", g_hm_full ? "on" : "off"); fflush(stdout); }
     }
+    /* (2026-12-15) the zoom, under it: - and + (clicked, or the stick clicks / the wheel / the keyboard's - +), its level as dots */
+    {   float zs = H * 0.019f, y0 = v0.y + H * 0.02f * 2.6f, bw = zs * 1.9f;
+        const char *lab = "ZOOM"; float lw_ = hs_w(f, zs, lab), dots = 7 * zs * 0.55f;
+        float x1 = v1.x - H * 0.012f, x0 = x1 - (lw_ + bw * 2 + dots + zs * 2.4f);
+        ImVec2 p0(x0, y0), p1(x1, y0 + zs * 1.7f);
+        dl->AddRectFilled(p0, p1, IM_COL32(15, 12, 30, 215), zs * 0.8f);
+        dl->AddText(f, zs, ImVec2(x0 + zs * 0.6f, y0 + zs * 0.35f), IM_COL32(200, 200, 230, 255), lab);
+        ImVec2 mp = ImGui::GetIO().MousePos;
+        float bx = x0 + zs * 0.6f + lw_ + zs * 0.5f;
+        for (int k = 0; k < 2; k++) {                   /* (-, then the dots, then +) */
+            ImVec2 b0(bx, y0 + zs * 0.15f), b1(bx + bw, y0 + zs * 1.55f);
+            int over = mp.x >= b0.x && mp.x <= b1.x && mp.y >= b0.y && mp.y <= b1.y;
+            dl->AddRectFilled(b0, b1, over ? IM_COL32(120, 70, 215, 240) : IM_COL32(40, 34, 70, 240), zs * 0.4f);
+            const char *t = k ? "+" : "-";
+            dl->AddText(f, zs * 1.1f, ImVec2((b0.x + b1.x - hs_w(f, zs * 1.1f, t)) * 0.5f, y0 + zs * 0.25f), IM_COL32(255, 255, 255, 255), t);
+            if (over && !g_lr_open && !g_tv_open && ImGui::IsMouseClicked(0)) hm_zoom_step(k ? 1 : -1, "a click");
+            bx = b1.x + zs * 0.4f;
+            if (!k) {
+                for (int i = 0; i < 7; i++) dl->AddCircleFilled(ImVec2(bx + zs * 0.25f + i * zs * 0.55f, y0 + zs * 0.85f), zs * (i == g_hm_zoom ? 0.24f : 0.14f), i == g_hm_zoom ? gold : IM_COL32(150, 150, 190, 200), 10);
+                bx += dots + zs * 0.3f;
+            }
+        }
+        if (ImGui::GetTime() - g_hm_zoom_t < 2.5) {      /* (just changed: how, under it) */
+            const char *h_ = g_hm_zoom == 0 ? "The whole room.  Zoom: R stick click in, L stick click out (or the wheel, + -)" : "Zoom: R stick click in, L stick click out (or the wheel, + -)";
+            float hs_ = zs * 0.85f; ImVec2 q(x1 - hs_w(f, hs_, h_) - zs * 0.6f, p1.y + zs * 0.3f);
+            dl->AddRectFilled(ImVec2(q.x - zs * 0.4f, q.y - zs * 0.15f), ImVec2(x1, q.y + hs_ * 1.25f), IM_COL32(10, 8, 20, 200), zs * 0.4f);
+            dl->AddText(f, hs_, q, IM_COL32(220, 220, 240, 255), h_);
+        }
+    }
     /* the frame, the room's name, and what A does now (or how to walk) */
     dl->AddRect(v0, v1, room ? IM_COL32(230, 90, 170, 255) : IM_COL32(110, 96, 200, 255), H * 0.01f, 0, H * 0.003f);
     {   const char *rn = room ? "TOURNAMENT ROOM" : "RANKED ROOM"; float rs = H * 0.022f;
@@ -825,8 +999,10 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         char what[120];
         if (h.from) what[0] = 0;
         else if (g_hm_near.kind != HM_NONE) snprintf(what, sizeof what, "%s", g_hm_near.label);
+        else if (g_hm_auto) snprintf(what, sizeof what, "Walking to your set's station %d...  (a direction or B: walk yourself)", g_hm_auto);
         else if (g_hm_tsit) snprintf(what, sizeof what, "%s", "A on the station: your set's screen. B: stand up");
         else if (h.state != NET_HP_FREE) snprintf(what, sizeof what, "%s", h.state == NET_HP_QUEUED ? "B: leave the line to walk again" : "B: stand up to walk again");
+        else if (room == 1 && my_t && hm_tour()->onst_tid && hm_tour()->onst_station == my_t) snprintf(what, sizeof what, "%s", "Your set is ON THE STAGE: walk up to the stage's desk (gold) and sit down");
         else if (room == 1 && my_t) snprintf(what, sizeof what, "Your set: walk to station %d (gold) and sit down", my_t);
         else snprintf(what, sizeof what, "%s", room ? "Walk to a station, the board or the door (B: back)" : "Walk to a stool, a bench, a player or a place");
         if (what[0]) {

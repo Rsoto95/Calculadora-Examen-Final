@@ -895,13 +895,18 @@ class Shop:
         """(2026-12-10, owner: "Kaine me ayuda a stremear ... deberia de tener acceso a stremear") "cap 1" for a player on
         streamers.txt (the shop folder on the server: one ladder name a line, # comments; the owner edits it, read when it
         changes): that player's game lets OBS and the like capture it (display.c capture guard)"""
+        row = self.db.execute("SELECT name FROM players WHERE id = ?", (acc,)).fetchone()
+        return ["cap 1"] if row and self.is_streamer(row[0]) else []
+
+    def streamers(self):
+        """the names on streamers.txt (casefolded), read again when the file changes"""
         if not self.dir:
-            return []
+            return set()
         p = os.path.join(self.dir, "streamers.txt")
         try:
             mt = os.path.getmtime(p)
         except OSError:
-            return []
+            return set()
         if getattr(self, "_streamers_mt", None) != mt:
             try:
                 with open(p, encoding="utf-8") as f:
@@ -909,8 +914,11 @@ class Shop:
             except OSError:
                 self._streamers = set()
             self._streamers_mt = mt
-        row = self.db.execute("SELECT name FROM players WHERE id = ?", (acc,)).fetchone()
-        return ["cap 1"] if row and row[0] and row[0].casefold() in self._streamers else []
+        return self._streamers
+
+    def is_streamer(self, name):
+        """(2026-12-15) name is on streamers.txt: its stream shows on the Tournament Room's giant screen"""
+        return bool(name) and str(name).casefold() in self.streamers()
 
     def invite_lines(self, acc):
         """ivp <can 0/1> <games> <need> <age> <need> <days> <need>|<why not>; ivl <state> <expires> <link>|<guest> (state 0 waiting,

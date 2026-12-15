@@ -226,6 +226,12 @@ try:                         # (2026-12-04) live.py, the same way: the players' 
     _spec.loader.exec_module(live_mod)
 except (ImportError, OSError):
     live_mod = None
+try:                         # (2026-12-15) juke.py, the same way: the Ranked Room's jukebox
+    _spec = importlib.util.spec_from_file_location("juke", os.path.join(os.path.dirname(os.path.abspath(__file__)), "juke.py"))
+    juke_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(juke_mod)
+except (ImportError, OSError):
+    juke_mod = None
 try:                         # (2026-12-10) shop.py, the same way: SotoCoins, the skin shop, moneymatches
     _spec = importlib.util.spec_from_file_location("shop", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shop.py"))
     shop_mod = importlib.util.module_from_spec(_spec)
@@ -240,7 +246,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.8"
+LOBBY_VERSION = "3.9"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -298,12 +304,26 @@ HALL_POS, HALL_WALK = 54, 55
 # player of that session as ARC_IN + the body. Nothing of any game passes here: each player has its own files.
 ARC, ARC_STATE, ARC_IN, ARC_GO = 56, 57, 58, 59
 ARC_CABS, ARC_EVERY = 4, 3.0
+# 3.9 (2026-12-15, owner: "una rockola que podas elegir la cancion de los ranked rooms", "rolas en cola y saber quien puso la
+# rola"; "each one of the persons can upload their songs"): the Ranked Room's jukebox. JUKE game -> lobby and JUKE_STATE
+# lobby -> the room's games with the map: see juke.py. The club's songs: POST /api/juke/up (an MP3 from a game in the lobby),
+# GET /juke.tsv, GET /juke/<n>.mp3 (--juke-dir, default juke beside --ladder-db; --juke-add / --juke-del on the command line).
+JUKE, JUKE_STATE = 60, 61
 # 3.6 (2026-12-14, owner: "the tournaments in a room of their own with about 15 setups; when your set comes it gives you a
 # station, you go and sit there, and sitting opens the stage bans and all the rest"): every set being played (a bracket's,
 # an arena's) gets one of T_STATIONS stations of the Tournament Room while it is on, the lowest free one; with more sets
 # than stations the rest get none (0: the game shows the Tournament screen as before). TOURNEY_STATE "stn <n>" (this
 # player's set), TOURNEY_DOC "K <set> <n>". Kept in memory only (a restart gives them again, in the same order).
 T_STATIONS = 15
+# 3.8 (2026-12-15, owner: "una tarima con el set up del stream, los dos jugadores jugando, luces ... el stream seria una
+# pantalla gigante"): station T_STAGE_STATION is the STAGE of the Tournament Room, under its giant screen. The set put on the
+# stage (TOURNEY op 24 T_ON_STAGE: set u16 + on u8; the organizer, a mod or a streamer of streamers.txt; tournament.py
+# put_on_stage) is given it when it starts (a set already playing elsewhere keeps its station until it is over). Every
+# TOURNEY_STATE then has "tv <stream id> <name>" while a listed streamer is live on this server (live.tv_pick; the game plays
+# /hls/<stream id>/index.m3u8 on the giant screen) and "onst <tournament> <set> <station> <score A> <score B> <A>|<B>"
+# while a set is on the stage.
+T_STAGE_STATION = T_STATIONS + 1
+TV_EVERY = 2.0                      # s: the tv line is worked out again at most this often
 WALK_EVERY, WALK_FULL, WALK_GONE, WALK_GAP, WALK_MOST_XY, WALK_PER_PACKET = 0.1, 2.0, 5.0, 0.04, 8192, 90
 HALL_ROSTER, HALL_ROSTER_PAGE = 46, 30      # 2.5 (2026-12-05, owner: "every connected player, with their medal and rating, with a scrollbar")           # 2.1 (2026-12-04): the open halls, for the Custom Room page's "Join a room"
 HALL_LINE_MOST = 2                           # 2.2: players in one station's line (seats 2 .. 7 of its matches); (2026-12-08, owner: at most 4 per station) was 6
@@ -341,7 +361,7 @@ ARENA_TURN_FOR, ARENA_PLAY_FOR, ARENA_WATCH_FOR, ARENA_LIST = 120.0, 900.0, 3.0,
 TOURNEY, TOURNEY_STATE, TOURNEY_DOC = 29, 30, 31   # 1.7 tournaments (tournament.py; 26 is the games' own RB_DIRECT, net_relay.c)
 (T_LOOK, T_SIGNUP, T_WITHDRAW, T_CREATE, T_START, T_CANCEL, T_SEEDMODE, T_MOVE, T_DQ, T_RESULT, T_STAGE, T_READY,
  T_UNREADY, T_CHECKIN, T_OPEN_CHECKIN, T_LADDER_JOIN, T_LADDER_LEAVE,
- T_DECIDE, T_PROBLEM, T_HOLD, T_WATCH, T_CUT, T_MOD, T_LEAVE_SET) = range(24)       # 2.6 (2026-12-05): the organizer decides a game (sid u16, side i8: -1 again) / holds a set (sid u16); a player reports a problem (reason u8)
+ T_DECIDE, T_PROBLEM, T_HOLD, T_WATCH, T_CUT, T_MOD, T_LEAVE_SET, T_ON_STAGE) = range(25)       # 2.6 (2026-12-05): the organizer decides a game (sid u16, side i8: -1 again) / holds a set (sid u16); a player reports a problem (reason u8)
 # 2.7 (2026-12-05, owner: "pick a set in the bracket and watch it, as in the Ranked rooms"): T_WATCH (set u16; 0xFFFF stops)
 # any player of the tournament's build watches that set from its next game on (see t_watch_set)
 T_PLAY_FOR = 9 * 60.0            # 2.6: s a game is "playing" with no result from either game (7:00 + 2 min): it is played again
@@ -562,6 +582,7 @@ class Hall:
         self.roster_at = 0.0
         self.walk_dirty = set()   # 3.6: members whose walker changed since the last HALL_WALK
         self.arc = {}             # 3.8: machine -> {"state", "p1", "p2", "hash", "title", "file", "session"} (a free machine is absent)
+        self.juke = None          # 3.9: its jukebox (juke.Juke), made when someone with the map is in it
         self.arc_at = 0.0
         self.walk_full_at = 0.0
 
@@ -973,6 +994,13 @@ class TourneyMixin:
         for k in [k for k in self.t_station_of if k not in keep]:
             del self.t_station_of[k]
         used = set(self.t_station_of.values())
+        for k in live:                                  # 3.8: the set on the stage takes the stage when it is free
+            t = self.tourneys.get(k[0])
+            if t is not None and t.on_stage() == k[1] and self.t_station_of.get(k) != T_STAGE_STATION and T_STAGE_STATION not in used \
+                    and (k not in self.t_station_of or t.view[k[1]]["state"] == "ready"):
+                used.discard(self.t_station_of.get(k))
+                self.t_station_of[k] = T_STAGE_STATION
+                used.add(T_STAGE_STATION)
         for k in live:
             if k not in self.t_station_of:
                 n = next((n for n in range(1, T_STATIONS + 1) if n not in used), 0)
@@ -1224,6 +1252,12 @@ class TourneyMixin:
             else:
                 t.hold(sid)
             self.say("tournament %d: set %d: the mod %s %s" % (t.id, sid, c.ladder_why, "held it" if op == T_HOLD else "ordered a replay" if w < 0 else "gave the game to side %d" % w))
+        elif op == T_ON_STAGE:                          # 3.8: put a set on the stage (or take it off)
+            sid, on = struct.unpack_from(">HB", args, 0)
+            if not (org or t.is_staff(pid) or (self.shop is not None and self.shop.is_streamer(c.ladder_why))):
+                return "only the organizer, a mod or a streamer can choose the set on the stage"
+            t.put_on_stage(sid, bool(on))
+            self.say("tournament %d: set %d %s by %s" % (t.id, sid, "put on the stage" if on else "taken off the stage", c.ladder_why))
         elif op == T_MOD:
             if not org:
                 return "only the organizer (%s) can do that" % t.rules.get("organizer_name", "?")
@@ -1316,6 +1350,38 @@ class TourneyMixin:
                 self.t_send(x, now)
         for x in self.t_watchers(t, w[1]):
             self.t_send(x, now)
+
+    def tv_now(self):
+        """3.8: (stream id, name) on the giant screen now, or None (worked out at most every TV_EVERY s)"""
+        now = time.monotonic()
+        if now - getattr(self, "_tv_at", -1e9) < TV_EVERY:
+            return self._tv
+        self._tv_at, self._tv = now, None
+        if self.live is None or self.shop is None or self.ladder is None or live_mod is None:
+            return None
+        try:
+            own, yt, since = self.live.snapshot()
+            self._tv = live_mod.tv_pick(live_mod.accounts_live(self.ladder.path, own, {}), since, self.shop.is_streamer)
+        except Exception as e:          # (never stops the lobby)
+            self.say("tv: %r" % (e,))
+        if self._tv != getattr(self, "_tv_said", None):
+            self.say("tv: the giant screen shows %s" % ("%s (%s)" % (self._tv[1], self._tv[0]) if self._tv else "nothing"))
+            self._tv_said = self._tv
+        return self._tv
+
+    def tv_lines(self, ts):
+        out = []
+        tv = self.tv_now()
+        if tv:
+            out.append("tv %s %s" % (tv[0], tv[1]))
+        for t in ts:
+            sid = t.on_stage() if t.state == "running" else None
+            if sid is None or not 0 <= sid < len(t.view) or t.view[sid]["state"] not in ("waiting", "ready", "playing"):
+                continue
+            sc = t.score(sid)
+            out.append("onst %d %d %d %d %d %s|%s" % (t.id, sid, self.t_station(t, sid), sc[0], sc[1], t.side_name(sid, 0), t.side_name(sid, 1)))
+            break
+        return out
 
     def t_watch_line(self, c):
         """"wt <tournament> <set> <key hex> <go 0/1> <game> <on 0/1> <seat> <A> vs <B>" while c watches a set being played
@@ -1499,6 +1565,10 @@ class TourneyMixin:
             out.append("an %d %d %d %s %d %s %s" % (ad["id"], tt.id if tt else 0, ad.get("when") or 0, ad["style"],
                                                     1 if tt is not None and pid and tt.find(pid) >= 0 else 0, ad.get("art") or "-",
                                                     "\x1f".join([ad["title"], ad.get("sub") or ""] + list(ad.get("chips") or []))))
+        out += self.tv_lines(ts)                        # 3.8: the giant screen and the stage
+        if focus is not None and pid and (pid == focus.organizer or focus.is_staff(pid)
+                                          or (self.shop is not None and self.shop.is_streamer(c.ladder_why))):
+            out.append("stg 1")                         # 3.8: this player may choose the set on the stage (the bracket's X)
         if focus is not None:
             out.append("f %d %d %d" % (focus.id, focus.version, (len(self.t_doc(focus)) + T_CHUNK - 1) // T_CHUNK))
         # 2.6: "rv <tournament> <set> <in review 0/1> <A> vs <B>: <the set's last line>" for the tournaments this player organizes
@@ -2243,6 +2313,8 @@ class TourneyMixin:
             t.hold(int(a["set"]))
         elif action == "feature":
             t.feature(int(a["set"]), str(a.get("code", "")))
+        elif action == "stage":                           # 3.8 (2026-12-15): the set played on the Tournament Room's stage
+            t.put_on_stage(int(a["set"]), bool(int(a.get("on", 1))))
         else:
             raise tournament_mod.Error("unknown action")
         self.t_changed(t, now)
@@ -2257,6 +2329,8 @@ class Lobby(TourneyMixin):
         # (2026-12-08, owner) the main menu's banners (tournament.py Announcements; "an" lines of TOURNEY_STATE)
         self.ads = tournament_mod.Announcements(ladder.db) if self.tourneys is not None else None
         self.media_dir = ""           # (2026-12-08) pictures the game fetches at launch (main: --media-dir)
+        self.juke_lib = None          # 3.9: the jukebox's club songs (juke.Library; main: --juke-dir)
+        self.juke_games = juke_mod.load_game_songs() if juke_mod is not None else {}
         self.icons_dir = ""           # (2026-11-03) the tournament pages' fighter icons (main: --icons-dir)
         self.tourney_admins = {x.lower() for x in tourney_admins} if tourney_admins else None   # (None: any account may organize)
         self.tourney_admin_ids = set()                # (2026-12-05) their account ids: resolve_tadmins
@@ -2524,6 +2598,8 @@ class Lobby(TourneyMixin):
             self.on_hall_pos(c, p, now)                 # 3.6
         elif kind == ARC and self.halls_on and len(p) >= 126 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_arc(c, p, now)                      # 3.8
+        elif kind == JUKE and self.halls_on and len(p) >= 82 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_juke(c, p, now)                     # 3.9
         elif kind == ARC_IN and self.halls_on and 16 <= len(p) <= 12 + 96 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_arc_in(c, p)                        # 3.8
         elif kind == DATA and len(p) >= 16:
@@ -3776,6 +3852,93 @@ class Lobby(TourneyMixin):
         if changed:
             self.arc_send(h, now)
 
+    # ---- 3.9 (2026-12-15): the Ranked Room's jukebox (juke.py)
+    def juke_present(self, h):
+        """the members who hear it: not playing a match, not in the Tournament Room"""
+        playing = {x for st in h.stations.values() if st.playing for x in st.players}
+        return [x for x in h.members if x.walk_ok and x not in playing and not (x.walk is not None and x.walk[2] & 0x08)]
+
+    def juke_admin(self, c):
+        return c.ladder_id is not None and self.tourney_admins is not None and self.is_tadmin(c.ladder_id)
+
+    def on_juke(self, c, p, now):
+        h = c.hall
+        if h is None or juke_mod is None:
+            return
+        j = self.juke_of(h)
+        op, kind, sid = struct.unpack_from(">BBQ", p, 12)
+        title = p[22:82].split(b"\0")[0].decode("utf-8", "replace")
+        present = self.juke_present(h)
+        if op == 1:
+            why = j.queue_song(c, shown_name(c), kind, sid, title, now)
+            self.say("hall %s: jukebox: %s asks for %s %x%s" % (h.code, c.name, "club song" if kind else "Smash song", sid, " (%s)" % why if why else ""))
+        elif op == 2:
+            if j.unqueue(c):
+                self.say("hall %s: jukebox: %s took its song out of the queue" % (h.code, c.name))
+        elif op == 3:
+            r = j.vote(c, self.juke_admin(c), present, now)
+            if r:
+                self.say("hall %s: jukebox: %s %s" % (h.code, c.name, "skipped the song" if r == "skipped" else "votes to skip"))
+        elif op == 5 and self.juke_admin(c) and j.now is not None and j.now["kind"] == 1 and self.juke_lib is not None:
+            n = j.now["id"]
+            if self.juke_lib.delete(n):
+                self.say("hall %s: jukebox: %s took club song %d out of the library" % (h.code, c.name, n))
+            j.drop_rows(lambda r: not (r["kind"] == 1 and r["id"] == n))
+            j.next(now)
+        if op != 4:
+            j.dirty = True
+        self.juke_send(h, now, only=None if op != 4 else c)
+
+    def juke_of(self, h):
+        """the room's jukebox; (2026-12-15, owner: "si queres poner rola cuesta 1 soto coin") a song in the queue costs
+        juke.SONG_COINS, back when it leaves the queue without playing"""
+        if h.juke is None:
+            h.juke = juke_mod.Juke(self.juke_games, self.juke_lib)
+            h.juke.pay, h.juke.refund = self.juke_pay, self.juke_refund
+        return h.juke
+
+    def juke_pay(self, c):
+        sh = self.shop
+        if sh is None or c.ladder_id is None:
+            return "free"
+        acc = c.ladder_id
+        if sh.balance(acc) - sh.held(acc) < juke_mod.SONG_COINS:
+            return None
+        ref = os.urandom(8).hex()
+        sh.move(acc, -juke_mod.SONG_COINS, "juke", ref, "rocola")
+        sh.db.commit()
+        return ref
+
+    def juke_refund(self, c, ref):
+        sh = self.shop
+        if sh is None or ref == "free" or c.ladder_id is None:
+            return
+        sh.move(c.ladder_id, juke_mod.SONG_COINS, "juke_back", ref, "rocola: no sono")
+        sh.db.commit()
+
+    def juke_send(self, h, now, only=None):
+        j = h.juke
+        if j is None:
+            return
+        present = self.juke_present(h)
+        for x in ([only] if only is not None else h.members):
+            if x.walk_ok:
+                self.send(hdr(JUKE_STATE) + j.state_for(x, self.juke_admin(x), present, now), x.at)
+
+    def juke_sweep(self, h, now):
+        if juke_mod is None or not self.halls_on:
+            return
+        present = self.juke_present(h)
+        if h.juke is None:
+            if not present:
+                return
+        j = self.juke_of(h)
+        for r in list(j.queue):                         # (a player who left the room: its song goes too)
+            if r["who"] not in h.members:
+                j.drop_member(r["who"])
+        if j.tick(present, now):
+            self.juke_send(h, now)
+
     def on_arc_in(self, c, p):
         h = c.hall
         if h is None or len(p) < 16:
@@ -4108,6 +4271,7 @@ class Lobby(TourneyMixin):
                 del h.arc[cab]
             if h.members and (gone or now - h.arc_at > ARC_EVERY):
                 self.arc_send(h, now)
+            self.juke_sweep(h, now)                      # 3.9
             if h.members and (h.roster_dirty or now - h.roster_at > 10.0) and now - h.roster_at >= 1.0:
                 self.hall_roster_send(h, now)            # 2.5: the whole hall with ranks (changes at most once a second; every 10 s anyway)
             for st in list(h.stations.values()):       # 2.5: both ready for HALL_GO_AFTER s: the games are told, the pair is made
@@ -5502,7 +5666,7 @@ function card(s, t, org) {
       ["ready", "playing", "done", "forfeit"].includes(s.state)) {
     tools = "<div class=org><button class=small data-set=" + s.id + " data-w=0>Ganó " + esc(s.players[0]) + "</button><button class=small data-set=" + s.id +
             " data-w=1>Ganó " + esc(s.players[1]) + "</button>" + (s.state === "done" ? "<button class=small data-set=" + s.id + " data-w=-1>Jugar de nuevo</button>" : "") +
-            (s.state !== "done" && s.state !== "forfeit" ? "<button class=small data-feat=" + s.id + ">" + (s.featured ? "Quitar del stream" : "En stream") + "</button>" : "") + "</div>";
+            (s.state !== "done" && s.state !== "forfeit" ? "<button class=small data-feat=" + s.id + ">" + (s.featured === "STAGE" ? "Quitar de la tarima" : "A la tarima (stream)") + "</button>" : "") + "</div>";
   }
   const staff = org || !!(window.ME && (t.mods || []).some(m => m.toLowerCase() === window.ME.toLowerCase()));      // 2.9: the mods too
   if (staff && t.state === "running" && (s.flag || /^game cut/.test(s.review || ""))) {      // 2.6: a dispute / a problem / held / (2.9) a cut game: the staff decides the game
@@ -5730,9 +5894,7 @@ function wire(t) {
   document.querySelectorAll("[data-hold]").forEach(b => b.onclick = () => act("hold", {set: +b.dataset.hold}));
   document.querySelectorAll("[data-feat]").forEach(b => b.onclick = () => {
     const s = t.sets.find(x => x.id === +b.dataset.feat);
-    if (s.featured) { act("feature", {set: s.id, code: ""}); return; }
-    const code = prompt("Código de la Battle Arena donde se juega este set (5 letras, lo ves en el juego al crear la arena):");
-    if (code) act("feature", {set: s.id, code});
+    act("stage", {set: s.id, on: s.featured === "STAGE" ? 0 : 1});      // 3.8: the set on the Tournament Room's stage
   });
 }
 async function load() {
@@ -5971,6 +6133,37 @@ def start_status_server(lobby, bind, port, started):
             self.head(code, body, "application/json")
             self.wfile.write(body)
 
+        def juke_upload(self, bucket, hex_title):
+            """3.9: POST /api/juke/up/<the title's UTF-8 in hex> (the MP3; a plain path: the Linux game sends it with curl):
+            from the address of a game in the lobby with an account. 200 {"id": n} (the same file again: its number),
+            400 {"error"}, 403"""
+            lib = lobby.juke_lib
+            if lib is None or self.limited(bucket):
+                if lib is None:
+                    self.head(404, b"{}", "application/json")
+                    self.wfile.write(b"{}")
+                return
+            ip, code, out = self.caller(), 400, {"error": "a malformed request"}
+            try:
+                n = int(self.headers.get("Content-Length") or -1)
+                if n <= 0 or n > juke_mod.UP_MOST:
+                    raise ValueError("size")
+                title = chat_tidy(bytes.fromhex(hex_title[:240]).decode("utf-8", "replace") if len(hex_title) % 2 == 0 else "")
+                blob = self.rfile.read(n)
+                who = [x for at, x in list(lobby.by_at.items()) if at[0] == ip and x.ladder_id is not None]
+                if ip is not None and not who:
+                    code, out = 403, {"error": "not a game in the lobby"}
+                else:
+                    x = who[0] if who else None
+                    num, why = lib.add(blob, title, shown_name(x) if x else "the club", x.ladder_id.hex() if x else "", chat_filter)
+                    code, out = (200, {"id": num}) if num else (400, {"error": why})
+                    lobby.say("jukebox: %s sent a song (%d bytes, \"%s\"): %s" % (x.name if x else "the server", n, title, "number %d" % num if num else why))
+            except Exception:                          # noqa: BLE001 (a busy lobby, a cut upload: refused, never a crash)
+                pass
+            body = json.dumps(out).encode()
+            self.head(code, body, "application/json")
+            self.wfile.write(body)
+
         def replay_suspect(self, bucket, rid):
             """(2026-12-06) POST /api/replay/<id>/suspect: a game (in the lobby) played this replay and its checksums differed
             from the fight's: marked POSSIBLY CORRUPTED in the list. 200 {"ok"}, 404 no such replay, 403 not a lobby member"""
@@ -6114,6 +6307,13 @@ def start_status_server(lobby, bind, port, started):
                         return 404, b"not here (yet)", "text/plain"
             if path == "/shop.json" and getattr(lobby, "shop", None) is not None:
                 return 200, json.dumps(shop_week_json(lobby.shop_dir, ld.path)).encode(), "application/json"
+            if path == "/juke.tsv" and lobby.juke_lib is not None:      # 3.9: the jukebox's club songs
+                return 200, lobby.juke_lib.tsv(), "text/plain; charset=utf-8"
+            if path.startswith("/juke/") and path.endswith(".mp3") and lobby.juke_lib is not None and path[6:-4].isdigit():
+                data = lobby.juke_lib.file(int(path[6:-4]))
+                if data is not None:
+                    return 200, data, "audio/mpeg"
+                return 404, b"no such song", "text/plain"
             if path == "/media.json" and lobby.media_dir:      # (2026-12-08) the game's pictures kept on the server (the owner's logo)
                 return 200, json.dumps(media_list(lobby.media_dir)).encode(), "application/json"
             if path.startswith("/media/") and lobby.media_dir:
@@ -6241,6 +6441,9 @@ def start_status_server(lobby, bind, port, started):
                 return
             if path.startswith("/api/shop/up/"):               # 3.5: a skin's file from the game of a player who owns it
                 self.shop_upload(replay_limit, path[len("/api/shop/up/"):])
+                return
+            if path == "/api/juke/up" or path.startswith("/api/juke/up/"):      # 3.9: a player's MP3 for the jukebox, from its game
+                self.juke_upload(replay_limit, path[len("/api/juke/up/"):] if path.startswith("/api/juke/up/") else "")
                 return
             if path.startswith("/api/replay/") and path.endswith("/suspect"):      # (2026-12-06) it did not play as the fight did
                 self.replay_suspect(replay_limit, path[len("/api/replay/"):-len("/suspect")])
@@ -6377,6 +6580,10 @@ def main():
     ap.add_argument("--shop-dir", default="", help="SotoCoins shop: catalog.json, items/, thumbs/, wanted.txt (default: shop beside --ladder-db; tools/shop)")
     ap.add_argument("--coins-give", nargs=2, metavar=("NAME", "COINS"), help="SotoCoins: give (negative: take) coins to an account, and exit")
     ap.add_argument("--coins-ledger", metavar="NAME", help="SotoCoins: an account's balance and its last movements, and exit")
+    ap.add_argument("--juke-dir", default="", help="the jukebox's club songs (default: juke beside --ladder-db)")
+    ap.add_argument("--juke-add", metavar="MP3", help="jukebox: add an MP3 to the club's songs (--juke-title its title), and exit")
+    ap.add_argument("--juke-title", default="", help="with --juke-add: the song's title (default: the file's name)")
+    ap.add_argument("--juke-del", type=int, metavar="N", help="jukebox: take club song N out (see /juke.tsv), and exit")
     ap.add_argument("--item-retire", type=int, metavar="ID", help="shop: take an item out (an author asked; its buyers get their coins back), and exit")
     ap.add_argument("--shop-status", action="store_true", help="shop: this week, the catalog, the moneymatches, and exit")
     ap.add_argument("--no-halls", action="store_true", help="halls (1.9: several pairs playing at once) off: HALL is not answered, as an older lobby")
@@ -6407,6 +6614,17 @@ def main():
             for g in ladder.reviews():
                 print("%6d  %-7s %-24s %s vs %s  stocks %s  %d s  (%s)" % (g["id"], g["state"], time.strftime("%Y-%m-%d %H:%M", time.localtime(g["at"])),
                                                                          g["players"][0], g["players"][1], "-".join(map(str, g["stocks"])), g["seconds"], g["why"]))
+            return 0
+        if (o.juke_add or o.juke_del) and juke_mod is not None:      # 3.9: the jukebox's library from the command line
+            lib = juke_mod.Library(o.juke_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "juke"))
+            if o.juke_del:
+                print("club song %d %s" % (o.juke_del, "taken out" if lib.delete(o.juke_del) else "not found"))
+            else:
+                with open(o.juke_add, "rb") as f:
+                    blob = f.read()
+                title = o.juke_title or os.path.splitext(os.path.basename(o.juke_add))[0]
+                num, why = lib.add(blob, title, "the club", "")
+                print("added as club song %d" % num if num else "not added: %s" % why)
             return 0
         if (o.coins_give or o.coins_ledger or o.item_retire or o.shop_status) and shop_mod is not None:
             sh = shop_mod.Shop(ladder.db, o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop"), lobby=False)
@@ -6460,6 +6678,9 @@ def main():
             lobby.relay_secret = f.read().strip()
         lobby.say("relay near the players: RELAY_HB accepted (key from %s)" % o.relay_secret)
     lobby.media_dir = o.media_dir or (os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "media") if o.ladder_db else "")
+    if juke_mod is not None and o.ladder_db:              # 3.9: the jukebox's club songs
+        lobby.juke_lib = juke_mod.Library(o.juke_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "juke"))
+        lobby.say("jukebox: %d Smash songs, %d club songs in %s" % (len(lobby.juke_games), len(lobby.juke_lib.songs), lobby.juke_lib.dir))
     lobby.icons_dir = o.icons_dir or (os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "icons") if o.ladder_db else "")
     if ladder is not None and shop_mod is not None:      # 3.5 (2026-12-10) SotoCoins
         lobby.shop_dir = o.shop_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "shop")

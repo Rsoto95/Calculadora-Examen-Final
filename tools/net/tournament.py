@@ -117,6 +117,9 @@ def strike_counts(n):
     return out
 
 
+STAGE_CODE = "STAGE"      # (2026-12-15) featured(sid) of the set played on the Tournament Room's stage
+
+
 class Error(Exception):
     """a refused action (the text says why, for the player)"""
 
@@ -661,6 +664,27 @@ class Tournament:
 
     def featured(self, sid):
         return self.rules.get("featured", {}).get(str(sid), "")
+
+    # (2026-12-15, owner: "una tarima con el set up del stream, los dos jugadores jugando") the set ON THE STAGE of the
+    # Tournament Room (the one being streamed): featured code STAGE_CODE, one set at a time
+    def put_on_stage(self, sid, on=True):
+        if not 0 <= sid < len(self.sets):
+            raise Error("no such set")
+        if on and self.view[sid]["state"] not in ("waiting", "ready", "playing"):
+            raise Error("that set is over")
+        f = self.rules.setdefault("featured", {})
+        for k in [k for k, v in f.items() if v == STAGE_CODE]:
+            del f[k]
+        if on:
+            f[str(sid)] = STAGE_CODE
+        self.changed()
+
+    def on_stage(self):
+        """the set on the stage (its id), or None"""
+        for k, v in self.rules.get("featured", {}).items():
+            if v == STAGE_CODE:
+                return int(k)
+        return None
 
     # ---- the games of a set: stages, fighters, results
     def needed(self, sid):

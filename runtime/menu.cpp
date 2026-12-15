@@ -69,6 +69,7 @@ extern "C" {
 #include "nnpad.h"
 #include "hall_art.h"
 #include "arcade.h"                     /* (2026-12-15) the Ranked Room's arcade machines */
+#include "tv_stream.h"                  /* (2026-12-15) the Tournament Room's giant screen (stage) */
 #include "libretro.h"                  /* (2026-12-04) the hall screen's pictures from the game's own files */
 uint64_t nnhid_preview(int id, int st[4]); void nnhid_kb_player_refresh(void); int nnhid_kb_player(void);      /* nnhid.c */
 void nnhid_test_key(int vk); long nnhid_test_result(uint64_t *buttons); int nnpad_kb_default(int idx);
@@ -313,6 +314,20 @@ extern "C" int menu_wndproc(void *hwnd, unsigned m, uintptr_t w, intptr_t l) {
         return 1;
     }
     if (m == WM_CHAR && g_chat_eat_t && (w == 't' || w == 'T')) { g_chat_eat_t = 0; return 1; }
+    if (g_hall_open && !g_open && !osk_active()) {      /* (2026-12-15, owner: "no puedo hacer click en el juego") the rooms' screens: the
+                                                         * mouse (the bars, ADD SONGS, the search box, the map's wheel) and the keys J, + and -
+                                                         * (the Rocola, the zoom); the keys still reach the game too (a keyboard player) */
+        switch (m) {
+        case WM_MOUSEMOVE: q_push(EV_MOVE, (short)LOWORD(l), (short)HIWORD(l)); return 0;
+        case WM_LBUTTONDOWN: case WM_LBUTTONUP: q_push(EV_BTN, 0, m == WM_LBUTTONDOWN); return 1;
+        case WM_RBUTTONDOWN: case WM_RBUTTONUP: q_push(EV_BTN, 1, m == WM_RBUTTONDOWN); return 1;
+        case WM_MOUSEWHEEL: q_push(EV_WHEEL, GET_WHEEL_DELTA_WPARAM(w), 0); return 1;
+        case WM_KEYDOWN: case WM_KEYUP:
+            if (w == 'J' || w == VK_OEM_PLUS || w == VK_OEM_MINUS || w == VK_ADD || w == VK_SUBTRACT) q_push(EV_KEY, (int)w, m == WM_KEYDOWN);
+            return 0;
+        }
+        return 0;
+    }
     if (!g_open || osk_active()) return 0;
     switch (m) {
     case WM_MOUSEMOVE: q_push(EV_MOVE, (short)LOWORD(l), (short)HIWORD(l)); return 0;
@@ -426,7 +441,11 @@ static bool SDLCALL menu_sdl_watch(void *user, SDL_Event *e) {
         if (down && e->key.scancode == SDL_SCANCODE_F1) { if (!e->key.repeat && menu_enabled()) menu_request_toggle(); return true; }
         if (down && e->key.scancode == SDL_SCANCODE_F2) { if (!e->key.repeat && menu_enabled()) InterlockedIncrement(&g_stats_req); return true; }      /* the stats overlay */
         if (down && e->key.scancode == SDL_SCANCODE_T && g_hall_open && !g_open && !g_ct_on && !chat_t_bound()) { if (!e->key.repeat) InterlockedIncrement(&g_chat_type_req); return true; }      /* (2026-12-08) the Ranked Room's chat */
-        if (!g_open) return true;
+        if (!g_open) {                                 /* (2026-12-15) the rooms' screens: J, + and - (see the Windows side) */
+            int hv = g_hall_open && !osk_active() ? sdl_vk(e->key.scancode) : 0;
+            if (hv == 'J' || hv == VK_OEM_PLUS || hv == VK_OEM_MINUS || hv == VK_ADD || hv == VK_SUBTRACT) q_push(EV_KEY, hv, down);
+            return true;
+        }
         int vk = sdl_vk(e->key.scancode);
         if (vk) q_push(EV_KEY, vk, down);
         return true; }
@@ -441,15 +460,15 @@ static bool SDLCALL menu_sdl_watch(void *user, SDL_Event *e) {
         }
         return true; }
     case SDL_EVENT_MOUSE_MOTION:
-        if (g_open && !osk_active()) q_push(EV_MOVE, (int)(e->motion.x * g_sdl_density), (int)(e->motion.y * g_sdl_density));
+        if ((g_open || g_hall_open) && !osk_active()) q_push(EV_MOVE, (int)(e->motion.x * g_sdl_density), (int)(e->motion.y * g_sdl_density));
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
         int b = e->button.button == SDL_BUTTON_LEFT ? 0 : e->button.button == SDL_BUTTON_RIGHT ? 1 : e->button.button == SDL_BUTTON_MIDDLE ? 2 : -1;
-        if (g_open && !osk_active() && b >= 0) q_push(EV_BTN, b, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+        if ((g_open || g_hall_open) && !osk_active() && b >= 0) q_push(EV_BTN, b, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
         return true; }
     case SDL_EVENT_MOUSE_WHEEL: {
         float y = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
-        if (g_open && !osk_active() && y != 0.0f) q_push(EV_WHEEL, (int)(y * WHEEL_DELTA), 0);
+        if ((g_open || g_hall_open) && !osk_active() && y != 0.0f) q_push(EV_WHEEL, (int)(y * WHEEL_DELTA), 0);
         return true; }
     }
     return true;
@@ -613,6 +632,11 @@ static void settings_init(int cw, int ch) {
     (void)cw; (void)ch;
 }
 static void ini(const char *key, const char *value) { gfx_ini_set(key, value); }
+/* (2026-12-15, owner: "tengo miedo ... 8gb de ram o poco poder de procesamiento ... el stream") the rooms' light mode
+ * (gfx_options light_rooms; F1 > Graphics changes it at once): the giant screen's stream only when opened, 640x360 at
+ * 15 fps, no stage lights by default, the Rocola's cache 100 MB */
+static int g_rooms_light = -1;
+static int rooms_light(void) { if (g_rooms_light < 0) g_rooms_light = gfx_options()->light_rooms ? 1 : 0; return g_rooms_light; }
 static int restart_pending(void) {
     return S.vsync != S0.vsync || S.latency != S0.latency || S.renderer != S0.renderer || S.aniso != S0.aniso || S.profile != S0.profile || S.wait != S0.wait ||
            S.prepare != S0.prepare || S.load != S0.load || S.console != S0.console || S.runahead != S0.runahead || S.lang != S0.lang || S.unlock != S0.unlock ||
@@ -719,6 +743,8 @@ static ImGuiKey vk_key(int vk) {
     case VK_END: return ImGuiKey_End; case VK_INSERT: return ImGuiKey_Insert; case VK_DELETE: return ImGuiKey_Delete; case VK_BACK: return ImGuiKey_Backspace;
     case VK_SPACE: return ImGuiKey_Space; case VK_RETURN: return ImGuiKey_Enter; case VK_ESCAPE: return ImGuiKey_Escape;
     case VK_SHIFT: return ImGuiKey_LeftShift; case VK_CONTROL: return ImGuiKey_LeftCtrl; case VK_MENU: return ImGuiKey_LeftAlt;
+    case 0xBB: return ImGuiKey_Equal; case 0xBD: return ImGuiKey_Minus;      /* (2026-12-15, owner: "siempre le deberia de poder hacer zoom con teclado") VK_OEM_PLUS / VK_OEM_MINUS */
+    case 0x6B: return ImGuiKey_KeypadAdd; case 0x6D: return ImGuiKey_KeypadSubtract;      /* VK_ADD / VK_SUBTRACT */
     }
     return ImGuiKey_None;
 }
@@ -833,7 +859,7 @@ extern "C" const unsigned char *menu_font_rgba(int *w, int *h) { *w = g_font_w; 
 static volatile LONG g_font_gen;                      /* (2026-12-04) the atlas was built again: nvn_vk_menu.c uploads it again */
 extern "C" int menu_font_gen(void) { return (int)g_font_gen; }
 extern "C" int menu_image_take(int *id, unsigned char **rgba, int *w, int *h) { return hall_art_take(id, rgba, w, h); }
-extern "C" int menu_image_nearest(int id) { return hall_art_nearest(id); }
+extern "C" int menu_image_nearest(int id) { return id == MENU_STREAM ? arc_running() : hall_art_nearest(id); }     /* (the stream: the arcade's pixel art NEAREST, the giant screen's video smooth) */
 
 /* (2026-12-04) the game's own menu font (Rodin NTLG, the one the game draws its menus with; CFF outlines, which ImGui's
  * TrueType reader cannot take) for the hall screen: once the game has loaded it (nnfontll.c keeps every font the game
@@ -1157,6 +1183,20 @@ static void sec_graphics(void) {
             }
             ImGui::EndPopup();
         }
+    }
+    {   /* (2026-12-15) the rooms' light mode: at once, no restart */
+        const GfxOptions *go = gfx_options();
+        bool lr = rooms_light() != 0;
+        if (ImGui::Checkbox("Light rooms (weak PCs)", &lr)) {
+            g_rooms_light = lr ? 1 : 0;
+            ini("light_rooms", (lr ? 1 : 0) == go->light_rooms_auto ? "auto" : lr ? "on" : "off");
+            printf("menu: light rooms turned %s\n", lr ? "on" : "off"); fflush(stdout);
+        }
+        char hb[400];
+        snprintf(hb, sizeof hb, "The Tournament Room's stream plays only when you open it (A at the stage), smaller, without the stage lights; the Rocola keeps fewer songs on disk. "
+                 "%s by itself on this PC (%d GB of RAM, %d CPU threads; auto turns it on with low memory mode or 4 threads or fewer).",
+                 go->light_rooms_auto ? "On" : "Off", go->ram_gb, go->cpu_threads);
+        help(hb);
     }
     if (combo("Console mode", &S.console, k_console, N(k_console))) ini("console_mode", k_console[S.console]);
     tag(1, S.console != S0.console);
@@ -3192,6 +3232,8 @@ static void hs_member_a(const NetHall *hp, const NetHallMember *m, int can) {
 static int g_hm_view = -1;                              /* 1: the map is the Ranked Room's view; 0: the list (the default); -1: not read yet */
 static int g_hm_full;                                   /* (2026-12-14) the map on the whole screen (ZL: list -> map -> whole screen -> list; keyboard F; its button) */
 static int g_lr_open;
+static int g_tv_open;                                   /* (2026-12-15) the stream on the whole screen (tv_screen.inc) */
+static int g_jk_open;                                   /* (2026-12-15) the jukebox (juke_screen.inc) */
 static int ac_tick(const NetHall *h, uint64_t b, uint64_t down);      /* (2026-12-15) arcade_screen.inc */
 static void ac_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, const NetHall &h);
 static void ac_open_cab(const NetHall *h, int cab);
@@ -3254,7 +3296,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
-    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
+    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_jk_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
         int in_ = net_hall_member();
@@ -3741,6 +3783,8 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 
 #include "ranking_screen.inc"                           /* (2026-12-15) the Ranking screen, inside the game */
 #include "hall_map.inc"
+#include "tv_screen.inc"                               /* (2026-12-15) the stage's giant screen and the stream on the whole screen */
+#include "juke_screen.inc"                             /* (2026-12-15) the Ranked Room's jukebox */
 #include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
 static void draw_hall_screen(void) {
     if (!g_hall_open) return;
@@ -3757,6 +3801,7 @@ static void draw_hall_screen(void) {
     static const ImU32 accent[4] = {IM_COL32(240, 80, 80, 255), IM_COL32(240, 80, 80, 255), IM_COL32(70, 170, 255, 255), IM_COL32(150, 150, 165, 255)};
     hs_background(dl, W, H);
     hs_events(&h);
+    jk_frame(&h);                                        /* (2026-12-15) the jukebox: the song of now (juke.c) */
     char t[160], cut[160];
     /* the header: a dark band, the red title tab (Smash's), the room's code and counts on the right */
     {   const float hy0 = H * 0.022f, hy1 = H * 0.118f, k = (hy1 - hy0) * 0.45f;
@@ -4442,7 +4487,10 @@ static void draw_hall_screen(void) {
     if (full_) draw_hall_map(dl, f, F, h, ImVec2(0, 0), ImVec2(W, H * 0.918f), H);      /* (over everything above; the pop-ups below stay on top) */
     if (g_hm_av_open && !h.from) { int cw_ = 0, ch_ = 0, ct_ = hall_art(ART_OURS, "hall_chars", &cw_, &ch_); hm_draw_picker(dl, f, F, W, H, ct_, cw_, ch_); }      /* (2026-12-14) the mirror */
     if (g_hm_intro && !h.from) hm_draw_intro(dl, f, F, W, H);
+    if (!h.from) jk_bar(dl, f, W, H, full_ ? H * 0.012f : H * 0.123f);      /* (2026-12-15) the jukebox: now playing */
     lr_draw(dl, f, F, W, H, h);                          /* (2026-12-15) the Ranking screen, over everything */
+    tv_draw(dl, f, F, W, H);                             /* (2026-12-15) the stream on the whole screen */
+    jk_draw(dl, f, F, W, H);                             /* (2026-12-15) the jukebox */
     hs_toast_draw(dl, f, W, H);
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
         double age = ImGui::GetTime() - opened; if (age < 0.25) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, (int)(255 * (1 - age / 0.25)))); }
@@ -5734,7 +5782,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
         io.DeltaTime = dt > 0.0f && dt < 1.0f ? dt : 1.0f / 60.0f; prev = now; }
     Ev ev[256];
     int n = q_take(ev, 256);
-    for (int i = 0; i < n && g_open; i++) {
+    for (int i = 0; i < n && (g_open || g_hall_open); i++) {      /* (2026-12-15: the rooms' screens too) */
         Ev &e = ev[i];
         if (e.type == EV_KEY && g_capture >= 0 && e.b) {                      /* a new keyboard binding */
             if (e.a != VK_ESCAPE) { nnpad_kb_bind(g_capture, e.a); char nm[16]; nnpad_vk_name(e.a, nm, sizeof nm); printf("menu: keyboard %s bound to %s\n", nnpad_target_name(g_capture), nm); fflush(stdout); g_capture = -1; }

@@ -242,6 +242,12 @@ typedef struct {
     int nar; struct { int ent, place, won, lost, streak, state, vs; } ar[NET_T_MAX];
     int narm; struct { int a, b, winner, sa, sb; } arm[12];
     int leave_secs;
+    /* (2026-12-15, lobby 3.8) the Tournament Room's STAGE and giant screen: the listed streamer live on the club's server
+     * ("tv": tv_sid[0] 0: nobody) and the set played on the stage ("onst"; onst_tid 0: none): its station (16 once it is
+     * there), its score, "A|B" */
+    char tv_sid[16], tv_name[33];
+    int onst_tid, onst_set, onst_station, onst_a, onst_b; char onst_names[80];
+    int can_stage;                                 /* ("stg 1") this player may choose the set on the stage of the tournament looked at */
 } NetTourney;
 void net_tourney_get(NetTourney *out);           /* never blocks; while the Tournament screen asks, the lobby is asked every second. (big: keep it static) */
 void net_tourney_peek(NetTourney *out);          /* the same, without asking the lobby more often */
@@ -256,6 +262,7 @@ void net_tourney_dq(int tid, int entrant);
 void net_tourney_result(int tid, int set, int winner);   /* the organizer's: the set to side 0 / 1, -1 clears it */
 void net_tourney_decide(int tid, int set, int side);     /* (2.6) the organizer on a set's game: side 0 / 1 wins it, -1 played again */
 void net_tourney_hold(int tid, int set);                 /* (2.6) the organizer stops a set (until a decision) */
+void net_tourney_on_stage(int tid, int set, int on);     /* (lobby 3.8) the organizer, a mod or a streamer: this set plays on the stage */
 void net_tourney_cut(int tid, int choice);               /* (2.9) a cut game of this player's set: 1 Play again, 2 Dispute */
 enum { NET_T_PROBLEM_LAG = 0, NET_T_PROBLEM_RULES, NET_T_PROBLEM_CHEAT, NET_T_PROBLEM_OTHER };
 void net_tourney_problem(int reason);                    /* (2.6) this player reports a problem with its set (NET_T_PROBLEM_*) */
@@ -345,6 +352,7 @@ typedef struct {
     int welcome; char welcome_from[33];
 } NetShop;
 typedef struct { int kind, coins; char name[33]; } NetShopNote;      /* kind 1: my friend joined the club; 2: they played 10 ranked (coins) */
+int net_web_fetch(const char *path, uint8_t **out, size_t *len, uint32_t most);   /* (2026-12-15) GET /hls/... of the club's web server into memory (tv_stream.c) */
 int net_capture_ok(void);                 /* (2026-12-10) the owner lets this player stream: display.c capture guard */
 /* (2026-12-14) the daily (lobby "dly" line): the day (its key), this player's counted games of it, how many pay, the coins,
  * paid already, seconds to the next day, the balance. net_daily_get: 1 known (a lobby with dailies, joined). */
@@ -370,6 +378,18 @@ typedef struct { uint32_t session, rival, hash; int cab, side; char rival_name[3
 void net_arc_op(int op, int cab, uint32_t hash, uint32_t size, const char *title, const char *file);
 int net_arc_cabs(NetArcCab *out, int max);      /* -> how many known (0: an older lobby, or not in the room) */
 int net_arc_go_take(NetArcGo *out);             /* 1: a game online starts now */
+/* (2026-12-15, lobby 3.9) the Ranked Room's jukebox (tools/net/juke.py): JUKE ops to the lobby, JUKE_STATE from it */
+enum { NET_JUKE_QUEUE = 1, NET_JUKE_UNQUEUE, NET_JUKE_SKIP, NET_JUKE_LOOK, NET_JUKE_REMOVE };
+typedef struct { int kind; uint64_t id; uint32_t ms; char who[21], title[61]; } NetJukeRow;      /* kind 0 a Smash song, 1 a club song */
+typedef struct {
+    int playing;                    /* a song plays (now) */
+    int voted, admin, mine_now, broke;      /* I voted to skip it; I may skip at once; it is my song; (2026-12-15) my last song: no SotoCoin for it */
+    int votes, need, my_place, qlen, nrows;
+    NetJukeRow now; uint32_t elapsed_ms; double rx_s;      /* rx_s: when it came (juke_now_s's clock): the song began rx_s - elapsed */
+    NetJukeRow rows[10];            /* the first ones of the queue */
+} NetJuke;
+void net_juke_op(int op, int kind, uint64_t id, const char *title);
+int net_juke_state(NetJuke *out);   /* 1: the lobby's latest (at most 15 s old); 0: none (an older lobby, not in the room) */
 int net_ladder_table(NetLadderRow *out, int max, int *state);
 int net_skin_status(uint32_t id, float *done);  /* 0 not on this PC, 1 downloading (done 0..1), 2 here, -1 failed */
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha);
