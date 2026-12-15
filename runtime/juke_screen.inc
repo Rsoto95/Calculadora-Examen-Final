@@ -23,7 +23,7 @@ static int g_jk_tab, g_jk_sel[4], g_jk_top[4];
 enum { JK_NOW = 0, JK_SMASH, JK_CLUB, JK_MINE };
 static const char *const k_jk_tabs[4] = {"NOW PLAYING", "SMASH SONGS", "CLUB SONGS", "MY SONGS"};
 static char g_jk_q[64];                                 /* the search typed (SMASH / CLUB) */
-static int g_jk_clear_next;                             /* (frames) the key that started the search is not typed in it (the shop's way) */
+static double g_jk_clear_until;                         /* the X that started the search is not typed in it: an "x" alone until then goes */
 static int g_jk_searching;                              /* the typing (g_ct_on, g_ct_mode 1) is the jukebox's search */
 static NetJuke g_jk; static int g_jk_known;
 
@@ -423,7 +423,7 @@ static int jk_club_at(int k, JkClub *out) {             /* the k-th club song th
 static void jk_search_start(void) {
     AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock);
     InterlockedExchange(&g_ct_mode, 1); InterlockedExchange(&g_ct_send, 0); InterlockedExchange(&g_ct_on, 1);
-    g_jk_searching = 1; g_jk_q[0] = 0; g_jk_clear_next = 3;
+    g_jk_searching = 1; g_jk_q[0] = 0; g_jk_clear_until = ImGui::GetTime() + 0.3;
     printf("menu: jukebox: searching%c", 10); fflush(stdout);
 }
 static void jk_act(int tab, int sel) {                  /* A on a row */
@@ -462,7 +462,7 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
         if (!jb && !g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_J, false) && !(g_hm_view == 1 && g_hm_room == 1)) { jk_open("J"); return 1; }
         return 0;
     }
-    if (g_jk_clear_next > 0 && g_jk_searching && g_ct_on && g_ct_mode) { g_jk_clear_next--; AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock); }
+    if (g_jk_searching && g_ct_on && g_ct_mode && ImGui::GetTime() < g_jk_clear_until) { AcquireSRWLockExclusive(&g_ct_lock); if (g_ct_len == 1 && (g_ct_buf[0] == L'x' || g_ct_buf[0] == L'X')) { g_ct_len = 0; g_ct_buf[0] = 0; } ReleaseSRWLockExclusive(&g_ct_lock); }
     if (g_jk_searching && g_ct_on && g_ct_mode) { char q[sizeof g_jk_q * 2]; ct_text(q, sizeof q); snprintf(g_jk_q, sizeof g_jk_q, "%s", q); g_jk_sel[g_jk_tab] = 0; g_jk_top[g_jk_tab] = 0; if (down & BIT(B_B)) ct_stop("B (jukebox search)"); return 1; }
     if (g_jk_searching && !g_ct_on) { char q[sizeof g_jk_q * 2]; ct_text(q, sizeof q); snprintf(g_jk_q, sizeof g_jk_q, "%s", q); g_jk_searching = 0; }
     int tab = g_jk_tab;
