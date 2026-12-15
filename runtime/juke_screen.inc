@@ -504,8 +504,7 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
 }
 
 /* ---- the bar at the top of the Ranked Room */
-/* (2026-12-15, owner: "y tambien quien puso la cancion") also on the Ranked Room's map, top middle (jk_bar_map, from
-   hall_map.inc): who put the song on */
+/* (2026-12-15, owner: "y tambien quien puso la cancion") "put on by <name>" */
 static void jk_bar_at(ImDrawList *dl, ImFont *f, float W, float H, float cx, float y) {
     if (g_jk_open) return;
     char t[200], name[128];
@@ -542,10 +541,9 @@ static void jk_bar_at(ImDrawList *dl, ImFont *f, float W, float H, float cx, flo
 }
 
 static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
-    if (g_hm_view == 1 && g_hm_room == 1) return;       /* (the map shows it: jk_bar_map) */
+    if (g_hm_view == 1 && g_hm_room == 1) return;       /* (the Tournament Room's map: not there) */
     jk_bar_at(dl, f, W, H, W * 0.5f, y);
 }
-static void jk_bar_map(ImDrawList *dl, ImFont *f, float W, float H, float cx, float y) { jk_bar_at(dl, f, W, H, cx, y); }
 
 /* ---- the jukebox on the whole screen */
 static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
