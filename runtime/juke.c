@@ -442,10 +442,13 @@ static DWORD WINAPI song_thread(LPVOID arg) {
             src_at = s.rate == RATE ? (uint64_t)sk : (uint64_t)sk * (uint64_t)s.rate / RATE;
             src_seek(&s, src_at);
             sb_n = 0; sp = 0;
-            InterlockedExchange64(&g_seg, sk); InterlockedExchange64(&g_wend, sk);
+            InterlockedExchange64(&g_seg, sk); InterlockedExchange64(&g_wend, sk); InterlockedExchange64(&g_mixpos, sk);
         }
-        LONG64 w = g_wend;
-        if ((uint64_t)w >= total48 || w - g_mixpos > RING - 4800) { Sleep(10); continue; }
+        LONG64 w = g_wend, rd = g_mixpos;
+        if (rd < g_seg) rd = g_seg;             /* (2026-12-15: a read place from before the seek or from the last song let the
+                                                   decoding run far past the ring, which then held another part of the song:
+                                                   a few seconds heard again and again) */
+        if ((uint64_t)w >= total48 || w - rd > RING - 4800) { Sleep(10); continue; }
         int n = 0;
         double pd0 = juke_now_s();
         if (s.rate == RATE) n = src_read(&s, out, 2400);
@@ -494,6 +497,7 @@ void juke_frame(int room, int kind, uint64_t id, double start_s, float volume) {
         InterlockedExchange(&g_ready, 0);
         g_kind = kind; g_id = id; g_start = start_s;
         InterlockedExchange64(&g_seg, 0); InterlockedExchange64(&g_wend, 0); InterlockedExchange64(&g_total48, 0);
+        InterlockedExchange64(&g_mixpos, (LONG64)fmax(0.0, (now - start_s) * RATE));
         InterlockedExchange64(&g_seek, (LONG64)fmax(0.0, (now - start_s) * RATE));
         AcquireSRWLockExclusive(&g_st_lock); memset(&g_st, 0, sizeof g_st); g_st.kind = kind; g_st.id = id; ReleaseSRWLockExclusive(&g_st_lock);
         Job *j = (Job *)malloc(sizeof *j);
@@ -521,8 +525,9 @@ void juke_mix(int16_t *out, int frames, int rate) {
     if (last_gen != g_gen) { last_gen = g_gen; p = -1; }
     if (p < 0 || fabs(p - target) > RESYNC_S * RATE) p = target;      /* (start, a jump, or drifted: to "now") */
     if (total && p >= (double)total) return;                          /* (its end) */
-    if (p < (double)seg || p + 2 >= (double)wend) {                   /* (not decoded there: ask for it; silence meanwhile) */
-        if (p < (double)seg || p > (double)wend + RATE * 0.5) InterlockedExchange64(&g_seek, (LONG64)p);
+    LONG64 lo = wend - RING + 2 > seg ? wend - RING + 2 : seg;         /* (the ring holds only the last RING frames written) */
+    if (p < (double)lo || p + 2 >= (double)wend) {                    /* (not decoded there: ask for it; silence meanwhile) */
+        if (p < (double)lo || p > (double)wend + RATE * 0.5) InterlockedExchange64(&g_seek, (LONG64)p);
         p += (double)frames * RATE / rate;
         InterlockedExchange64(&g_mixpos, (LONG64)p);
         return;
