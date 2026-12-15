@@ -203,9 +203,10 @@ static void mu_stream(void) {                      /* (2026-12-15) the streamed 
         printf("menu: the streamed picture is %dx%d now\n", w, h);
     }
     int k = g_mu.st_k; g_mu.st_k = (g_mu.st_k + 1) % MU_RING;
+    mu_linear(px, (size_t)w * h);                  /* (in the picture's own memory: the staging buffer is write-combined, reading it back took
+                                                    * ~550 ms a frame for the giant screen's 1280x720, 2026-12-15) */
     memcpy(g_mu.st_bmem[k].map, px, (size_t)w * h * 4);
     free(px);
-    mu_linear((uint8_t *)g_mu.st_bmem[k].map, (size_t)w * h);
     image_barrier(g_mu.st_img, VK_IMAGE_ASPECT_COLOR_BIT, g_mu.st_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy cp; memset(&cp, 0, sizeof cp);
     cp.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; cp.imageSubresource.layerCount = 1;
