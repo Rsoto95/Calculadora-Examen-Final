@@ -247,7 +247,7 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "bracket")) return "TOURNAMENTS: sign up, the bracket";
     if (!strcmp(name, "exit")) return "Back to the Ranked Room";
     if (!strcmp(name, "stage")) return hm_tour()->tv_sid[0] ? "Watch the STREAM full screen" : "THE STAGE: the stream shows here";
-    if (!strcmp(name, "jukebox")) return "Choose a SONG at the JUKEBOX";
+    if (!strcmp(name, "jukebox")) return "Choose a SONG at the ROCOLA";
     return name;
 }
 static const char *hm_place_title(const char *name) {
@@ -260,7 +260,7 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "bracket")) return "TOURNAMENTS";
     if (!strcmp(name, "exit")) return "RANKED ROOM";
     if (!strcmp(name, "stage")) return "STAGE";
-    if (!strcmp(name, "jukebox")) return "JUKEBOX";
+    if (!strcmp(name, "jukebox")) return "ROCOLA";
     return name;
 }
 static void hm_station_label(const NetHall *h, int n, char *out, size_t sz) {      /* the A of a station's seat or bench */

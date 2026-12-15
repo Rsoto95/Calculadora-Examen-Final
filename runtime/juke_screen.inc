@@ -295,7 +295,7 @@ static void jk_act(int tab, int sel) {                  /* A on a row */
         if (sel < 0 || sel >= g_jk_nmine) return;
         JkMine *m = &g_jk_mine[sel];
         if (m->club) { net_juke_op(NET_JUKE_QUEUE, 1, m->club, m->title); char t[120]; snprintf(t, sizeof t, "In the queue: %s", m->title); hs_toast(t, IM_COL32(120, 230, 140, 255)); return; }
-        if (m->size > (15l << 20)) { hs_toast("That file is bigger than 15 MB: the jukebox takes songs up to 15 MB", IM_COL32(255, 120, 90, 255)); return; }
+        if (m->size > (15l << 20)) { hs_toast("That file is bigger than 15 MB: the Rocola takes songs up to 15 MB", IM_COL32(255, 120, 90, 255)); return; }
         if (InterlockedCompareExchange(&g_jk_up_busy, 1, 0)) { hs_toast("A song is being sent already: a moment", IM_COL32(255, 200, 90, 255)); return; }
         g_jk_up_job = *m;
         snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Sending %s to the club...", m->title); g_jk_up_t = ImGui::GetTime() + 1e6;
@@ -366,9 +366,9 @@ static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
     if (g_jk.playing) {
         jk_name(g_jk.now.kind, g_jk.now.id, g_jk.now.title, name, sizeof name);
         snprintf(t, sizeof t, "%s   -   %s", name, g_jk.now.who[0] ? g_jk.now.who : "the jukebox");
-    } else snprintf(t, sizeof t, "Jukebox: nothing plays. Choose a song!");
+    } else snprintf(t, sizeof t, "Rocola: nothing plays. Choose a song!");
     char cut[200]; hs_fit(cut, sizeof cut, f, s, W * 0.34f, t);
-    const char *k = "J: jukebox";
+    const char *k = "J: Rocola";
     float w = s * 2.2f + hs_w(f, s, cut) + s * 1.2f + hs_w(f, s * 0.8f, k) + s;
     ImVec2 p0(W * 0.5f - w * 0.5f, y), p1(W * 0.5f + w * 0.5f, y + s * 1.7f);
     ImVec2 mp = ImGui::GetIO().MousePos;
@@ -401,7 +401,7 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     float s = H * 0.026f;
     char t[256], name[160], cut[200];
     /* the title, the volume */
-    hs_text_outline(dl, F, H * 0.055f, ImVec2(W * 0.035f, H * 0.03f), white, IM_COL32(120, 0, 90, 255), "JUKEBOX");
+    hs_text_outline(dl, F, H * 0.055f, ImVec2(W * 0.035f, H * 0.03f), white, IM_COL32(120, 0, 90, 255), "ROCOLA");
     snprintf(t, sizeof t, "Volume %d%%", (int)(g_jk_vol * 100 + 0.5f));
     dl->AddText(f, s * 0.85f, ImVec2(W * 0.965f - hs_w(f, s * 0.85f, t), H * 0.045f), dim, t);
     /* the song playing, always on top */
@@ -416,7 +416,7 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
         if (g_jk.now.kind == 0) { int i = juke_song_find(g_jk.now.id), se = 0; if (i >= 0) juke_song(i, NULL, NULL, &se, NULL); snprintf(t, sizeof t, "%s  -  ", i >= 0 ? juke_series_name(se) : "Smash"); }
         else snprintf(t, sizeof t, "Club song  -  ");
         size_t L = strlen(t);
-        snprintf(t + L, sizeof t - L, g_jk.now.who[0] ? "asked for by %s" : "chosen by the jukebox (nobody asked for a song)", g_jk.now.who);
+        snprintf(t + L, sizeof t - L, g_jk.now.who[0] ? "asked for by %s" : "chosen by the Rocola (nobody asked for a song)", g_jk.now.who);
         dl->AddText(f, s * 0.85f, ImVec2(n0.x + s, n0.y + s * 2.0f), g_jk.now.who[0] ? gold : dim, t);
         char a[16], b[16]; jk_time(a, sizeof a, st.pos_s); jk_time(b, sizeof b, g_jk.now.ms / 1000.0f);
         snprintf(t, sizeof t, "%s / %s", a, b);
