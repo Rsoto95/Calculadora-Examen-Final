@@ -520,10 +520,6 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
     hm_door_step();
     if (down & BIT(B_RS)) { hm_zoom_step(1, "R stick"); used |= BIT(B_RS); }      /* (2026-12-15) the zoom */
     if (down & BIT(B_LS)) { hm_zoom_step(-1, "L stick"); used |= BIT(B_LS); }
-    if (!g_menu_kb_typing()) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false)) hm_zoom_step(1, "+");
-        if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)) hm_zoom_step(-1, "-");
-    }
     if (g_hm_door_to >= 0) return down & (BIT(B_A) | BIT(B_B));      /* (going through a door: nothing else) */
     if (ImGui::GetTime() < g_hm_walk_in_until && !sitting) {      /* (just through a door: a few steps in) */
         float dt = ImGui::GetIO().DeltaTime; if (dt > 0.1f) dt = 0.1f;
@@ -751,6 +747,10 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         z = zz;
         ImGuiIO &io_ = ImGui::GetIO(); ImVec2 mp_ = io_.MousePos;      /* the wheel over the map */
         if (io_.MouseWheel != 0.0f && !g_lr_open && !g_tv_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
+        if (!g_menu_kb_typing() && !g_lr_open && !g_tv_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
+            if (ImGui::IsKeyPressed(ImGuiKey_Equal, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, true)) hm_zoom_step(1, "+");
+            if (ImGui::IsKeyPressed(ImGuiKey_Minus, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, true)) hm_zoom_step(-1, "-");
+        }
     }
     const float mw = (float)lw * z, mh = (float)lh * z;
     /* this player's place this frame: its seat / bench when the lobby says so, else where it walks */

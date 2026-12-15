@@ -720,6 +720,8 @@ static ImGuiKey vk_key(int vk) {
     case VK_END: return ImGuiKey_End; case VK_INSERT: return ImGuiKey_Insert; case VK_DELETE: return ImGuiKey_Delete; case VK_BACK: return ImGuiKey_Backspace;
     case VK_SPACE: return ImGuiKey_Space; case VK_RETURN: return ImGuiKey_Enter; case VK_ESCAPE: return ImGuiKey_Escape;
     case VK_SHIFT: return ImGuiKey_LeftShift; case VK_CONTROL: return ImGuiKey_LeftCtrl; case VK_MENU: return ImGuiKey_LeftAlt;
+    case 0xBB: return ImGuiKey_Equal; case 0xBD: return ImGuiKey_Minus;      /* (2026-12-15, owner: "siempre le deberia de poder hacer zoom con teclado") VK_OEM_PLUS / VK_OEM_MINUS */
+    case 0x6B: return ImGuiKey_KeypadAdd; case 0x6D: return ImGuiKey_KeypadSubtract;      /* VK_ADD / VK_SUBTRACT */
     }
     return ImGuiKey_None;
 }
