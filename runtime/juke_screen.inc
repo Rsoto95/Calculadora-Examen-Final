@@ -504,19 +504,22 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
 }
 
 /* ---- the bar at the top of the Ranked Room */
-static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
-    if (g_jk_open || (g_hm_view == 1 && g_hm_room == 1)) return;
+/* (2026-12-15, owner: "y tambien quien puso la cancion") also on the Ranked Room's map, top middle (jk_bar_map, from
+   hall_map.inc): who put the song on */
+static void jk_bar_at(ImDrawList *dl, ImFont *f, float W, float H, float cx, float y) {
+    if (g_jk_open) return;
     char t[200], name[128];
     float s = H * 0.02f;
     if (!g_jk_known) return;
     if (g_jk.playing) {
         jk_name(g_jk.now.kind, g_jk.now.id, g_jk.now.title, name, sizeof name);
-        snprintf(t, sizeof t, "%s   -   %s", name, g_jk.now.who[0] ? g_jk.now.who : "the jukebox");
+        if (g_jk.now.who[0]) snprintf(t, sizeof t, "%s   -   put on by %s", name, g_jk.now.who);
+        else snprintf(t, sizeof t, "%s   -   chosen by the Rocola", name);
     } else snprintf(t, sizeof t, "Rocola: nothing plays. Choose a song!");
     char cut[200]; hs_fit(cut, sizeof cut, f, s, W * 0.34f, t);
     const char *k = "J: Rocola";
     float w = s * 2.2f + hs_w(f, s, cut) + s * 1.2f + hs_w(f, s * 0.8f, k) + s;
-    ImVec2 p0(W * 0.5f - w * 0.5f, y), p1(W * 0.5f + w * 0.5f, y + s * 1.7f);
+    ImVec2 p0(cx - w * 0.5f, y), p1(cx + w * 0.5f, y + s * 1.7f);
     ImVec2 mp = ImGui::GetIO().MousePos;
     int over = mp.x >= p0.x && mp.x <= p1.x && mp.y >= p0.y && mp.y <= p1.y;
     dl->AddRectFilled(p0, p1, over ? IM_COL32(60, 30, 110, 235) : IM_COL32(14, 10, 30, 215), s * 0.85f);
@@ -537,6 +540,12 @@ static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
     }
     if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open) jk_open("a click on the bar");
 }
+
+static void jk_bar(ImDrawList *dl, ImFont *f, float W, float H, float y) {
+    if (g_hm_view == 1 && g_hm_room == 1) return;       /* (the map shows it: jk_bar_map) */
+    jk_bar_at(dl, f, W, H, W * 0.5f, y);
+}
+static void jk_bar_map(ImDrawList *dl, ImFont *f, float W, float H, float cx, float y) { jk_bar_at(dl, f, W, H, cx, y); }
 
 /* ---- the jukebox on the whole screen */
 static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {

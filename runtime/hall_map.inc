@@ -36,6 +36,7 @@ static float g_tv_vol = 0.8f; static int g_tv_lights = 1;
 static float g_jk_vol = 0.5f;                           /* (2026-12-15) the jukebox's volume (juke_screen.inc; hall_map.txt jkvol=) */
 static int jk_keys(uint64_t down);
 static void jk_open(const char *why);
+static void jk_bar_map(ImDrawList *dl, ImFont *f, float W, float H, float cx, float y);
 /* (2026-12-15, owner: "zoom in y zoom out a las salas para que podas ver todo el panorama"; "para ver bien la pantalla tenes que
  * estar muy cerca") the map's zoom: level 0 = the whole room, 3 = as before, 6 = closest. R stick click / + / the wheel up: in;
  * L stick click / - / the wheel down: out (hall_map.txt zoom=) */
@@ -995,6 +996,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     dl->AddRect(v0, v1, room ? IM_COL32(230, 90, 170, 255) : IM_COL32(110, 96, 200, 255), H * 0.01f, 0, H * 0.003f);
     {   const char *rn = room ? "TOURNAMENT ROOM" : "RANKED ROOM"; float rs = H * 0.022f;
         hs_pill(dl, f, rs, v0.x + hs_w(f, rs, rn) * 0.5f + rs * 1.2f, v0.y + rs * 1.3f, rn, IM_COL32(15, 12, 30, 215), room ? IM_COL32(255, 140, 200, 255) : IM_COL32(190, 180, 255, 255), 1); }
+    if (room == 0 && !h.from) jk_bar_map(dl, f, vw, H, (v0.x + v1.x) * 0.5f, v0.y + H * 0.012f);      /* (2026-12-15) the Rocola: the song and who put it on */
     {   float bs = H * 0.024f, y = v1.y - H * 0.03f;
         char what[120];
         if (h.from) what[0] = 0;
