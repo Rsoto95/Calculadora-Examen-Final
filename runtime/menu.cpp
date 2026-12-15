@@ -3247,6 +3247,10 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         mm_was = h.mm_known ? h.mm_rival : 0; }
     if (!g_hall_open) { g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
+    {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
+        int in_ = net_hall_member();
+        if (in_ && !was_in && hm_ready()) { if (g_hm_view != 1) hm_set_view(1, "entered the room"); g_hm_full = 1; printf("menu: hall map: full screen on (entered the room)%c", 10); fflush(stdout); }
+        was_in = in_; }
     if (InterlockedExchange(&g_chat_fail, 0)) hs_toast("Typing is not possible here: use the quick messages (right stick)", IM_COL32(255, 120, 90, 255));
     if (g_ct_on) {                                       /* typing: the controller's B cancels; nothing else until it ends */
         if (h.from) ct_stop("a challenge came");
