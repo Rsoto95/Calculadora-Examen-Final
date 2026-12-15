@@ -29,7 +29,8 @@ int juke_room_shown(void);          /* (nnaudio) a room screen was drawn just no
 int juke_running(void);             /* (nnaudio) the jukebox has sound to add */
 void juke_mix(int16_t *out, int frames, int rate);     /* (nnaudio) its sound added to a stereo buffer */
 void juke_status(JukeStatus *o);
-void juke_prefetch(uint32_t club_song);                 /* fetch a club song ahead (the next of the queue) */
+void juke_prefetch(uint32_t club_song);
+void juke_set_light(int on);                             /* (2026-12-15) the rooms' light mode: the song cache 100 MB */                 /* fetch a club song ahead (the next of the queue) */
 int juke_cached(uint32_t club_song);                    /* 1 = it is here already */
 /* the Smash songs (titles from the player's data.arc, in the game's language: read on a thread, juke_catalog_ready) */
 int juke_catalog_ready(void);       /* 0 loading (starts it), 1 ready, -1 failed (no titles: "Song n") */

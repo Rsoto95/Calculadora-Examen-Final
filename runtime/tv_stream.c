@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <psapi.h>
 #include "tv_stream.h"
 #ifndef _WIN32
 #define strtok_s strtok_r                              /* (Linux / Mac: the same, by another name) */
@@ -40,8 +41,23 @@ void tvd_video_size(TvDec *d, int *w, int *h);
 int tvd_audio(TvDec *d, const uint8_t *p, int n, int16_t *out, int max);
 #endif
 
-#define TV_MAX_W 1280
-#define TV_MAX_H 720
+#define TV_MAX_W (g_light ? 640 : 1280)              /* (2026-12-15: the rooms' light mode, tv_set_light) */
+#define TV_MAX_H (g_light ? 360 : 720)
+static volatile LONG g_light;
+void tv_set_light(int on) { InterlockedExchange(&g_light, on ? 1 : 0); }
+void perf_proc(double st[2], double *cpu_pct, double *ws_mb) {
+    static int threads;
+    if (!threads) { SYSTEM_INFO si; memset(&si, 0, sizeof si); GetSystemInfo(&si); threads = si.dwNumberOfProcessors > 0 ? (int)si.dwNumberOfProcessors : 1; }
+    FILETIME c, e, k, u; double cpu = 0;
+    if (GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u))
+        cpu = ((double)(((uint64_t)k.dwHighDateTime << 32) | k.dwLowDateTime) + (double)(((uint64_t)u.dwHighDateTime << 32) | u.dwLowDateTime)) / 1e7;
+    LARGE_INTEGER f, t; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t);
+    double wall = (double)t.QuadPart / (double)f.QuadPart;
+    *cpu_pct = st[0] > 0 && wall > st[0] ? 100.0 * (cpu - st[1]) / (wall - st[0]) / threads : 0;
+    st[0] = wall; st[1] = cpu;
+    PROCESS_MEMORY_COUNTERS pm; memset(&pm, 0, sizeof pm); pm.cb = sizeof pm;
+    *ws_mb = GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof pm) ? pm.WorkingSetSize / 1048576.0 : 0;
+}
 #define TV_RATE 48000                     /* the sound ring's rate (Opus's own) */
 #define TV_RING (1 << 17)                 /* stereo frames in the ring (2.7 s) */
 #define TV_START_S 2.0                    /* seconds of samples held before the clock starts (over the internet: a margin for a late piece) */
@@ -352,6 +368,9 @@ static DWORD WINAPI player(LPVOID arg) {
 #ifdef TV_DECODE
     TvDec *vd = NULL, *ad = NULL; LONG gen = 0; uint8_t *rgba = NULL; int ow = 0, oh = 0;
     int playing = 0; double wall0 = 0; int64_t t0 = 0; int shown = 0, underruns = 0; double fps_t0 = now_s();
+    int light = (int)g_light; double handed_at = 0;           /* (2026-12-15) light mode: a picture at most every 66 ms */
+    double pf_st[2] = {0, 0}; perf_proc(pf_st, &(double){0}, &(double){0});
+    double pf_t0 = now_s(), pf_dec = 0, pf_dec_max = 0, pf_full = 0; int pf_ndec = 0, pf_nfull = 0, pf_shown = 0;      /* the perfroom line */
     static int16_t pcm[2 * 8192];
     while (!g_stop_flag) {
         if (g_init_gen != gen) {                      /* new tracks: new decoders */
@@ -405,6 +424,7 @@ static DWORD WINAPI player(LPVOID arg) {
             if (underruns == 1 || underruns % 10 == 0) tv_log("buffering (%d times so far)", underruns);
             continue;
         }
+        if (light != (int)g_light) { light = (int)g_light; ow = 0; tv_log("light mode %s", light ? "on: 640x360 at 15 fps" : "off"); }
         for (int i = 0; i < nd; i++) {
             int w = 0, h = 0; tvd_video_size(vd, &w, &h);
             if (w > 0 && h > 0 && (!rgba || ow == 0)) {
@@ -415,7 +435,12 @@ static DWORD WINAPI player(LPVOID arg) {
                 tv_log("picture %dx%d, shown at %dx%d", w, h, ow, oh);
             }
             int last_one = i == nd - 1;
+            if (last_one && light && now_s() - handed_at < 0.066) last_one = 0;      /* (light: this one decoded, not scaled nor shown) */
+            double d0 = now_s();
             int got = tvd_video(vd, due[i]->d, due[i]->n, last_one && rgba ? rgba : NULL, ow, oh);
+            double dt = (now_s() - d0) * 1000.0;
+            if (last_one && rgba) { pf_full += dt; pf_nfull++; } else { pf_dec += dt; pf_ndec++; }
+            if (dt > pf_dec_max) pf_dec_max = dt;
             if (got > 0 && last_one && rgba) {
                 int w2 = 0, h2 = 0; tvd_video_size(vd, &w2, &h2);
                 if (w2 != g_st.src_w || h2 != g_st.src_h) ow = 0;          /* (the size changed: made again at the next picture) */
@@ -423,12 +448,20 @@ static DWORD WINAPI player(LPVOID arg) {
                 if (!g_vid || g_vw != ow || g_vh != oh) { free(g_vid); g_vid = (uint8_t *)malloc((size_t)ow * oh * 4); g_vw = ow; g_vh = oh; }
                 if (g_vid) { memcpy(g_vid, rgba, (size_t)ow * oh * 4); g_vgen++; g_st.w = ow; g_st.h = oh; }
                 unlock();
-                shown++;
+                shown++; pf_shown++; handed_at = now_s();
             }
             free(due[i]);
         }
         double tn = now_s();
         if (tn - fps_t0 >= 2.0) { lock(); g_st.fps = (float)(shown / (tn - fps_t0)); unlock(); shown = 0; fps_t0 = tn; }
+        if (tn - pf_t0 >= 10.0) {                     /* (2026-12-15) what the giant screen costs this PC: grep ^perfroom */
+            double cpu, ws; perf_proc(pf_st, &cpu, &ws);
+            printf("perfroom: tv: %s %dx%d: decode only %.1f ms avg (%d), decode+scale %.1f ms avg (%d), slowest %.1f ms, %.1f pictures/s shown, %.1f s queued, game CPU %.0f%%, RAM %.0f MB\n",
+                   light ? "light" : "full", ow, oh, pf_ndec ? pf_dec / pf_ndec : 0.0, pf_ndec, pf_nfull ? pf_full / pf_nfull : 0.0, pf_nfull, pf_dec_max,
+                   pf_shown / (tn - pf_t0), ahead > 0 ? ahead : 0.0, cpu, ws);
+            fflush(stdout);
+            pf_t0 = tn; pf_dec = pf_dec_max = pf_full = 0; pf_ndec = pf_nfull = pf_shown = 0;
+        }
         Sleep(nd ? 1 : 4);
     }
     tvd_close(vd); tvd_close(ad); free(rgba);

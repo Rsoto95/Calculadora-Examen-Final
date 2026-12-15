@@ -15,6 +15,7 @@
 #include <windows.h>
 #include "juke.h"
 #include "arc_read.h"
+#include "tv_stream.h"                  /* (perf_proc: the perfroom line) */
 #define MINIMP3_NO_SIMD
 #include "minimp3.h"                    /* (declarations: the code is in nnaudio.c) */
 
@@ -31,7 +32,9 @@ void nnmisc_language(char out[16]);
 #define FADE_IN (RATE * 3 / 10)
 #define FADE_OUT (RATE * 3 / 2)
 #define IDLE_STOP_S 3.0                 /* no room frame this long: the song's thread ends (a fight started) */
-#define CACHE_MOST (400ll << 20)
+static volatile LONG g_light;                  /* (2026-12-15) the rooms' light mode: the cache 100 MB instead of 400 MB */
+#define CACHE_MOST (g_light ? (100ll << 20) : (400ll << 20))
+void juke_set_light(int on) { InterlockedExchange(&g_light, on ? 1 : 0); }
 
 static void jk_log(const char *fmt, ...) {
     char b[400]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
@@ -174,22 +177,21 @@ int juke_cached(uint32_t n) {
     fseek(f, 0, SEEK_END); long l = ftell(f); fclose(f);
     return l > 0;
 }
-static void cache_trim(void) {                  /* oldest copies out past CACHE_MOST (Windows; elsewhere kept) */
-#ifdef _WIN32
-    char d[MAX_PATH], pat[MAX_PATH + 8]; cache_dir(d, sizeof d); snprintf(pat, sizeof pat, "%s\\*.mp3", d);
+static void cache_trim(void) {                  /* oldest copies out past CACHE_MOST (2026-12-15: Linux too) */
+    char d[MAX_PATH], pat[MAX_PATH + 8]; cache_dir(d, sizeof d); snprintf(pat, sizeof pat, "%s/*.mp3", d);
     for (int round = 0; round < 64; round++) {
         WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pat, &fd);
         if (h == INVALID_HANDLE_VALUE) return;
-        long long total = 0; FILETIME old = {0xffffffff, 0xffffffff}; char oldest[MAX_PATH] = "";
+        long long total = 0; unsigned long long old = ~0ull; char oldest[MAX_PATH] = "";
         do {
             total += ((long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
-            if (CompareFileTime(&fd.ftLastWriteTime, &old) < 0) { old = fd.ftLastWriteTime; snprintf(oldest, sizeof oldest, "%s", fd.cFileName); }
+            unsigned long long t = ((unsigned long long)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+            if (t < old) { old = t; snprintf(oldest, sizeof oldest, "%s", fd.cFileName); }
         } while (FindNextFileA(h, &fd));
         FindClose(h);
         if (total <= CACHE_MOST || !oldest[0]) return;
-        char p[MAX_PATH * 2]; snprintf(p, sizeof p, "%s\\%s", d, oldest); remove(p);
+        char p[MAX_PATH * 2]; snprintf(p, sizeof p, "%s/%s", d, oldest); remove(p);
     }
-#endif
 }
 static SRWLOCK g_dl_lock = SRWLOCK_INIT;
 static int cache_fetch(uint32_t n, volatile long *count) {      /* 1 = the copy is here */
@@ -422,7 +424,17 @@ static DWORD WINAPI song_thread(LPVOID arg) {
     if (!sb) { src_free(&s); if (j.gen == g_gen) InterlockedExchange(&g_have, 0); return 0; } double sp = 0, step = (double)s.rate / RATE;
     int16_t out[2 * 2400];
     uint64_t src_at = 0;
+    double pf_st[2] = {0, 0}, pf_t0 = juke_now_s(), pf_ms = 0; uint64_t pf_frames = 0;      /* (2026-12-15) the perfroom line */
+    { double c0, w0; perf_proc(pf_st, &c0, &w0); }
     while (j.gen == g_gen) {
+        if (juke_now_s() - pf_t0 >= 30.0) {
+            double cpu, ws, el = juke_now_s() - pf_t0; perf_proc(pf_st, &cpu, &ws);
+            printf("perfroom: juke: %s, decode %.1f ms per second of sound (%.2f%% of one core), ring %.1f s ahead, game CPU %.0f%%, RAM %.0f MB%s\n",
+                   s.kind == 0 ? "Smash song (Opus)" : "club song (MP3)", pf_frames ? pf_ms / (pf_frames / (double)RATE) : 0.0,
+                   pf_ms / (el * 10.0), (g_wend - g_mixpos) / (double)RATE, cpu, ws, g_light ? " (light mode)" : "");
+            fflush(stdout);
+            pf_t0 = juke_now_s(); pf_ms = 0; pf_frames = 0;
+        }
         if (juke_now_s() - g_last_room_frame > IDLE_STOP_S) break;      /* (the room is not shown: a fight) */
         LONG64 sk = InterlockedExchange64(&g_seek, -1);
         if (sk >= 0) {
@@ -435,6 +447,7 @@ static DWORD WINAPI song_thread(LPVOID arg) {
         LONG64 w = g_wend;
         if ((uint64_t)w >= total48 || w - g_mixpos > RING - 4800) { Sleep(10); continue; }
         int n = 0;
+        double pd0 = juke_now_s();
         if (s.rate == RATE) n = src_read(&s, out, 2400);
         else {
             while (n < 2400) {
@@ -454,6 +467,7 @@ static DWORD WINAPI song_thread(LPVOID arg) {
                 n++; sp += step;
             }
         }
+        pf_ms += (juke_now_s() - pd0) * 1000.0; if (n > 0) pf_frames += (uint64_t)n;
         if (n <= 0) { InterlockedExchange64(&g_total48, w); total48 = (uint64_t)w; continue; }      /* (the source ended early: that is its length) */
         for (int i = 0; i < n; i++) { long k = (long)((w + i) % RING); g_ring[k * 2] = out[i * 2]; g_ring[k * 2 + 1] = out[i * 2 + 1]; }
         InterlockedExchange64(&g_wend, w + n);

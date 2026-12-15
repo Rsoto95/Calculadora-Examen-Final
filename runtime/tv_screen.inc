@@ -19,6 +19,9 @@ static void tv_names(const NetTourney *t, char *a, size_t na, char *b, size_t nb
     snprintf(a, na, "%.*s", (int)(bar - t->onst_names), t->onst_names); snprintf(b, nb, "%s", bar + 1);
 }
 /* the state over the picture: connecting, buffering, the stream ended */
+/* (2026-12-15) the rooms' light mode (menu.cpp rooms_light): the stage lights off unless turned on with X this session */
+static int g_tv_lights_touched;
+static int tv_lights_on(void) { return g_tv_lights && (!rooms_light() || g_tv_lights_touched); }
 static void tv_state_text(ImDrawList *dl, ImFont *f, ImVec2 c, float s, const TvStatus &st, const char *name) {
     const char *t = st.state == TV_NO_DECODER ? "This game cannot play video (no FFmpeg): update with the Launcher"
                   : st.state == TV_ENDED ? "The stream stopped: reconnecting..."
@@ -74,22 +77,31 @@ static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float 
             ImVec2 c0 = dl->GetClipRectMin(), c1 = dl->GetClipRectMax();
             static double seen_at = -100;
             if (B1.x > c0.x && B0.x < c1.x && B1.y > c0.y && B0.y < c1.y) seen_at = now;
-            if (g_tv_open || now - seen_at < 4.0) tv_want(t->tv_sid, g_tv_vol * near_, g_tv_vol > 0 ? 1.0f - 0.75f * near_ : 1.0f);
+            if (g_tv_open || (!rooms_light() && now - seen_at < 4.0)) tv_want(t->tv_sid, g_tv_vol * near_, g_tv_vol > 0 ? 1.0f - 0.75f * near_ : 1.0f);      /* (light mode: only when opened) */
             if (strcmp(g_tv_seen_sid, t->tv_sid)) {    /* (a new stream: once) */
                 snprintf(g_tv_seen_sid, sizeof g_tv_seen_sid, "%s", t->tv_sid);
-                char m[160]; snprintf(m, sizeof m, "%s is streaming: look at the big screen (A in front of the stage: full screen)", t->tv_name[0] ? t->tv_name : "A club streamer");
+                char m[200]; snprintf(m, sizeof m, rooms_light() ? "%s is streaming: press A in front of the stage to watch (light rooms)" : "%s is streaming: look at the big screen (A in front of the stage: full screen)", t->tv_name[0] ? t->tv_name : "A club streamer");
                 hs_toast(m, IM_COL32(255, 120, 200, 255));
                 printf("menu: tv: %s live on the giant screen (%s)\n", t->tv_name, t->tv_sid); fflush(stdout);
             }
         } else g_tv_seen_sid[0] = 0;
         /* the screen's glow on the wall around it (pulsing with the lights while live) */
-        if (live) for (int k = 3; k >= 1; k--) {
+        if (live && tv_lights_on()) for (int k = 3; k >= 1; k--) {
             float g = (2.5f + 2.0f * k) * z * (0.8f + 0.2f * sinf(now * 2.2f));
             ImU32 c = k == 1 ? IM_COL32(255, 80, 200, 70) : k == 2 ? IM_COL32(150, 80, 255, 40) : IM_COL32(60, 200, 255, 22);
             dl->AddRectFilled(ImVec2(B0.x - g, B0.y - g), ImVec2(B1.x + g, B1.y + g), c, g);
         }
         dl->AddRectFilled(B0, B1, IM_COL32(6, 6, 12, 255));
-        if (live && st.state == TV_PLAYING && st.w > 0) {
+        if (live && rooms_light() && !g_tv_open) {     /* (2026-12-15) light mode: nothing fetched until it is opened */
+            for (float y = B0.y; y < B1.y; y += 2 * z) dl->AddLine(ImVec2(B0.x, y), ImVec2(B1.x, y), IM_COL32(40, 20, 60, 90));
+            float s = bh * 0.14f, pw = tv_live_pill(dl, F, ImVec2((B0.x + B1.x) * 0.5f - bh * 0.25f, B0.y + bh * 0.16f), s); (void)pw;
+            char nm[96]; snprintf(nm, sizeof nm, "%s", t->tv_name[0] ? t->tv_name : "The tournament's stream");
+            float s1 = bh * 0.09f; hs_text_outline(dl, F, s1, ImVec2((B0.x + B1.x - hs_w(F, s1, nm)) * 0.5f, B0.y + bh * 0.42f), IM_COL32(255, 255, 255, 240), IM_COL32(40, 10, 60, 230), nm);
+            float s2 = bh * 0.065f; const char *t2 = "Press A in front of the stage to watch";
+            dl->AddText(f, s2, ImVec2((B0.x + B1.x - hs_w(f, s2, t2)) * 0.5f, B0.y + bh * 0.64f), IM_COL32(255, 200, 90, 240), t2);
+            float s3 = bh * 0.045f; const char *t3 = "(light rooms: F1 > Graphics)";
+            dl->AddText(f, s3, ImVec2((B0.x + B1.x - hs_w(f, s3, t3)) * 0.5f, B0.y + bh * 0.78f), IM_COL32(200, 190, 220, 180), t3);
+        } else if (live && st.state == TV_PLAYING && st.w > 0) {
             ImVec2 p0, p1; tv_box_fit(tv_aspect(st), B0, B1, &p0, &p1);
             dl->AddImage((ImTextureID)(intptr_t)MENU_STREAM, p0, p1);
         } else if (live) {
@@ -106,13 +118,13 @@ static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float 
         }
         if (R.has_stg) {                                /* the platform's neon lip: pulsing while live, steady and dim when not */
             ImVec2 l0 = S((float)R.stg[0], (float)R.stg[3] - 6), l1 = S((float)R.stg[2], (float)R.stg[3]);
-            float a = live ? 0.55f + 0.45f * sinf(now * 3.0f) : 0.25f;
+            float a = live && tv_lights_on() ? 0.55f + 0.45f * sinf(now * 3.0f) : 0.25f;
             dl->AddRectFilled(ImVec2(l0.x, l0.y - 2 * z), ImVec2(l1.x, l1.y + 6 * z), hs_alpha(IM_COL32(255, 90, 210, 90), a));
         }
         return;
     }
     /* over the players: the beams (two rigs above the screen's sides, sweeping over the stage while live) */
-    if (live && g_tv_lights && R.has_stg) {
+    if (live && tv_lights_on() && R.has_stg) {
         static const ImU32 cols[4] = {IM_COL32(170, 80, 255, 46), IM_COL32(40, 220, 255, 40), IM_COL32(255, 60, 190, 44), IM_COL32(120, 255, 160, 34)};
         const float rx[4] = {(float)R.big[0] - 36, (float)R.big[0] - 14, (float)R.big[2] + 14, (float)R.big[2] + 36};
         for (int k = 0; k < 4; k++) {
@@ -154,7 +166,10 @@ static int tv_keys(uint64_t down) {                     /* its keys while open (
     if (down & (BIT(B_R) | BIT(B_RIGHT))) v += 0.1f;
     if (v < 0) v = 0; if (v > 1) v = 1;
     if (v != g_tv_vol) { g_tv_vol = v; hm_config_save(); }
-    if (down & BIT(B_X)) { g_tv_lights = !g_tv_lights; hm_config_save(); hs_toast(g_tv_lights ? "The stage's lights: on" : "The stage's lights: off (lighter for slow PCs)", IM_COL32(200, 200, 255, 255)); }
+    if (down & BIT(B_X)) {
+        if (tv_lights_on()) g_tv_lights = 0; else { g_tv_lights = 1; g_tv_lights_touched = 1; }
+        hm_config_save(); hs_toast(tv_lights_on() ? "The stage's lights: on" : "The stage's lights: off (lighter for slow PCs)", IM_COL32(200, 200, 255, 255));
+    }
     if (down & (BIT(B_B) | BIT(B_A) | BIT(B_PLUS))) { g_tv_open = 0; printf("menu: tv screen closed\n"); fflush(stdout); }
     return 1;
 }
@@ -183,7 +198,7 @@ static void tv_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     float by = H * 0.95f, bs = H * 0.024f, bx = W * 0.03f;
     char vol[40]; snprintf(vol, sizeof vol, "Volume %d%%", (int)(g_tv_vol * 100 + 0.5f));
     hs_button(dl, f, bs, &bx, by, "L/R", vol);
-    hs_button(dl, f, bs, &bx, by, "X", g_tv_lights ? "Stage lights: on" : "Stage lights: off");
+    hs_button(dl, f, bs, &bx, by, "X", tv_lights_on() ? "Stage lights: on" : "Stage lights: off");
     hs_button(dl, f, bs, &bx, by, "B", "Back to the room");
     const char *d = "A few seconds behind the stream";
     dl->AddText(f, bs * 0.85f, ImVec2(W * 0.97f - hs_w(f, bs * 0.85f, d), by - bs * 0.45f), IM_COL32(140, 140, 170, 255), d);

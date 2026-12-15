@@ -632,6 +632,11 @@ static void settings_init(int cw, int ch) {
     (void)cw; (void)ch;
 }
 static void ini(const char *key, const char *value) { gfx_ini_set(key, value); }
+/* (2026-12-15, owner: "tengo miedo ... 8gb de ram o poco poder de procesamiento ... el stream") the rooms' light mode
+ * (gfx_options light_rooms; F1 > Graphics changes it at once): the giant screen's stream only when opened, 640x360 at
+ * 15 fps, no stage lights by default, the Rocola's cache 100 MB */
+static int g_rooms_light = -1;
+static int rooms_light(void) { if (g_rooms_light < 0) g_rooms_light = gfx_options()->light_rooms ? 1 : 0; return g_rooms_light; }
 static int restart_pending(void) {
     return S.vsync != S0.vsync || S.latency != S0.latency || S.renderer != S0.renderer || S.aniso != S0.aniso || S.profile != S0.profile || S.wait != S0.wait ||
            S.prepare != S0.prepare || S.load != S0.load || S.console != S0.console || S.runahead != S0.runahead || S.lang != S0.lang || S.unlock != S0.unlock ||
@@ -1178,6 +1183,20 @@ static void sec_graphics(void) {
             }
             ImGui::EndPopup();
         }
+    }
+    {   /* (2026-12-15) the rooms' light mode: at once, no restart */
+        const GfxOptions *go = gfx_options();
+        bool lr = rooms_light() != 0;
+        if (ImGui::Checkbox("Light rooms (weak PCs)", &lr)) {
+            g_rooms_light = lr ? 1 : 0;
+            ini("light_rooms", (lr ? 1 : 0) == go->light_rooms_auto ? "auto" : lr ? "on" : "off");
+            printf("menu: light rooms turned %s\n", lr ? "on" : "off"); fflush(stdout);
+        }
+        char hb[400];
+        snprintf(hb, sizeof hb, "The Tournament Room's stream plays only when you open it (A at the stage), smaller, without the stage lights; the Rocola keeps fewer songs on disk. "
+                 "%s by itself on this PC (%d GB of RAM, %d CPU threads; auto turns it on with low memory mode or 4 threads or fewer).",
+                 go->light_rooms_auto ? "On" : "Off", go->ram_gb, go->cpu_threads);
+        help(hb);
     }
     if (combo("Console mode", &S.console, k_console, N(k_console))) ini("console_mode", k_console[S.console]);
     tag(1, S.console != S0.console);

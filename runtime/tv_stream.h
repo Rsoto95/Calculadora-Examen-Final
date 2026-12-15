@@ -24,7 +24,11 @@ void tv_stop(const char *why);
 int tv_running(void);
 void tv_status(TvStatus *o);
 int tv_frame(unsigned char **rgba, int *w, int *h, unsigned *gen);   /* the newest picture when gen changed: a malloc'd copy (1), else 0 */
-void tv_mix(int16_t *out, int frames, int rate);       /* (nnaudio) its sound added to a stereo buffer */
+void tv_mix(int16_t *out, int frames, int rate);
+/* (2026-12-15) the rooms' light mode (menu.cpp rooms_light): the picture at most 640x360 and handed over at 15 fps */
+void tv_set_light(int on);
+/* (2026-12-15) the process's CPU use since the last call (% of the whole CPU) and its memory in RAM (MB): the perfroom lines */
+void perf_proc(double st[2], double *cpu_pct, double *ws_mb);      /* st: the caller's own (zeroed at first) */       /* (nnaudio) its sound added to a stereo buffer */
 #ifdef __cplusplus
 }
 #endif

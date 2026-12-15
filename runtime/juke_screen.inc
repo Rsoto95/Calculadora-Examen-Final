@@ -372,6 +372,7 @@ static void jk_time(char *out, size_t n, float s) { int t = (int)(s < 0 ? 0 : s)
 /* ---- every frame of the room's screen */
 static void jk_frame(const NetHall *h) {
     g_jk_coins = h->mm_known ? h->mm_balance - h->mm_held : -1;
+    tv_set_light(rooms_light()); juke_set_light(rooms_light());      /* (2026-12-15) the rooms' light mode, F1 > Graphics */
     const int room = (g_hm_view == 1 && g_hm_room == 1) ? 2 : 1;
     g_jk_known = net_juke_state(&g_jk);
     static double asked;
