@@ -155,12 +155,94 @@ static void arc_add(const char *name, int is_dir) {
     else arc_title(g, base);
     g_ngames++;
 }
+/* (2026-12-15: the owner's ssf2t was a loose folder: FBNeo only reads zips) a set unpacked in a folder gets its <name>.zip
+ * beside it, made here: stored (no compression), the files by name, fixed dates, so the same files always make the very
+ * same zip (two players' hashes agree). Remade when the folder changes (system\<name>.made keeps its folder hash); a zip
+ * of the player's own (no .made) is never touched. */
+static uint32_t crc32_upd(uint32_t c, const uint8_t *p, size_t n) {
+    static uint32_t t[256]; static int init;
+    if (!init) { for (uint32_t i = 0; i < 256; i++) { uint32_t k = i; for (int j = 0; j < 8; j++) k = k & 1 ? 0xEDB88320u ^ (k >> 1) : k >> 1; t[i] = k; } init = 1; }
+    c = ~c; for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 255] ^ (c >> 8); return ~c;
+}
+static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void put32(uint8_t *p, uint32_t v) { put16(p, v & 0xFFFF); put16(p + 2, v >> 16); }
+static int zip_folder(const char *dir, const char *zip) {
+    char *names[256]; int n = 0;
+#ifdef _WIN32
+    char pat[MAX_PATH + 64]; snprintf(pat, sizeof pat, "%s\\*", dir);
+    WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(pat, &fd);
+    if (fh != INVALID_HANDLE_VALUE) { do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n < 256) names[n++] = _strdup(fd.cFileName); } while (FindNextFileA(fh, &fd)); FindClose(fh); }
+#else
+    DIR *d = opendir(dir); struct dirent *e;
+    while (d && (e = readdir(d))) { char q[MAX_PATH + 128]; struct stat st; snprintf(q, sizeof q, "%s/%s", dir, e->d_name); if (e->d_name[0] != '.' && n < 256 && !stat(q, &st) && S_ISREG(st.st_mode)) names[n++] = strdup(e->d_name); }
+    if (d) closedir(d);
+#endif
+    if (!n) return 0;
+    qsort(names, (size_t)n, sizeof *names, name_cmp);
+    char tmp[MAX_PATH + 96]; snprintf(tmp, sizeof tmp, "%s.part", zip);
+    FILE *o = fopen(tmp, "wb");
+    uint8_t *cd = (uint8_t *)malloc((size_t)n * (46 + 256)); size_t cdn = 0; uint32_t off = 0; int ok = o && cd;
+    for (int i = 0; i < n && ok; i++) {
+        char p[MAX_PATH + 128]; snprintf(p, sizeof p, "%s/%s", dir, names[i]);
+        FILE *f = fopen(p, "rb"); uint8_t *buf = NULL; long sz = 0;
+        if (f && !fseek(f, 0, SEEK_END) && (sz = ftell(f)) >= 0 && sz < (256L << 20) && !fseek(f, 0, SEEK_SET) && (buf = (uint8_t *)malloc((size_t)sz + 1)) && fread(buf, 1, (size_t)sz, f) == (size_t)sz) {
+            uint32_t crc = crc32_upd(0, buf, (size_t)sz); size_t nl = strlen(names[i]); if (nl > 255) nl = 255;
+            uint8_t h[30]; memset(h, 0, sizeof h);
+            put32(h, 0x04034b50); put16(h + 4, 10); put16(h + 10, 0); put16(h + 12, 0x21);      /* (stored, 1980-01-01) */
+            put32(h + 14, crc); put32(h + 18, (uint32_t)sz); put32(h + 22, (uint32_t)sz); put16(h + 26, (unsigned)nl);
+            ok = fwrite(h, 1, 30, o) == 30 && fwrite(names[i], 1, nl, o) == nl && fwrite(buf, 1, (size_t)sz, o) == (size_t)sz;
+            uint8_t *c = cd + cdn; memset(c, 0, 46);
+            put32(c, 0x02014b50); put16(c + 4, 20); put16(c + 6, 10); put16(c + 14, 0x21);
+            put32(c + 16, crc); put32(c + 20, (uint32_t)sz); put32(c + 24, (uint32_t)sz); put16(c + 28, (unsigned)nl); put32(c + 42, off);
+            memcpy(c + 46, names[i], nl); cdn += 46 + nl;
+            off += 30 + (uint32_t)nl + (uint32_t)sz;
+        } else ok = 0;
+        free(buf); if (f) fclose(f);
+    }
+    if (ok) {
+        uint8_t eo[22]; memset(eo, 0, sizeof eo);
+        put32(eo, 0x06054b50); put16(eo + 8, (unsigned)n); put16(eo + 10, (unsigned)n); put32(eo + 12, (uint32_t)cdn); put32(eo + 16, off);
+        ok = fwrite(cd, 1, cdn, o) == cdn && fwrite(eo, 1, 22, o) == 22;
+    }
+    if (o && fclose(o)) ok = 0;
+    if (ok) { DeleteFileA(zip); ok = MoveFileA(tmp, zip) != 0; }
+    if (!ok) DeleteFileA(tmp);
+    for (int i = 0; i < n; i++) free(names[i]);
+    free(cd);
+    printf("arcade: %s made from its folder (%d files): %s\n", zip, n, ok ? "ok" : "FAILED"); fflush(stdout);
+    return ok;
+}
+static void zip_sets(void) {                            /* every set folder (not system / saves): its zip, made or remade */
+    char *dirs[64]; int n = 0;
+#ifdef _WIN32
+    char pat[MAX_PATH + 64]; snprintf(pat, sizeof pat, "%s\\*", g_dir);
+    WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(pat, &fd);
+    if (fh != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != '.' && n < 64) dirs[n++] = _strdup(fd.cFileName); } while (FindNextFileA(fh, &fd)); FindClose(fh); }
+#else
+    DIR *dd = opendir(g_dir); struct dirent *e;
+    while (dd && (e = readdir(dd))) { char q[MAX_PATH + 128]; struct stat st; snprintf(q, sizeof q, "%s/%s", g_dir, e->d_name); if (e->d_name[0] != '.' && n < 64 && !stat(q, &st) && S_ISDIR(st.st_mode)) dirs[n++] = strdup(e->d_name); }
+    if (dd) closedir(dd);
+#endif
+    char sys[MAX_PATH + 32]; snprintf(sys, sizeof sys, "%s/system", g_dir); CreateDirectoryA(sys, NULL);
+    for (int i = 0; i < n; i++) {
+        if (_stricmp(dirs[i], "system") && _stricmp(dirs[i], "saves") && strlen(dirs[i]) < 60) {
+            char dir[MAX_PATH + 96], zip[MAX_PATH + 96], made[MAX_PATH + 96];
+            snprintf(dir, sizeof dir, "%s/%s", g_dir, dirs[i]); snprintf(zip, sizeof zip, "%s/%s.zip", g_dir, dirs[i]); snprintf(made, sizeof made, "%s/%s.made", sys, dirs[i]);
+            uint32_t sz = 0, h = dir_hash(dir, &sz), was = 0;
+            int have_zip = GetFileAttributesA(zip) != INVALID_FILE_ATTRIBUTES;
+            FILE *m = fopen(made, "rb"); int mine = m != NULL; if (m) { if (fscanf(m, "%x", &was) != 1) was = 0; fclose(m); }
+            if (sz && (!have_zip || (mine && was != h)) && zip_folder(dir, zip)) { m = fopen(made, "wb"); if (m) { fprintf(m, "%08x\n", h); fclose(m); } }
+        }
+        free(dirs[i]);
+    }
+}
 int arc_games(ArcGame *out, int max) {
     arc_paths();
     glock();
     ULONGLONG now = GetTickCount64();
     if (!g_games_at || now - g_games_at > 2000) {
         g_games_at = now; g_ngames = 0;
+        zip_sets();
         /* zips and ROM files first, then unpacked sets */
         for (int pass = 0; pass < 2; pass++) {
 #ifdef _WIN32
@@ -309,9 +391,16 @@ static ULONGLONG g_sent_at[ARC_HIST], g_last_rx;
 static uint8_t *g_states[ARC_STATES]; static size_t g_ssize;
 static uint32_t g_crc_mine[8], g_crc_f[8];
 
+static char g_missing[160]; static int g_nmissing;      /* (FBNeo: "ROM at index 7 with name sfx.13m and CRC 0x.. is required") */
 static void core_log(enum retro_log_level level, const char *fmt, ...) {
     if (level < RETRO_LOG_WARN) return;
     char b[400]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    {   const char *w = strstr(b, " with name "); char nm[64];
+        if (w && strstr(b, "is required") && sscanf(w + 11, "%63s", nm) == 1) {
+            size_t L0 = strlen(g_missing);
+            if (L0 + strlen(nm) + 3 < sizeof g_missing) snprintf(g_missing + L0, sizeof g_missing - L0, "%s%s", g_nmissing ? ", " : "", nm);
+            g_nmissing++;
+        } }
     size_t L = strlen(b); while (L && (b[L - 1] == '\n' || b[L - 1] == '\r')) b[--L] = 0;
     printf("arcade: core: %s\n", b); fflush(stdout);
 }
@@ -406,7 +495,7 @@ static void core_close(void) {
 }
 
 static void st_msg(const char *fmt, ...) {
-    char b[120]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    char b[240]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
     lock(); snprintf(g_st.msg, sizeof g_st.msg, "%s", b); unlock();
     printf("arcade: %s\n", b); fflush(stdout);
 }
@@ -485,7 +574,14 @@ static DWORD WINAPI arc_thread(void *arg) {
     g_fps = 60.0; g_rate = 48000.0; g_aspect = 4.0f / 3.0f; g_fmt = RETRO_PIXEL_FORMAT_0RGB1555;
     if (!core_open(g_game.core)) { st_msg("The emulator could not be started"); goto out; }
     struct retro_game_info gi; memset(&gi, 0, sizeof gi); gi.path = path;
-    if (!C.load(&gi)) { st_msg("%s did not load: is it the right file? (%s)", g_game.title, g_game.file); core_close(); goto out; }
+    g_missing[0] = 0; g_nmissing = 0;
+    int loaded = C.load(&gi);
+    if (g_nmissing) {                                   /* (the set lacks files: say which, not FBNeo's white page) */
+        st_msg("%s lacks %d file%s:\n%s\nPut them in its folder or its .zip in your arcade folder (a clone also needs its parent's .zip beside it).", g_game.file, g_nmissing, g_nmissing > 1 ? "s" : "", g_missing);
+        if (loaded) C.unload();
+        core_close(); goto out;
+    }
+    if (!loaded) { st_msg("%s did not load: is it the right file? (%s)", g_game.title, g_game.file); core_close(); goto out; }
     {   struct retro_system_av_info av; memset(&av, 0, sizeof av); C.get_av(&av);
         if (av.timing.fps > 1) g_fps = av.timing.fps; if (av.timing.sample_rate > 1000) g_rate = av.timing.sample_rate;
         if (av.geometry.base_height) g_aspect = av.geometry.aspect_ratio > 0 ? av.geometry.aspect_ratio : (float)av.geometry.base_width / av.geometry.base_height; }

@@ -9,7 +9,7 @@ static ArcGame g_ac_games[64]; static int g_ac_ng; static double g_ac_scan;
 static NetArcCab g_ac_cabs[NET_ARC_CABS]; static int g_ac_ncab;
 static unsigned g_ac_gen;                               /* (menu_stream_take) the last frame handed over */
 static double g_ac_minus_t0, g_ac_end_t; static int g_ac_end_shown;
-static char g_ac_end_msg[120];
+static char g_ac_end_msg[240];
 
 extern "C" int menu_stream_take(unsigned char **rgba, int *w, int *h) { return arc_running() ? arc_frame(rgba, w, h, &g_ac_gen) : 0; }
 
@@ -183,10 +183,14 @@ static void ac_draw_game(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H,
     hs_button(dl, f, bs, &bx, by, "+", "Start"); hs_button(dl, f, bs, &bx, by, "-", "Coin (hold: leave)");
     dl->AddText(f, bs, ImVec2(bx, by - bs * 0.5f), dim, "Esc / Home: leave");
     if ((!st.on || st.ended) && (st.msg[0] || g_ac_end_shown)) {
-        const char *m = g_ac_end_shown ? g_ac_end_msg : st.msg; float ms = H * 0.032f, mw = hs_w(f, ms, m);
-        dl->AddRectFilled(ImVec2(W * 0.5f - mw * 0.5f - ms, H * 0.45f - ms), ImVec2(W * 0.5f + mw * 0.5f + ms, H * 0.45f + ms * 1.4f), IM_COL32(20, 16, 40, 240), ms * 0.4f);
-        dl->AddText(f, ms, ImVec2(W * 0.5f - mw * 0.5f, H * 0.45f - ms * 0.3f), white, m);
-        if (g_ac_end_shown) { const char *k = "A: back to the room"; dl->AddText(f, ms * 0.7f, ImVec2(W * 0.5f - hs_w(f, ms * 0.7f, k) * 0.5f, H * 0.45f + ms * 0.9f), dim, k); }
+        const char *m = g_ac_end_shown ? g_ac_end_msg : st.msg; float ms = H * 0.032f;
+        char ln[4][120]; int nl = 0;                    /* (2026-12-15: a message of up to 4 lines, split at '\n') */
+        for (const char *q = m; *q && nl < 4; nl++) { const char *e = strchr(q, '\n'); size_t k = e ? (size_t)(e - q) : strlen(q); if (k > 119) k = 119; memcpy(ln[nl], q, k); ln[nl][k] = 0; q = e ? e + 1 : q + strlen(q); }
+        float mw = 0; for (int i = 0; i < nl; i++) { float w_ = hs_w(f, i ? ms * 0.75f : ms, ln[i]); if (w_ > mw) mw = w_; }
+        float y0 = H * 0.45f - ms * 0.3f, y1 = y0 + ms * 1.2f + (nl - 1) * ms * 0.95f;
+        dl->AddRectFilled(ImVec2(W * 0.5f - mw * 0.5f - ms, y0 - ms * 0.7f), ImVec2(W * 0.5f + mw * 0.5f + ms, y1 + ms * (g_ac_end_shown ? 1.3f : 0.5f)), IM_COL32(20, 16, 40, 240), ms * 0.4f);
+        for (int i = 0; i < nl; i++) { float s_ = i ? ms * 0.75f : ms; dl->AddText(f, s_, ImVec2(W * 0.5f - hs_w(f, s_, ln[i]) * 0.5f, y0 + (i ? ms * 0.3f + i * ms * 0.95f : 0)), i ? IM_COL32(255, 210, 120, 255) : white, ln[i]); }
+        if (g_ac_end_shown) { const char *k = "A: back to the room"; dl->AddText(f, ms * 0.7f, ImVec2(W * 0.5f - hs_w(f, ms * 0.7f, k) * 0.5f, y1 + ms * 0.2f), dim, k); }
     }
     (void)h;
 }

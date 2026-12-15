@@ -19,7 +19,7 @@ typedef struct {
     int frame, rollbacks, ping_ms, stalled, desyncs, delay;
     int ended;              /* the session ended by itself (msg says why); arc_stop clears it */
     uint32_t session;
-    char rival[33], msg[120], title[48];
+    char rival[33], msg[240], title[48];
 } ArcStatus;
 const char *arc_dir(void);                      /* <project>\arcade (made when missing) */
 int arc_games(ArcGame *out, int max);           /* the games in it (read again at most every 2 s) */
