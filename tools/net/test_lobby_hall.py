@@ -576,8 +576,8 @@ def run_chat(lob):
     check("chat: a muted player is told so; nobody else sees the line", lines == [(0, 2, "", "You are muted in the chat.")] and none_chat(a, 0.3), lines)
 
 
-def walk_pos(x, px, py, look, av=0):
-    x.tx(L.HALL_POS, struct.pack(">QHHBB", x.cookie, px, py, look, av))
+def walk_pos(x, px, py, look, av=0, code=0):
+    x.tx(L.HALL_POS, struct.pack(">QHHBBI", x.cookie, px, py, look, av, code))
 
 
 def walks(x, secs=0.6):
@@ -589,10 +589,10 @@ def walks(x, secs=0.6):
         except AssertionError:
             break
         n = b[0]
-        assert len(b) == 1 + 10 * n, (len(b), n)
+        assert len(b) == 1 + 14 * n, (len(b), n)
         for i in range(n):
-            ip, px, py, look, av = struct.unpack_from(">IHHBB", b, 1 + 10 * i)
-            out[ip] = (px, py, look, av)
+            ip, px, py, look, av, code = struct.unpack_from(">IHHBBI", b, 1 + 14 * i)
+            out[ip] = (px, py, look, av) if not code else (px, py, look, av, code)
     return out
 
 
@@ -616,6 +616,11 @@ def run_walk(lob):
     w = walks(b, 0.5)
     check("walk: a step is seen within a tenth of a second or so", w.get(a.ip) == (120, 200, 4, 4), w)
     check("walk: an older game (no HALL_POS) is sent nothing", walks(old, 0.4) == {})
+    walk_pos(a, 130, 200, 8 | 16 | 1, 4, 0x80123456)  # (the Tournament Room, seated, a character of parts)
+    w = walks(b, 0.5)
+    check("walk: the room / seated bits and the parts code go through", w.get(a.ip) == (130, 200, 25, 4, 0x80123456), w)
+    walk_pos(a, 120, 200, 4 | 0, 4)
+    walks(b, 0.3)
     walk_pos(a, 9000, 10, 3, 4)
     w = walks(b, 0.4)
     check("walk: a place off the map is dropped", a.ip not in w or w[a.ip][0] < 8192, w)

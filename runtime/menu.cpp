@@ -3191,7 +3191,7 @@ static int g_hm_view = -1;                              /* 1: the map is the Ran
 static int g_hm_av_open, g_hm_av_at, g_hm_intro;       /* the look picker (the mirror), its cursor; the first-time explanation */
 static int hm_ready(void);
 static void hm_set_view(int map, const char *why);
-static void hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can);
+static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can);
 static int hm_popup_keys(const NetHall *h, uint64_t down);
 static int hm_a_not_play(void);                         /* the map is on and A there is not to sit / queue / challenge */
 static int g_menu_kb_typing(void) { return ImGui::GetIO().WantTextInput; }
@@ -3245,6 +3245,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
     if (!g_hall_open) { g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
+    if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     if (InterlockedExchange(&g_chat_fail, 0)) hs_toast("Typing is not possible here: use the quick messages (right stick)", IM_COL32(255, 120, 90, 255));
     if (g_ct_on) {                                       /* typing: the controller's B cancels; nothing else until it ends */
         if (h.from) ct_stop("a challenge came");
@@ -3393,7 +3394,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     if (down & BIT(B_DOWN)) g_hs_row[g_hs_col] = (g_hs_row[g_hs_col] + 1) % rows[g_hs_col];
     for (int c = 0; c < 2; c++) if (g_hs_row[c] >= rows[c]) g_hs_row[c] = rows[c] ? rows[c] - 1 : 0;
     }
-    if (g_hm_view == 1 && hm_ready()) hm_tick(&h, b, down, can);      /* (2026-12-14) the map: walk; A on what is near (hall_map.inc) */
+    if (g_hm_view == 1 && hm_ready()) down &= ~hm_tick(&h, b, down, can);      /* (2026-12-14) the map: walk; A on what is near (hall_map.inc); B in the Tournament Room is its own */
     else if (down & BIT(B_A)) {
         if (g_hs_col == 0) hs_station_a(&h, g_hs_row[0] + 1, can);
         else if (g_hs_row[1] < h.nmembers) hs_member_a(&h, &h.members[g_hs_row[1]], can);
@@ -4442,7 +4443,9 @@ static void draw_hall_screen(void) {
         if (h.ready_me >= 0) { if (h.state == NET_HP_SEATED || h.state == NET_HP_MATCHED) hs_button(dl, f, bs, &bx, by, "+", h.ready_me == 1 ? "Not ready" : "Ready"); }
         else if (!rbn_hs_waiting() && !nnhid_pilot_on() && h.state != NET_HP_PLAYING) hs_button(dl, f, bs, &bx, by, "+", "Get ready");
         int wt_ = h.state == NET_HP_QUEUED && hall_watcher(&h, h.me);
-        hs_button(dl, f, bs, &bx, by, "B", h.state == NET_HP_FREE ? "Leave the room" : wt_ ? "Stop watching" : h.state == NET_HP_QUEUED ? "Leave the line" : h.ready_me == 1 ? "Cancel the start" : "Stand up");
+        if (map_ && g_hm_tsit) hs_button(dl, f, bs, &bx, by, "B", "Stand up");      /* (2026-12-14) the Tournament Room */
+        else if (map_ && g_hm_room == 1 && h.state == NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "B", "Back to the Ranked Room");
+        else hs_button(dl, f, bs, &bx, by, "B", h.state == NET_HP_FREE ? "Leave the room" : wt_ ? "Stop watching" : h.state == NET_HP_QUEUED ? "Leave the line" : h.ready_me == 1 ? "Cancel the start" : "Stand up");
         if (h.state == NET_HP_QUEUED) hs_button(dl, f, bs, &bx, by, "Y", wt_ ? "Stop watching" : "Leave the line"); else if (h.state != NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "Y", "Stand up");
         else hs_button(dl, f, bs, &bx, by, "Y", "Replays");      /* (2026-12-05) */
         hs_button(dl, f, bs, &bx, by, "X", "Fighter");

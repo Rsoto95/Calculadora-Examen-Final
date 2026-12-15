@@ -85,9 +85,30 @@ def gradient(w, h, stops):
 
 
 LED = [(0.0, (40, 255, 120)), (0.38, (40, 225, 255)), (0.62, (60, 160, 255)), (0.8, (190, 70, 255)), (1.0, (255, 70, 220))]
+LEDS = {"ranked": LED,      # (the Tournament Room: the logo's colours, purple -> pink -> coral)
+        "tourney": [(0.0, (150, 60, 255)), (0.45, (255, 60, 170)), (1.0, (255, 130, 80))]}
 
 
-def light(lo, hi, W, H, TS):
+def logo_pixel(art_root, width):
+    """(owner 2026-12-14: "Smash House, as pixel art") the club's logo (hall_art_src/logo/smash_house.png: its own picture,
+    on a white card) cut out and made width px wide, with few colours and hard edges: pixel art"""
+    im = Image.open(os.path.join(art_root, "logo", "smash_house.png")).convert("RGBA")
+    px = im.load()
+    W, H = im.size
+    for y in range(H):
+        for x in range(W):
+            r, g, b, al = px[x, y]
+            if (r > 225 and g > 225 and b > 225) or (r < 12 and g < 12 and b < 12 and (x < 25 or y < 25 or x > W - 25 or y > H - 25)):
+                px[x, y] = (0, 0, 0, 0)
+    im = im.crop(im.getbbox())
+    sm = im.resize((width, round(width * im.size[1] / im.size[0])), Image.LANCZOS)
+    alpha = sm.split()[3].point(lambda v: 255 if v > 110 else 0)
+    q = sm.convert("RGB").quantize(colors=16, method=Image.MEDIANCUT).convert("RGBA")
+    q.putalpha(alpha)
+    return q
+
+
+def light(lo, hi, W, H, TS, LED=LED):
     """the room's light (the club's LED strips): a colour cast from green (left) through cyan to purple (right), the strip
     along the top of the walls with its glow, its reflections on the glossy floor, a purple spot on the right wall"""
     w, h = W * TS, H * TS
@@ -119,17 +140,111 @@ def light(lo, hi, W, H, TS):
     hi.paste(strip_rgba, (0, 0), mask)                                                      # (the strip is never under anyone)
 
 
+ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", "mirror")),     # the Ranked Room
+         ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit")))                                  # the Tournament Room
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--map", default=os.path.join(HERE, "hall_map.tmj"))
     ap.add_argument("--art", default=None, help="the folder holding mi/ (the pack); default: as the .tmj says")
     ap.add_argument("--out", default=os.path.join(HERE, "out"))
-    ap.add_argument("--preview", default=None)
+    ap.add_argument("--preview", default=None, help="a picture of each room: <name>.png and <name>_tourney.png")
     a = ap.parse_args()
-    with open(a.map, encoding="utf-8") as f:
+    art_root = a.art or os.path.normpath(os.path.join(HERE, "../../../hall_art_src"))
+    os.makedirs(a.out, exist_ok=True)
+    chars = Image.new("RGBA", (24 * 16, CHARS * 64), (0, 0, 0, 0))
+    for i in range(CHARS):
+        c = Image.open(os.path.join(art_root, CHAR_DIR % (i + 1))).convert("RGBA")
+        chars.paste(c.crop((0, 32, 384, 96)), (0, i * 64))
+    rgba_file(os.path.join(a.out, "hall_chars.rgba"), chars)
+    part_lines = parts(art_root, a.out)
+    for k, (tmj, prefix, need) in enumerate(ROOMS):
+        pv = None
+        if a.preview:
+            pv = a.preview if not k else a.preview[:-4] + "_tourney.png"
+        if bake_room(a, os.path.join(HERE, tmj), prefix, need, chars, part_lines if not k else [], pv):
+            return 1
+    return 0
+
+
+# ---- (owner 2026-12-14: "the character generator ... so you can customize your character") LimeZu's Character Generator
+# pieces (hall_art_src/cg/.../Character Pieces/<kind>/16x16, each a full sheet like the premade characters'): each piece as
+# a strip of 28 frames of 16 x 32 (the idle pose looking right, up, left, down; then the walk, 6 per direction), PART_ROW
+# strips a row in hall_parts.rgba; hall_map.map lists them ("part <kind> <style> <colour> <index>"); the game draws a
+# character as body, eyes, outfit, hair, accessory, one over the other
+CG = "cg/Character Generator 2.0 Linux Build/Character Pieces"
+PART_KINDS = (("body", "Bodies", r"Body_(\d+)()"), ("eyes", "Eyes", r"Eyes_(\d+)()"), ("outfit", "Outfits", r"Outfit_(\d+)_(\d+)"),
+              ("hair", "Hairstyles", r"Hairstyle_(\d+)_(\d+)"), ("acc", "Accessories", r"Accessory_(\d+)_[A-Za-z_]+?_(\d+)"))
+PART_W, PART_H, PART_ROW = 28 * 16, 32, 9
+
+
+def rle_file(path, im):
+    """hall_art.c's packed picture: "RLE1", u32 width, u32 height, then runs: u16 n (bit 15: n & 0x7FFF copies of the next
+    4 bytes; else n pixels follow): the pieces are mostly see-through, the plain file would be ~25 MB"""
+    im = im.convert("RGBA")
+    data = im.tobytes()
+    n = im.size[0] * im.size[1]
+    out = [b"RLE1" + struct.pack("<II", im.size[0], im.size[1])]
+    i = 0
+    lit = []
+    def flush():
+        while lit:
+            k = min(len(lit), 0x7FFF)
+            out.append(struct.pack("<H", k) + b"".join(lit[:k]))
+            del lit[:k]
+    while i < n:
+        px = data[i * 4:i * 4 + 4]
+        j = i + 1
+        while j < n and j - i < 0x7FFF and data[j * 4:j * 4 + 4] == px:
+            j += 1
+        if j - i >= 3:
+            flush()
+            out.append(struct.pack("<H", 0x8000 | (j - i)) + px)
+            i = j
+        else:
+            lit.append(px)
+            i += 1
+    flush()
+    with open(path, "wb") as f:
+        f.write(b"".join(out))
+
+
+def parts(art_root, out):
+    import re
+    root = os.path.join(art_root, CG)
+    found = []
+    for kind, folder, pat in PART_KINDS:
+        d = os.path.join(root, folder, "16x16")
+        rows = []
+        for fn in sorted(os.listdir(d)):
+            m = re.fullmatch(pat + r"\.png", fn)
+            if m:
+                rows.append((int(m.group(1)), int(m.group(2) or 1), os.path.join(d, fn)))
+        rows.sort()
+        found += [(kind, st, co, path) for st, co, path in rows]
+    n = len(found)
+    atlas = Image.new("RGBA", (PART_ROW * PART_W, ((n + PART_ROW - 1) // PART_ROW) * PART_H), (0, 0, 0, 0))
+    lines = ["parts %d %d %d %d" % (n, PART_W, PART_H, PART_ROW)]
+    for i, (kind, st, co, path) in enumerate(found):
+        sh = Image.open(path).convert("RGBA")
+        strip = Image.new("RGBA", (PART_W, PART_H), (0, 0, 0, 0))
+        for d in range(4):
+            strip.paste(sh.crop((d * 96, 32, d * 96 + 16, 64)), (d * 16, 0))      # (the idle pose's first frame)
+        strip.paste(sh.crop((0, 64, 384, 96)), (64, 0))                            # (the walk)
+        atlas.paste(strip, ((i % PART_ROW) * PART_W, (i // PART_ROW) * PART_H))
+        lines.append("part %s %d %d %d" % (kind, st, co, i))
+    rle_file(os.path.join(out, "hall_parts.rgba"), atlas)
+    print("parts: %d pieces (%s), %dx%d px, %d KB" % (n, ", ".join("%d %s" % (sum(1 for f in found if f[0] == k), k) for k, _, _ in PART_KINDS),
+                                                  atlas.size[0], atlas.size[1], os.path.getsize(os.path.join(out, "hall_parts.rgba")) // 1024))
+    return lines
+
+
+def bake_room(a, mapfile, prefix, need, chars, extra, preview):
+    with open(mapfile, encoding="utf-8") as f:
         doc = json.load(f)
     W, H, TS = doc["width"], doc["height"], doc["tilewidth"]
-    mapdir = os.path.dirname(os.path.abspath(a.map))
+    mapdir = os.path.dirname(os.path.abspath(mapfile))
+    led = next((q["value"] for q in doc.get("properties", []) if q["name"] == "led"), "ranked")
 
     def img_path(p):
         if a.art and p.startswith("../../../hall_art_src/"):
@@ -167,12 +282,15 @@ def main():
     # ---- the props: whole single objects, the farthest (highest bottom edge) first
     art_root = a.art or os.path.normpath(os.path.join(mapdir, "../../../hall_art_src"))
     singles = os.path.join(art_root, "mi/1_Interiors/16x16/Theme_Sorter_Singles")
-    plist = []
+    plist, logos = [], []
     for l in doc["layers"]:
         if l["type"] == "objectgroup":
             for o in l["objects"]:
                 if (o.get("type") or o.get("class")) == "prop":
                     pp = {q["name"]: q["value"] for q in o.get("properties", [])}
+                    if pp["theme"] == "@logo":
+                        logos.append((int(round(o["x"])), int(round(o["y"])), logo_pixel(art_root, int(pp["n"]))))
+                        continue
                     folder = os.path.join(singles, pp["theme"])
                     first = sorted(f for f in os.listdir(folder) if f.endswith("_1.png"))[0]
                     im = Image.open(os.path.join(folder, first[:-5] + str(pp["n"]) + ".png")).convert("RGBA")
@@ -190,7 +308,9 @@ def main():
                 lo.alpha_composite(im.crop((0, hrows, im.size[0], im.size[1])), (x, y + hrows))
         else:
             lo.alpha_composite(im, (x, y))
-    light(lo, hi, W, H, TS)
+    light(lo, hi, W, H, TS, LEDS.get(led, LED))
+    for x, y, im in logos:                       # (after the light: the logo keeps its own colours)
+        lo.alpha_composite(im, (x, y))
     # ---- the spots
     spots = []
     for l in doc["layers"]:
@@ -210,13 +330,13 @@ def main():
             else:
                 s["tv"] = (x, y)
     bad = []
-    for n in range(1, STATIONS + 1):
+    for n in range(1, STATIONS + 1):        # (both rooms: 15 stations)
         s = st.get(n, {})
         for k in ("tv", "seat1", "seat2", "bench"):
             if k not in s:
                 bad.append("station %d has no %s" % (n, k))
     places = {name: (x, y) for kind, name, x, y, p in spots if kind == "place"}
-    for want in ("shop", "ranking", "tourney", "replays", "mirror"):
+    for want in need:
         if want not in places:
             bad.append("no place %s" % want)
     entry = [(x, y) for kind, name, x, y, p in spots if kind == "entry"]
@@ -250,15 +370,8 @@ def main():
         for b in bad:
             print("MAP ERROR:", b)
         return 1
-    # ---- the avatars: idle and walk rows of the premade characters (each 896 px wide: 56 frames of 16 x 32)
-    chars = Image.new("RGBA", (24 * 16, CHARS * 64), (0, 0, 0, 0))
-    for i in range(CHARS):
-        c = Image.open(os.path.join(art_root, CHAR_DIR % (i + 1))).convert("RGBA")
-        chars.paste(c.crop((0, 32, 384, 96)), (0, i * 64))
-    os.makedirs(a.out, exist_ok=True)
-    rgba_file(os.path.join(a.out, "hall_map_lo.rgba"), lo)
-    rgba_file(os.path.join(a.out, "hall_map_hi.rgba"), hi)
-    rgba_file(os.path.join(a.out, "hall_chars.rgba"), chars)
+    rgba_file(os.path.join(a.out, prefix + "_lo.rgba"), lo)
+    rgba_file(os.path.join(a.out, prefix + "_hi.rgba"), hi)
     lines = ["hallmap 1", "size %d %d %d" % (W, H, TS), "chars %d" % CHARS]
     for y in range(H):
         lines.append("row " + "".join("#" if solid[y * W + x] else "." for x in range(W)))
@@ -268,10 +381,11 @@ def main():
     for name, (x, y) in sorted(places.items()):
         lines.append("place %s %d %d" % (name, round(x), round(y)))
     lines.append("entry %d %d" % (round(entry[0][0]), round(entry[0][1])))
-    with open(os.path.join(a.out, "hall_map.map"), "w", encoding="ascii", newline="\n") as f:
+    lines += extra
+    with open(os.path.join(a.out, prefix + ".map"), "w", encoding="ascii", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
-    print("baked %s: %dx%d px, %d stations, %d places, %d avatars" % (a.out, W * TS, H * TS, len(st), len(places), CHARS))
-    if a.preview:
+    print("baked %s/%s: %dx%d px, %d stations, %d places, %d avatars" % (a.out, prefix, W * TS, H * TS, len(st), len(places), CHARS))
+    if preview:
         pv = lo.copy()
         for k, (n, side) in enumerate(((1, 1), (1, 2), (2, 1), (8, 2))):
             sx, sy = st[n]["seat%d" % side]
@@ -281,8 +395,8 @@ def main():
             fr = chars.crop((3 * 6 * 16, (k % CHARS) * 64, 3 * 6 * 16 + 16, (k % CHARS) * 64 + 32))
             pv.alpha_composite(fr, (int(x - 8), int(y - 30)))
         pv.alpha_composite(hi)
-        pv.save(a.preview)
-        print("preview:", a.preview)
+        pv.save(preview)
+        print("preview:", preview)
     return 0
 
 
