@@ -175,7 +175,7 @@ void net_arena_kick(const char *name);      /* the host removes a player from it
 typedef struct { int id, players, signed_up, organizer; char state[12]; char name[33]; } NetTourneyItem;
 typedef struct { int dq, rating; char name[33]; } NetTourneyEntrant;          /* rating -1: none yet */
 typedef struct { int id, round, p[2], winner, score[2], bo; char br; char state[10];   /* br W / L / G; p: entrant, -1 a bye, -2 not known yet */
-                 int live, live_game, flag; char live_phase[8], live_stage[24]; } NetTourneySet;   /* live: being played now (its game, phase, stage); flag: waits for the organizer */
+                 int live, live_game, flag; char live_phase[8], live_stage[24]; int station; } NetTourneySet;   /* station: (lobby 3.6) its Tournament Room station, 0 none */   /* live: being played now (its game, phase, stage); flag: waits for the organizer */
 typedef struct { int set, game, winner; char stage[24]; uint64_t chara[2]; } NetTourneyGame;   /* a game played: winner side, its stage, the fighters (0 unknown) */
 typedef struct { int tid, set, review; char text[160]; } NetTourneyFlag;       /* a set waiting for this organizer (review 1: its game is held) */
 /* (2026-12-08, owner: "a big banner in the game to sign up for Thursday's tournament"; "reusable for other announcements") a
@@ -198,6 +198,7 @@ typedef struct {
     int nplaces; int places[NET_T_MAX][2];         /* place, entrant */
     /* this player in the tournament looked at */
     int me, set, side, host;                       /* entrant (-1: not in it), its set now (-1: none), its side, it hosts the match */
+    int station;                                   /* (lobby 3.6) its set's station in the Tournament Room (0: none) */
     char status[8]; int place;                     /* without a set now: "wait", "out", "dq" or "done" (place) */
     char opp[33]; int mine, theirs, need, game, rule_stocks;
     char phase[8]; int my_turn, left; char stage[24];   /* phase strike / ban / pick / chars / go / playing / review; my_turn: a stage step is ours */
@@ -369,6 +370,12 @@ const char *net_hall_name(const NetHall *h, uint32_t ip);    /* a member's name 
 typedef struct { uint32_t seq; int kind; char name[33]; char text[256]; } NetChatLine;
 int net_hall_chat_get(NetChatLine *out, int max);            /* never blocks; -> lines copied (the newest ones) */
 long net_hall_chat_version(void);                            /* changes with every new line */
+/* (2026-12-14, lobby 3.6) the Ranked Room's map: the other players walking on it (seated and in-line players are drawn at
+ * their station from NetHall instead). x, y: the walker's feet in the map's pixels; look: bits 0-1 the direction (0 right,
+ * 1 up, 2 left, 3 down), bit 2 walking; avatar: its look (hall_chars.rgba row); seen: (net_hall_walk_get) ms since heard of */
+typedef struct { uint32_t ip; int x, y, look, avatar; uint32_t code; unsigned long long seen; } NetHallWalker;   /* look bit 3: in the Tournament Room, bit 4: seated; code: its character of parts (0: the premade avatar) */
+void net_hall_walk_send(int x, int y, int look, int avatar, uint32_t code);      /* this game's walker (look 0xFF: off the map, the list is shown) */
+int net_hall_walk_get(NetHallWalker *out, int max);              /* never blocks; -> walkers copied */
 int net_hall_chat_say(const char *utf8);                     /* 1: on its way; 0: not in the room */
 /* (2026-12-04, lobby 2.1) every hall is public: net_hall_op(NET_HALL_LOOK) asks the lobby for the open halls of this
  * build and lobby code (the Custom Room page's "Join a room"); the answer, the fullest first: */

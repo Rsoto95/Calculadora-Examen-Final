@@ -240,7 +240,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.5"
+LOBBY_VERSION = "3.6"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -276,6 +276,25 @@ HALL_LIST, HALL_LIST_MOST = 45, 20
 HALL_CHAT, HALL_CHAT_LOG = 47, 48            # 3.4 (2026-12-08, owner: "a chat in the Ranked Room"): see the top of this file
 CHAT_KEEP, CHAT_SEND, CHAT_MOST = 40, 20, 100   # 3.4: lines a hall keeps, lines sent to a game that missed some, characters a message
 CHAT_EVERY = 2.0                             # 3.4: s between two messages of one player (owner: "a speed limit")
+# 3.6 (2026-12-14, owner: "the Ranked Room as a map where everyone walks, as in Gather"; plan in the walk-room branch):
+# HALL_POS game -> lobby: cookie u64, x u16, y u16 (the walker's feet, in the map's pixels), look u8 (bits 0-1 the
+# direction: 0 right, 1 up, 2 left, 3 down; bit 2 walking; bit 3 in the Tournament Room (the second map; owner, same day:
+# "the tournaments in a room of their own with about 15 setups"); bit 4 seated (at its tournament set's station); 0xFF: off
+# the map, its game shows the list), avatar u8 (a premade look), code u32 (owner, same day: "the character generator, to
+# customize your character": the parts chosen, 0 = the premade look; the games read it, the lobby only passes it on). Only a
+# game with the map open sends it (about 8 a second walking, 1 a second still). HALL_WALK lobby -> game, only to the members
+# whose game has the map open: n u8, n x {address u32, x u16, y u16, look u8, avatar u8, code u32}: the walkers that changed (every
+# WALK_EVERY s, outside hall_changed: no O(n^2) HALL_STATEs) and everyone every WALK_FULL s (UDP drops some); a walker
+# silent WALK_GONE s goes out once with look 0xFF. Seated players and the ones in a line are drawn at their station by
+# the games themselves (HALL_STATE), wherever they last walked. An older game never sends HALL_POS and is sent nothing.
+HALL_POS, HALL_WALK = 54, 55
+# 3.6 (2026-12-14, owner: "the tournaments in a room of their own with about 15 setups; when your set comes it gives you a
+# station, you go and sit there, and sitting opens the stage bans and all the rest"): every set being played (a bracket's,
+# an arena's) gets one of T_STATIONS stations of the Tournament Room while it is on, the lowest free one; with more sets
+# than stations the rest get none (0: the game shows the Tournament screen as before). TOURNEY_STATE "stn <n>" (this
+# player's set), TOURNEY_DOC "K <set> <n>". Kept in memory only (a restart gives them again, in the same order).
+T_STATIONS = 15
+WALK_EVERY, WALK_FULL, WALK_GONE, WALK_GAP, WALK_MOST_XY, WALK_PER_PACKET = 0.1, 2.0, 5.0, 0.04, 8192, 90
 HALL_ROSTER, HALL_ROSTER_PAGE = 46, 30      # 2.5 (2026-12-05, owner: "every connected player, with their medal and rating, with a scrollbar")           # 2.1 (2026-12-04): the open halls, for the Custom Room page's "Join a room"
 HALL_LINE_MOST = 2                           # 2.2: players in one station's line (seats 2 .. 7 of its matches); (2026-12-08, owner: at most 4 per station) was 6
 HALL_WATCH_MOST = 4                          # 3.0 (2026-12-08, owner: "spectators: not in the line to play, only to watch"): watchers of one
@@ -459,6 +478,10 @@ class Client:
         self.chat_at = 0.0        # 3.4: when it last said something
         self.chat_sync_at = 0.0   # 3.4: when it was last sent the lines it missed
         self.chat_nonces = collections.deque(maxlen=8)
+        self.walk = None          # 3.6: its walker on the Ranked Room's map (x, y, look, avatar, code), None = not on it
+        self.walk_at = 0.0        # 3.6: when its last HALL_POS was taken
+        self.walk_ok = False      # 3.6: its game sent HALL_POS (it has the map)
+        self.walk_view = False    # 3.6: ... and shows the map now (its last look was not 0xFF): it is sent HALL_WALK
         self.hall_chara = 0       # 2.8: its fighter in the hall (CRC-32 of "ui_chara_<name>", HALL op 1's argument; 0 none)
         self.hall_back = True     # 2.3: its game is back in the hall after its last match (HALL op 14); the station's next match waits for it
         self.hall_back_at = 0.0
@@ -527,6 +550,8 @@ class Hall:
         self.chat_seq = 0
         self.chat_epoch = secrets.randbits(32) | 1
         self.roster_at = 0.0
+        self.walk_dirty = set()   # 3.6: members whose walker changed since the last HALL_WALK
+        self.walk_full_at = 0.0
 
     def station_of(self, c):
         for st in self.stations.values():
@@ -920,6 +945,33 @@ class TourneyMixin:
                     self.lq_last[pid] = {"tid": t.id, "won": v["winner"] == e, "mine": sc[k], "theirs": sc[1 - k],
                                          "before": out[k][0], "after": out[k][1], "opp": names[1 - k], "at": time.monotonic()}
             t.changed()
+
+    def t_stations_sync(self):
+        """3.6: the stations of the sets on now (see T_STATIONS): the ones over are free again, new ones get the lowest free"""
+        if self.tourneys is None:
+            return
+        live = []
+        for t in sorted(self.tourneys.all.values(), key=lambda t: t.id):
+            if t.state != "running" or (t.is_ladder() and not t.rules.get("arena")) or t.is_arena():
+                continue                                # (the Ranked queue's and the moneymatches' sets: the Ranked Room's)
+            for i, v in enumerate(t.view):
+                if v["state"] in ("ready", "playing") and None not in v["p"] and tournament_mod.BYE not in v["p"]:
+                    live.append((t.id, i))
+        keep = set(live)
+        for k in [k for k in self.t_station_of if k not in keep]:
+            del self.t_station_of[k]
+        used = set(self.t_station_of.values())
+        for k in live:
+            if k not in self.t_station_of:
+                n = next((n for n in range(1, T_STATIONS + 1) if n not in used), 0)
+                if not n:
+                    break
+                self.t_station_of[k] = n
+                used.add(n)
+
+    def t_station(self, t, sid):
+        self.t_stations_sync()
+        return self.t_station_of.get((t.id, sid), 0)
 
     def t_list(self, part):
         if self.tourneys is None:
@@ -1363,6 +1415,10 @@ class TourneyMixin:
                 lines.append("L %d %d %s %s" % (i, p.get("game", 1), p.get("phase", "-"), p.get("stage") or "-"))
         for sid, _, _ in t.flags():
             lines.append("X %d" % sid)
+        for i, v in enumerate(t.view):                  # 3.6: "K <set> <station>": where a set on now is played
+            n = self.t_station(t, i) if v["state"] in ("ready", "playing") else 0
+            if n:
+                lines.append("K %d %d" % (i, n))
         if t.sets or t.is_arena():
             for place, e in t.standings():
                 lines.append("R %d %d" % (place, e))
@@ -1510,7 +1566,8 @@ class TourneyMixin:
                  "round %s %d %d" % (st["br"], st["round"], v["bo"]),
                  "opp %s" % t.entrants[opp]["name"],
                  "score %d %d %d %d" % (sc[side], sc[1 - side], t.needed(sid), p["game"]),
-                 "rules %d" % t.rules["stocks"]]
+                 "rules %d" % t.rules["stocks"],
+                 "stn %d" % self.t_station(t, sid)]     # 3.6: its station in the Tournament Room (0: none)
         turn = 1 if p["phase"] in ("strike", "ban", "pick") and p["turn"] == side else 0
         tl = t.turn_left(sid)
         lines.append("phase %s %d %d %d" % (p["phase"], turn, p.get("left", 0), -1 if tl is None else tl))
@@ -2184,6 +2241,7 @@ class Lobby(TourneyMixin):
     def __init__(self, sock, verbose, search_for=SEARCH_FOR, match_for=MATCH_FOR, ladder=None, arena_streak=3, tourney_admins=None):
         self.sock, self.verbose, self.ladder = sock, verbose, ladder
         self.tourneys = tournament_mod.Store(ladder.db) if ladder is not None and tournament_mod is not None else None
+        self.t_station_of = {}                          # 3.6: (tournament id, set) -> its Tournament Room station (T_STATIONS)
         # (2026-12-08, owner) the main menu's banners (tournament.py Announcements; "an" lines of TOURNEY_STATE)
         self.ads = tournament_mod.Announcements(ladder.db) if self.tourneys is not None else None
         self.media_dir = ""           # (2026-12-08) pictures the game fetches at launch (main: --media-dir)
@@ -2450,6 +2508,8 @@ class Lobby(TourneyMixin):
             self.on_shop(c, p, now)
         elif kind == HALL_CHAT and self.halls_on and len(p) >= 17 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_hall_chat(c, p, now)
+        elif kind == HALL_POS and self.halls_on and len(p) >= 22 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_hall_pos(c, p, now)                 # 3.6
         elif kind == DATA and len(p) >= 16:
             self.on_data(c, p, 4, now, ())
         elif kind == BCAST and len(p) >= 5:
@@ -3526,6 +3586,8 @@ class Lobby(TourneyMixin):
                 x.hall_to = None
         c.hall_to = None
         h.members.remove(c)
+        h.walk_dirty.discard(c)                         # 3.6: the games draw members only: it is gone from their maps
+        c.walk, c.walk_ok, c.walk_view = None, False, False
         c.hall = None
         if not h.members:
             h.empty_since = now
@@ -3645,6 +3707,59 @@ class Lobby(TourneyMixin):
         outs = self.chat_packets(h, h.chat[-3:])
         for x in h.members:
             if x.chat_ok:
+                for out in outs:
+                    self.send(out, x.at)
+
+    # ---- 3.6 (2026-12-14): the Ranked Room's map (HALL_POS / HALL_WALK at the top of this file)
+    def on_hall_pos(self, c, p, now):
+        h = c.hall
+        if h is None or now - c.walk_at < WALK_GAP:
+            return                                      # (not in the room; faster than a game sends: dropped)
+        x, y, look, av, code = struct.unpack_from(">HHBBI", p, 12)
+        if look != 0xFF and (x >= WALK_MOST_XY or y >= WALK_MOST_XY or look & 0xE0):
+            return
+        first = not c.walk_view and look != 0xFF
+        c.walk_ok, c.walk_view, c.walk_at = True, look != 0xFF, now
+        new = None if look == 0xFF else (x, y, look, av, code)
+        if new != c.walk:
+            c.walk = new
+            h.walk_dirty.add(c)
+        if first:                                       # (its map just opened: everyone who walks, at once)
+            for out in self.walk_packets([x_ for x_ in h.members if x_.walk is not None and x_ is not c]):
+                self.send(out, c.at)
+
+    def walk_packets(self, who):
+        outs = []
+        for i in range(0, len(who), WALK_PER_PACKET):
+            part = who[i:i + WALK_PER_PACKET]
+            body = b"".join(struct.pack(">IHHBBI", x.ip, *(x.walk if x.walk is not None else (0, 0, 0xFF, 0, 0))) for x in part)
+            outs.append(hdr(HALL_WALK) + bytes((len(part),)) + body)
+        return outs
+
+    def walk_tick(self, now):
+        """every WALK_EVERY s: the walkers that changed to every game with the map open (everyone every WALK_FULL s)"""
+        for h in self.halls.values():
+            if not h.members:
+                h.walk_dirty.clear()
+                continue
+            for x in h.members:
+                if x.walk is not None and now - x.walk_at > WALK_GONE:
+                    x.walk = None                       # (its game went quiet: off the map)
+                    h.walk_dirty.add(x)
+            full = now - h.walk_full_at >= WALK_FULL
+            if not h.walk_dirty and not full:
+                continue
+            to = [x for x in h.members if x.walk_view and now - x.walk_at <= WALK_GONE]
+            if full:
+                h.walk_full_at = now
+                who = [x for x in h.members if x.walk is not None or x in h.walk_dirty]
+            else:
+                who = [x for x in h.members if x in h.walk_dirty]
+            h.walk_dirty.clear()
+            if not to or not who:
+                continue
+            outs = self.walk_packets(who)
+            for x in to:
                 for out in outs:
                     self.send(out, x.at)
 
@@ -4902,7 +5017,7 @@ def game_charas(g):
 ICON_NAME_RE = re.compile(r"^[a-z0-9_]{1,24}$")
 
 
-MEDIA_NAME_RE = re.compile(r"^[a-z0-9_-]{1,40}\.(rgba|png|dll|mp3)$")     # (dll: libopus-0.dll, the music; run.py checks its pinned SHA-256; mp3: ranked_egg.mp3, the Ranked Room easter egg)
+MEDIA_NAME_RE = re.compile(r"^[a-z0-9_-]{1,40}\.(rgba|png|dll|mp3|map)$")     # (dll: libopus-0.dll, the music; run.py checks its pinned SHA-256; mp3: ranked_egg.mp3, the Ranked Room easter egg)
 MEDIA_MOST = 8 * 1024 * 1024
 
 
@@ -6264,11 +6379,17 @@ def main():
     if o.status_port:
         srv = start_status_server(lobby, o.status_bind, o.status_port, started)
         lobby.say("status endpoint on http://%s:%d/status%s" % (srv.server_address[:2] + (" (ladder: /ladder)" if ladder is not None else "",)))
-    last_sweep = last_stats = time.monotonic()
+    last_sweep = last_stats = last_walk = time.monotonic()
     last_decay = last_sweep - 3600.0            # (2026-12-03) ladder.py decay (rule 1): at the start, then every hour
     while True:
-        r, _, _ = select.select([sock], [], [], 0.2)
+        r, _, _ = select.select([sock], [], [], 0.05)      # (3.6: 0.2 before; the map's walkers go out every WALK_EVERY s)
         now = time.monotonic()
+        if now - last_walk >= WALK_EVERY:
+            last_walk = now
+            try:
+                lobby.walk_tick(now)
+            except Exception as e:   # never stops the lobby
+                lobby.say("walk: %r" % (e,))
         lobby.web_drain(now)
         if r:
             try:

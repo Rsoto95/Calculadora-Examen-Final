@@ -341,6 +341,17 @@ class TournamentLobbyTest(unittest.TestCase):
             if not acted:
                 return
 
+    def test_stations(self):
+        """3.6: a set on now has a Tournament Room station: both players are told the same one, the bracket says it"""
+        org, a, b, tid = self.two_players("Org9", "Sta1", "Sta2", b"Stations Cup")
+        _, va = a.view(tid)
+        _, vb = b.view(tid)
+        self.assertIn("stn", va, va)
+        self.assertEqual(va["stn"], ["1"])
+        self.assertEqual(vb["stn"], ["1"])
+        d = a.doc(tid)
+        self.assertIn("K %s 1" % va["me"][1], d.split("\n"), d)
+
     def cut_by_disagreement(self, a, b, tid):
         h, g = self.to_playing(a, b, tid, 51)
         h.result(0x6001, g.ip, 0, (2, 0))

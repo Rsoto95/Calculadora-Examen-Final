@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""The Ranked Room's map (2026-12-14, owner: "the Ranked Room as a map where everyone walks, as in Gather"): writes
+hall_map.tmj, a Tiled map (https://www.mapeditor.org) made of LimeZu's "Modern Interiors" 16 px tiles, which bake.py
+turns into the files the lobby serves (hall_map_lo.rgba, hall_map_hi.rgba, hall_chars.rgba, hall_map.map).
+
+The pack itself is NOT in this repository (its licence forbids handing its files to others, and a backup of the repository
+is public): it lives unpacked in a folder beside the checkout, ../../../hall_art_src from here (C:\\Projects\\hall_art_src
+with the repository at C:\\Projects\\<checkout>): mi/ = moderninteriors-win.zip. The .tmj only holds tile numbers.
+
+Run this once to make the first map; after that the map can be changed in Tiled (open hall_map.tmj) and baked again
+without touching code. Layers: floor (under everything), below (furniture under the players), above (what hides a player
+standing behind it: the top of tall things), solid (any tile = nobody walks there; its own red tile). Objects ("spots"):
+station (number; its TV, where the station's number and state are drawn), seat (station, side 1 / 2), bench (station:
+the station's line and watchers), place (name: shop, ranking, tourney, replays, mirror), entry (where a player comes in).
+
+    python tools/hall_map/make_map.py            -> tools/hall_map/hall_map.tmj (+ hall_map_solid.png)
+"""
+import json
+import os
+import struct
+import sys
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ART = "../../../hall_art_src/"          # (relative to this folder: the pack beside the checkout)
+T16 = ART + "mi/1_Interiors/16x16/"
+W, H, TS = 48, 32, 16                   # (the room being made: reset() sets them)
+SETS = {                                # key -> (image relative to this folder, columns, rows)
+    "floors": (T16 + "Room_Builder_subfiles/Room_Builder_Floors_16x16.png", 15, 40),
+    "walls": (T16 + "Room_Builder_subfiles/Room_Builder_Walls_16x16.png", 32, 40),
+    "generic": (T16 + "Theme_Sorter/1_Generic_16x16.png", 16, 78),
+    "living": (T16 + "Theme_Sorter/2_LivingRoom_16x16.png", 16, 45),
+    "bedroom": (T16 + "Theme_Sorter/4_Bedroom_16x16.png", 16, 107),
+    "music": (T16 + "Theme_Sorter/6_Music_and_sport_16x16.png", 16, 48),
+    "conference": (T16 + "Theme_Sorter/13_Conference_Hall_16x16.png", 16, 12),
+    "tv": (T16 + "Theme_Sorter/23_Television_and_Film_Studio.png", 16, 14),
+    "solid": ("hall_map_solid.png", 1, 1),
+}
+ORDER = list(SETS)
+FIRST = {}
+g = 1
+for k in ORDER:
+    FIRST[k] = g
+    g += SETS[k][1] * SETS[k][2]
+
+layers = {n: [0] * (W * H) for n in ("floor", "below", "above", "solid")}
+objects = []
+
+
+def gid(ts, c, r):
+    return FIRST[ts] + r * SETS[ts][1] + c
+
+
+def put(layer, x, y, ts, c, r):
+    if 0 <= x < W and 0 <= y < H:
+        layers[layer][y * W + x] = gid(ts, c, r)
+
+
+def stamp(layer, x, y, ts, c, r, w, h, solid_rows=None):
+    """the tileset's block (c, r, w x h) at (x, y); solid_rows: which of its rows nobody walks on (default: all)"""
+    for j in range(h):
+        for i in range(w):
+            put(layer, x + i, y + j, ts, c + i, r + j)
+            if solid_rows is None or j in solid_rows:
+                layers["solid"][(y + j) * W + x + i] = FIRST["solid"]
+
+
+def tall(x, y, ts, c, r, w, h):
+    """a tall thing: its bottom row is solid and drawn under the players, the rows above it hide a player behind it"""
+    for j in range(h):
+        for i in range(w):
+            put("below" if j == h - 1 else "above", x + i, y + j, ts, c + i, r + j)
+    for i in range(w):
+        layers["solid"][(y + h - 1) * W + x + i] = FIRST["solid"]
+
+
+def fill(layer, x0, y0, x1, y1, ts, c, r, pw, ph):
+    """a pattern block (pw x ph tiles) repeated over x0..x1, y0..y1 (inclusive)"""
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            put(layer, x, y, ts, c + (x - x0) % pw, r + (y - y0) % ph)
+
+
+def obj(kind, x, y, **props):
+    """a point (in tiles: x, y) of kind; props become Tiled properties"""
+    objects.append({"id": len(objects) + 1, "name": props.pop("name", ""), "type": kind, "point": True,
+                    "x": round(x * TS, 1), "y": round(y * TS, 1), "width": 0, "height": 0, "rotation": 0, "visible": True,
+                    "properties": [{"name": k, "type": "int" if isinstance(v, int) else "string", "value": v} for k, v in props.items()]})
+
+
+# ---- props: whole objects from the pack's "Theme_Sorter_Singles" (one picture each, never cut from a sheet), placed in
+# pixels; bake.py draws them. dark=1 recolours one dark (the club's black desks, chairs, sofas); hi = how many of its top
+# pixel rows hide a player standing behind it (drawn over the players)
+props = []
+SINGLES = {"conf": "13_Conference_Hall_Singles", "basement": "14_Basement_Singles", "museum": "22_Museum_Singles", "music": "6_Music_and_Sport",
+           "class": "5_Classroom_and_Library_Singles", "grocery": "16_Grocery_Store_Singles", "bath": "3_Bathroom_Singles",
+           "studio": "23_Television_and_Film_Studio_SIngles"}
+
+
+def prop(theme, n, x, y, dark=0, hi=0, solid=None, screen=0, flip=0, z=0):
+    """the single n of theme with its top-left at (x, y) tiles (fractions allowed); solid: (tx0, ty0, tx1, ty1) inclusive"""
+    props.append({"id": 1000 + len(props), "name": "", "type": "prop", "point": True, "x": round(x * TS, 1), "y": round(y * TS, 1),
+                  "width": 0, "height": 0, "rotation": 0, "visible": True,
+                  "properties": [{"name": "theme", "type": "string", "value": SINGLES[theme]}, {"name": "n", "type": "int", "value": n},
+                                 {"name": "dark", "type": "int", "value": dark}, {"name": "hi", "type": "int", "value": hi},
+                                 {"name": "screen", "type": "int", "value": screen}, {"name": "flip", "type": "int", "value": flip},
+                                 {"name": "z", "type": "int", "value": z}]})
+    if solid:
+        for ty in range(solid[1], solid[3] + 1):
+            for tx in range(solid[0], solid[2] + 1):
+                if 0 <= tx < W and 0 <= ty < H:
+                    layers["solid"][ty * W + tx] = FIRST["solid"]
+
+
+def logo(x, y, width, z=-1000):
+    """the club's logo (owner 2026-12-14: "Smash House, as pixel art, in the room where everyone sees it"): its picture
+    (hall_art_src/logo/smash_house.png, not in the repository) made width px wide by bake.py; on the floor / wall, under
+    the players"""
+    props.append({"id": 1000 + len(props), "name": "", "type": "prop", "point": True, "x": round(x * TS, 1), "y": round(y * TS, 1),
+                  "width": 0, "height": 0, "rotation": 0, "visible": True,
+                  "properties": [{"name": "theme", "type": "string", "value": "@logo"}, {"name": "n", "type": "int", "value": width},
+                                 {"name": "z", "type": "int", "value": z}]})
+
+
+def desk(x, y, tiles):
+    """a black desk (the conference table's middle piece, darkened) tiles wide: its top on row y, its front on row y + 1"""
+    for i in range(tiles):
+        prop("conf", 26, x + i, y, dark=1, solid=(x + i, y, x + i, y + 1))
+
+
+def ranked_room():
+    """the Ranked Room (hall_map.tmj)"""
+    # ---- the room (2026-12-14, owner: "this was our place, make it like that with those colours"; then "too many setups,
+    # leave about 15, rugs to mark the areas"): the club's room, light glossy tiles, purple walls, LED strips green -> cyan ->
+    # purple (bake.py draws the light); 15 setups on black desks on the left, each area on its own rug
+    fill("floor", 1, 3, W - 2, H - 3, "floors", 13, 31, 2, 1)               # light glossy tiles
+    for x in range(1, W - 1):
+        put("floor", x, 3, "floors", 13 + (x % 2), 30)                       # (the row under the wall: its shadow)
+        put("below", x, 1, "walls", 12, 36)                                 # purple wall
+        put("below", x, 2, "walls", 12, 37)
+    for y in range(0, H):
+        layers["solid"][y * W + 0] = layers["solid"][y * W + W - 1] = FIRST["solid"]
+    for x in range(W):
+        for y in (0, 1, 2, H - 2, H - 1):
+            layers["solid"][y * W + x] = FIRST["solid"]
+    DOOR = (22, 23, 24, 25)
+    for x in DOOR:                                                          # the door at the bottom: a gap in the rim
+        layers["solid"][(H - 2) * W + x] = 0
+        put("floor", x, H - 2, "floors", 13 + (x % 2), 31)
+
+
+    def rug(x0, y0, x1, y1, c, r):
+        """a rug (a 3 x 2 carpet pattern of the floors sheet) over x0..x1, y0..y1"""
+        fill("floor", x0, y0, x1, y1, "floors", c, r, 3, 2)
+
+
+    # ---- the 15 stations: 3 rows of 5 (the first against the north wall), 4 tiles each on a dark rug: a black desk with two
+    # screens (P1 left, P2 right), a dark chair in front of each, a bench behind (the line, the watchers)
+    rug(1, 3, 25, 20, 12, 20)
+    n = 0
+    for r in range(3):
+        y = 3 + 6 * r
+        for c in range(5):
+            n += 1
+            sx = 2 + 5 * c
+            desk(sx, y, 4)
+            for k in (0, 2):
+                prop("basement", 164, sx + k, y - 1.3, hi=12, screen=1, z=100)
+                prop("class", 2, sx + k + 0.5, y + 1.15, dark=1)
+            prop("museum", 36, sx, y + 4, dark=1, solid=(sx, y + 4, sx + 3, y + 4))
+            prop("museum", 36, sx + 2, y + 4, dark=1)
+            obj("station", sx + 2.0, y + 1.25, station=n)          # (its number: drawn on the desk, between the screens)
+            obj("seat", sx + 1.0, y + 2.55, station=n, side=1)
+            obj("seat", sx + 3.0, y + 2.55, station=n, side=2)
+            obj("bench", sx + 2.0, y + 4.6, station=n, x0=sx, x1=sx + 4)
+
+    # ---- the shop (top right): fridges, snacks, the till, on a red rug
+    rug(28, 3, 37, 8, 4, 20)
+    prop("grocery", 66, 28, 1.2, hi=20, solid=(28, 3, 29, 3))
+    prop("grocery", 70, 30, 1.2, hi=20, solid=(30, 3, 31, 3))
+    for i, k in enumerate((98, 99, 102, 106)):
+        prop("grocery", k, 32 + i, 1.2, hi=20, solid=(32 + i, 3, 32 + i, 3))
+    prop("class", 54, 35, 4.2, hi=14, solid=(35, 6, 36, 6))
+    obj("place", 33.0, 7.6, name="shop")
+
+    # ---- the ranking (the north wall, right): posters, the trophy shelves, the medals
+    rug(39, 3, 46, 5, 8, 20)
+    prop("studio", 48, 38.6, 0.9)
+    prop("music", 157, 41, 0.4)
+    prop("music", 158, 43, 0.4)
+    prop("music", 108, 45.0, 1.0)
+    obj("place", 42.0, 4.6, name="ranking")
+
+    # ---- (2026-12-14, owner: "the tournament needs an entrance") the way to the Tournament Room: a doorway in the right
+    # wall, a red carpet (the Tournament Room's own) leading to it, plants on both sides, the bracket board beside it
+    rug(36, 9, 46, 16, 8, 18)
+    prop("class", 32, 38, 9.2, hi=0, solid=(38, 10, 39, 10))
+    for y in (11, 12, 13):
+        layers["solid"][y * W + W - 1] = 0
+    fill("floor", 36, 11, W - 1, 13, "floors", 4, 20, 3, 2)
+    for x, y in ((44.6, 8.0), (44.6, 13.6)):
+        prop("museum", 197, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
+    obj("place", 45.2, 12.6, name="tourney")             # (A here, or walking into the doorway: the Tournament Room)
+    obj("door", W - 1, 11, to=1, w=1, h=3, dir=2)        # (the doorway; arriving through it: walking left, into the room)
+
+    # ---- the replays (bottom left): big screens on a black stand, two long black sofas facing them, on a grey rug
+    rug(2, 22, 15, 29, 12, 16)
+    desk(4, 23, 6)
+    for k in (0, 2, 4):
+        prop("basement", 164, 4 + k, 21.7, hi=12, screen=1, z=100)
+    for y in (25.4, 27.6):
+        for i, k in enumerate((4, 5, 5, 5, 5, 6)):
+            prop("basement", k, 4 + i, y, dark=1, flip=1, solid=(4 + i, int(y) + 1, 4 + i, int(y) + 1))
+    obj("place", 7.0, 25.0, name="replays")
+
+    # ---- the arcade corner (bottom right), the mirror by the door, plants
+    rug(36, 19, 46, 29, 8, 16)
+    for i, k in enumerate((218, 219, 218, 219)):
+        prop("basement", k, 38 + 2 * i, 19.3, hi=24, solid=(38 + 2 * i, 21, 38 + 2 * i, 21))
+    prop("bath", 66, 30, 26, hi=16, solid=(30, 27, 30, 27))
+    obj("place", 30.5, 28.6, name="mirror")
+    for x, y, k in ((26.2, 1.6, 197), (45, 2.2, 196), (17, 25, 197), (33, 21, 196), (45, 26, 197)):
+        prop("museum", k, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
+    stamp("floor", 22, H - 3, "generic", 10, 11, 2, 1, solid_rows=())       # the door mat
+    stamp("floor", 24, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
+    obj("entry", 24.0, H - 3.5)
+    logo(28.6, 10.0, 64)                                                # the club's logo on the floor (owner: "everyone sees it")
+
+
+def tourney_room():
+    """(2026-12-14, owner: "the tournaments in a room of their own with about 15 setups; your set gives you a station, you
+    go and sit there and the stage bans open") the Tournament Room (hall_tmap.tmj): a taller wall with the club's logo,
+    15 stations on a red rug, the bracket board, sofas for the ones watching, the door back to the Ranked Room"""
+    fill("floor", 1, 5, W - 2, H - 3, "floors", 13, 31, 2, 1)
+    for x in range(1, W - 1):
+        put("floor", x, 5, "floors", 13 + (x % 2), 30)
+        put("below", x, 1, "walls", 12, 36)
+        for y in (2, 3, 4):
+            put("below", x, y, "walls", 12, 37)
+    for y in range(0, H):
+        layers["solid"][y * W + 0] = layers["solid"][y * W + W - 1] = FIRST["solid"]
+    for x in range(W):
+        for y in (0, 1, 2, 3, 4, H - 2, H - 1):
+            layers["solid"][y * W + x] = FIRST["solid"]
+    door = (13, 14, 15, 16)
+    for x in door:
+        layers["solid"][(H - 2) * W + x] = 0
+        put("floor", x, H - 2, "floors", 13 + (x % 2), 31)
+    fill("floor", 1, 7, 26, 26, "floors", 4, 20, 3, 2)                  # the stations' red rug
+    n = 0
+    for r in range(3):
+        y = 8 + 6 * r
+        for c in range(5):
+            n += 1
+            sx = 2 + 5 * c
+            desk(sx, y, 4)
+            for k in (0, 2):
+                prop("basement", 164, sx + k, y - 1.3, hi=12, screen=1, z=100)
+                prop("class", 2, sx + k + 0.5, y + 1.15, dark=1)
+            prop("museum", 36, sx, y + 4, dark=1, solid=(sx, y + 4, sx + 3, y + 4))
+            prop("museum", 36, sx + 2, y + 4, dark=1)
+            obj("station", sx + 2.0, y + 1.25, station=n)
+            obj("seat", sx + 1.0, y + 2.55, station=n, side=1)
+            obj("seat", sx + 3.0, y + 2.55, station=n, side=2)
+            obj("bench", sx + 2.0, y + 4.6, station=n, x0=sx, x1=sx + 4)
+    logo(10.6, 0.3, 80, z=-500)                                         # the club's logo, big, on the wall
+    # the bracket board (right): A opens the Tournament screen (sign up, the bracket, the organizer)
+    fill("floor", 28, 6, W - 2, 12, "floors", 8, 18, 3, 2)
+    prop("class", 32, 30, 2.4, solid=(30, 5, 31, 5))
+    prop("class", 32, 32, 2.4)
+    prop("class", 32, 34, 2.4)
+    prop("music", 157, 36.2, 2.2, hi=16, solid=(36, 5, 37, 5))
+    obj("place", 33.0, 7.4, name="bracket")
+    # the ones watching: black sofas facing the stations
+    fill("floor", 28, 15, W - 2, 26, "floors", 12, 16, 3, 2)
+    for y in (17, 21):
+        for i, k in enumerate((4, 5, 5, 5, 5, 6)):
+            prop("basement", k, 30 + i, y, dark=1, solid=(30 + i, y + 1, 30 + i, y + 1))
+    for x, y, k in ((27.2, 3.6, 197), (W - 3, 3.6, 196), (27.2, 24, 196), (W - 3, 24, 197)):
+        prop("museum", k, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
+    stamp("floor", 13, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
+    stamp("floor", 15, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
+    obj("place", 15.0, H - 3.2, name="exit")                           # the door: back to the Ranked Room
+    obj("door", 13, H - 2, to=0, w=4, h=1, dir=1)                       # (walking into it too; arriving through it: walking up)
+    obj("entry", 15.0, H - 4.6)
+
+
+def solid_png():
+    """our own 16 px red tile for the solid layer (no pack file)"""
+    row = b"\0" + bytes((220, 40, 40, 110)) * TS
+    raw = row * TS
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", TS, TS, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def reset(w, h):
+    global W, H, layers, objects, props
+    W, H = w, h
+    layers = {n: [0] * (W * H) for n in ("floor", "below", "above", "solid")}
+    objects, props = [], []
+
+
+ROOMS = (("hall_map.tmj", 48, 32, ranked_room, "ranked"), ("hall_tmap.tmj", 40, 30, tourney_room, "tourney"))
+
+
+def main():
+    with open(os.path.join(HERE, "hall_map_solid.png"), "wb") as f:
+        f.write(solid_png())
+    for name, w, h, build, led in ROOMS:
+        reset(w, h)
+        build()
+        write(name, led)
+
+
+def write(fname, led):
+    tilesets = []
+    for k in ORDER:
+        img, cols, rows = SETS[k]
+        tilesets.append({"firstgid": FIRST[k], "name": k, "image": img, "imagewidth": cols * TS, "imageheight": rows * TS,
+                         "tilewidth": TS, "tileheight": TS, "columns": cols, "tilecount": cols * rows, "margin": 0, "spacing": 0})
+    lays, lid = [], 1
+    for name in ("floor", "below", "above", "solid"):
+        lays.append({"id": lid, "name": name, "type": "tilelayer", "width": W, "height": H, "x": 0, "y": 0, "opacity": 0.5 if name == "solid" else 1,
+                     "visible": True, "data": layers[name]})
+        lid += 1
+    lays.append({"id": lid, "name": "spots", "type": "objectgroup", "draworder": "topdown", "x": 0, "y": 0, "opacity": 1, "visible": True, "objects": objects})
+    lid += 1
+    lays.append({"id": lid, "name": "props", "type": "objectgroup", "draworder": "topdown", "x": 0, "y": 0, "opacity": 1, "visible": True, "objects": props})
+    doc = {"type": "map", "version": "1.10", "properties": [{"name": "led", "type": "string", "value": led}], "tiledversion": "1.10.2", "orientation": "orthogonal", "renderorder": "right-down",
+           "width": W, "height": H, "tilewidth": TS, "tileheight": TS, "infinite": False, "nextlayerid": lid + 1, "nextobjectid": 1000 + len(props) + 1,
+           "tilesets": tilesets, "layers": lays}
+    out = os.path.join(HERE, fname)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(doc, f, separators=(",", ":"))
+    print("wrote %s: %d x %d tiles, %d spots" % (out, W, H, len(objects)))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

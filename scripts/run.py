@@ -1158,11 +1158,12 @@ def main():
     rdir = env.get('SSBU_REPLAYS_DIR') or os.path.join(os.path.abspath(a.build), 'replays')
     env['SSBU_REPLAYS_DIR'] = rdir
     rurl = replay_url(gini, env)
-    if rurl and not (a.linux or a.mac):
+    if rurl:
         # (2026-12-08, owner: "quitalo de github ponlo en el servidor") the owner's logo (sotosmash_logo.rgba, drawn by
-        # hall_art.c) is fetched from the server beside the exe, in the background: the game draws it once it is there
+        # hall_art.c) is fetched from the server beside the exe, in the background: the game draws it once it is there.
+        # (2026-12-14) Linux / macOS: only the Ranked Room's map (hall_*: its pictures and hall_map.map)
         import threading
-        threading.Thread(target=fetch_server_media, args=(rurl, work), daemon=True).start()
+        threading.Thread(target=fetch_server_media, args=(rurl, work, 'hall_' if (a.linux or a.mac) else ''), daemon=True).start()
     # the runtime creates ..\cache\vk below it but not the folder itself (found 2026-10-13: with SSBU_VK_PREP=0 on a clean build nothing was saved)
     cmd = [exe, os.path.join(a.build, 'binaries', state.get('game_version', '13.0.4'), 'main.elf'), str(a.seconds)]
     t0 = time.time()
@@ -1206,7 +1207,7 @@ def replay_url(gini, env):
     return 'https://160-34-219-118.sslip.io:8443' if host in ('160.34.219.118', '160-34-219-118.sslip.io') else ''
 
 
-def fetch_server_media(url, work):
+def fetch_server_media(url, work, only=''):
     """(2026-12-08) the files the server lists in /media.json that are missing beside the exe or changed (sha1): the
     owner's logo; and libopus-0.dll (the music and most sounds) for the installs whose .zst unpacking failed (ShawnFox,
     YostifuTTV: no zstandard module nor a tar that reads zstd, so fetch_media.fetch_opus never got it and they played
@@ -1232,8 +1233,10 @@ def fetch_server_media(url, work):
     if not isinstance(listed, dict):
         return
     for name, info in listed.items():
-        if not (isinstance(info, dict) and re.match(r'^[a-z0-9_-]{1,40}\.(rgba|png|dll|mp3)$', name)):
+        if not (isinstance(info, dict) and re.match(r'^[a-z0-9_-]{1,40}\.(rgba|png|dll|mp3|map)$', name)):
             continue
+        if only and not name.startswith(only):
+            continue                                  # (2026-12-14) Linux / macOS: the map's files only
         if name.endswith('.dll') and name != 'libopus-0.dll':
             continue
         if insecure and name != 'libopus-0.dll':

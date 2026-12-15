@@ -60,6 +60,7 @@ static void tourney_screen_show(int on, const char *why) {
     InterlockedExchange(&g_guard, 1);                    /* (closing: nothing reaches the game until every button is up) */
     if (!on) g_closed_at = g_frame;
     g_tt_pick_open = g_tt_prob_open = g_tt_ctl_open = 0; g_tt_dec = -1; g_tt_ask = TA_NONE; g_tb_detail = 0;
+    if (!on && !strcmp(why, "B")) hm_tback();           /* (2026-12-14) seated at its Tournament Room station: back to the seat on the map */
     if (on) { g_tt_tab = TT_SET; net_tourney_get(&g_ts); }
     if (on && !g_ts.focus && !(g_ts.set >= 0 || (g_ts.own_id && strcmp(g_ts.own_state, "done") && strcmp(g_ts.own_state, "cancelled"))))
         for (int i = 0; i < g_ts.nads && i < NET_ADS; i++) if (g_ts.ads[i].tid) { net_tourney_look(g_ts.ads[i].tid); break; }      /* (2026-12-08) on the banner's tournament: A signs up */
@@ -273,6 +274,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
     static int peek_n;
     if (g_t_open) net_tourney_get(&g_ts); else if ((++peek_n % 15) == 0) net_tourney_peek(&g_ts);
     NetTourney &t = g_ts;
+    hm_tsit_keep();                                     /* (2026-12-14) seated at a Tournament Room station: still there for the others */
     /* (2026-12-06, Fumino) the FighterManager's ready-go stays set after a local fight left from the pause menu: the screen
      * closed at once ("a fight began") on every Tournament press. A fight needs its fighters' script modules loaded too. */
     int fight = rbg_score_slot() >= 0 || (dm_fight_on() && nnro_fighter_modules() > 0);
@@ -288,7 +290,10 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
     }
     if (!g_t_open && !g_open && !g_hall_open && !fight && t.known && !rbn_hs_waiting() && !net_tourney_in_match() && match_start_on_main_menu()) {
         if (g_tt_after_game && (tt_in(&t) || t.w_tid)) { g_tt_after_game = 0; tourney_screen_show(1, "a tournament game is over: back on the main menu"); }
-        else if (t.set >= 0 && (t.set != g_tt_seen_set || t.game != g_tt_seen_game)) tourney_screen_show(1, "this player's set (or its next game) is ready");
+        else if (t.set >= 0 && (t.set != g_tt_seen_set || t.game != g_tt_seen_game)) {
+            if (hm_tflow() && g_hm_tsit != hm_tflow() && hm_go_station("the main menu")) {}      /* (2026-12-14) the Tournament Room: walk to the set's station and sit (once; then as before) */
+            else tourney_screen_show(1, "this player's set (or its next game) is ready");
+        }
     }
     {   /* (test) SSBU_TOURNEY_TEST=<fighter>: this game plays its tournament by itself: signs up to the first one, strikes
          * / bans / picks the first stage left, readies with that fighter (the two-game test of the whole plumbing) */

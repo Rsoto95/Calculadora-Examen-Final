@@ -85,6 +85,18 @@ static int art_load(Art *a) {
         if (fread(hd, 1, 12, f) == 12 && !memcmp(hd, "RGBA", 4)) {
             memcpy(&w, hd + 4, 4); memcpy(&h, hd + 8, 4);
             if (w && h && w <= 4096 && h <= 4096 && (px = (unsigned char *)malloc((size_t)w * h * 4)) && fread(px, 1, (size_t)w * h * 4, f) != (size_t)w * h * 4) { free(px); px = NULL; }
+        } else if (!memcmp(hd, "RLE1", 4)) {        /* (2026-12-14) packed (tools/hall_map/bake.py rle_file): u16 n, bit 15 = n copies of the next pixel, else n pixels */
+            memcpy(&w, hd + 4, 4); memcpy(&h, hd + 8, 4);
+            if (w && h && w <= 4096 && h <= 4096 && (px = (unsigned char *)malloc((size_t)w * h * 4))) {
+                size_t at = 0, all = (size_t)w * h; unsigned char rn[2], one[4];
+                while (at < all && fread(rn, 1, 2, f) == 2) {
+                    size_t k = (size_t)(rn[0] | rn[1] << 8);
+                    if (k & 0x8000) { k &= 0x7FFF; if (k > all - at || fread(one, 1, 4, f) != 4) break; for (size_t i = 0; i < k; i++) memcpy(px + (at + i) * 4, one, 4); }
+                    else if (k > all - at || fread(px + at * 4, 1, k * 4, f) != k * 4) break;
+                    at += k;
+                }
+                if (at != all) { free(px); px = NULL; }
+            }
         }
         fclose(f);
         if (!px) return 0;
@@ -197,6 +209,14 @@ void hall_art_prefetch(int kind, const char *const *ids, int n) {
     EnterCriticalSection(&g_lock);
     for (int i = 0; i < n; i++) if (ids[i] && ids[i][0] && strcmp(ids[i], "random")) art_find(kind, ids[i], 1);
     LeaveCriticalSection(&g_lock);
+}
+int hall_art_nearest(int tex) {
+    if (g_init != 2) return 0;
+    int on = 0;
+    EnterCriticalSection(&g_lock);
+    for (int i = 0; i < g_nart; i++) if (g_art[i].tex == tex) on = g_art[i].kind == ART_OURS && !strncmp(g_art[i].id, "hall_", 5);
+    LeaveCriticalSection(&g_lock);
+    return on;
 }
 int hall_art_take(int *tex, unsigned char **rgba, int *w, int *h) {
     if (g_init != 2) return 0;

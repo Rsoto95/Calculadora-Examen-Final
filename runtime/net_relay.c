@@ -2784,6 +2784,59 @@ int net_hall_chat_get(NetChatLine *out, int max) {
     return n;
 }
 long net_hall_chat_version(void) { return g_chat_ver; }
+/* ---------------------------------------------------------------- (2026-12-14, lobby 3.6) the Ranked Room's map
+ * tools/net/ssbu_lobby.py HALL_POS / HALL_WALK: this game's walker goes out from the render thread (menu.cpp hall_map.inc
+ * calls net_hall_walk_send about 8 times a second walking, once a second still; look 0xFF once when the list is shown
+ * again); the lobby sends the others' (the ones that changed, everyone every 2 s) only while this game's map is open. */
+#define T_HALL_POS 54
+#define T_HALL_WALK 55
+static SRWLOCK g_walk_lock = SRWLOCK_INIT;
+static NetHallWalker g_walk[NET_HALL_MEMBERS];          /* (g_walk_lock) */
+static int g_walk_n;
+void net_hall_walk_send(int x, int y, int look, int avatar, uint32_t code) {      /* (any thread: one datagram) */
+    if (!net_online() || !g_joined || !g_hall_in || !gfx_hall()) return;
+    uint8_t p[4 + 8 + 10];
+    hdr(p, T_HALL_POS);
+    s64(p + 4, g_cookie);
+    s16(p + 12, (uint16_t)(x < 0 ? 0 : x > 8191 ? 8191 : x)); s16(p + 14, (uint16_t)(y < 0 ? 0 : y > 8191 ? 8191 : y));
+    p[16] = (uint8_t)look; p[17] = (uint8_t)avatar; s32(p + 18, code);
+    tx(p, sizeof p, &g_lobby);
+}
+static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
+    if (n < 1) return;
+    int k = p[0];
+    if (1 + 14 * k > n) k = (n - 1) / 14;
+    uint64_t now = ms_now();
+    AcquireSRWLockExclusive(&g_walk_lock);
+    for (int i = 0; i < k; i++) {
+        const uint8_t *e = p + 1 + 14 * i;
+        uint32_t ip = g32(e); int look = e[8];
+        int at = -1;
+        for (int j = 0; j < g_walk_n; j++) if (g_walk[j].ip == ip) at = j;
+        if (look == 0xFF) {                             /* (off the map) */
+            if (at >= 0) g_walk[at] = g_walk[--g_walk_n];
+            continue;
+        }
+        if (at < 0) {
+            if (g_walk_n < NET_HALL_MEMBERS) at = g_walk_n++;
+            else { at = 0; for (int j = 1; j < g_walk_n; j++) if (g_walk[j].seen < g_walk[at].seen) at = j; }
+        }
+        NetHallWalker *w = &g_walk[at];
+        w->ip = ip; w->x = g16(e + 4); w->y = g16(e + 6); w->look = look; w->avatar = e[9]; w->code = g32(e + 10); w->seen = now;
+    }
+    for (int j = 0; j < g_walk_n; )                     /* (not heard of in 6 s: the lobby sends everyone every 2 s) */
+        if (now - g_walk[j].seen > 6000) g_walk[j] = g_walk[--g_walk_n]; else j++;
+    ReleaseSRWLockExclusive(&g_walk_lock);
+}
+int net_hall_walk_get(NetHallWalker *out, int max) {
+    AcquireSRWLockShared(&g_walk_lock);
+    int n = g_walk_n < max ? g_walk_n : max;
+    memcpy(out, g_walk, sizeof g_walk[0] * (size_t)n);
+    uint64_t now = ms_now();
+    ReleaseSRWLockShared(&g_walk_lock);
+    for (int i = 0; i < n; i++) out[i].seen = now - out[i].seen;      /* (as an age: ms since heard of) */
+    return n;
+}
 /* TEST ONLY: SSBU_HALL_TEST=make | <code> | list (this game makes a hall / enters that one / (2026-12-04) the first one of the
  * lobby's list of open halls, as soon as it is in the lobby), SSBU_HALL_TEST_READY=<s> (its station full, it gets ready
  * s seconds later, as + on the hall's screen),
@@ -3185,7 +3238,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     AcquireSRWLockExclusive(&g_t_lock);
     NetTourney old = g_t;
     NetTourney *a = &g_t;
-    a->known = 1; a->off = 0; a->err[0] = 0; a->n = 0; a->me = a->set = -1; a->status[0] = 0; a->place = 0;
+    a->known = 1; a->off = 0; a->err[0] = 0; a->n = 0; a->me = a->set = -1; a->status[0] = 0; a->place = 0; a->station = 0;
     a->phase[0] = 0; a->my_turn = a->left = 0; a->stage[0] = 0; a->npool = a->nstruck = 0; a->first = 0;
     a->ready_me = a->ready_them = 0; a->their_chara = 0; a->their_chara_name[0] = 0; a->go = 0; a->opp[0] = 0;
     a->own_id = a->own_in = 0; a->own_state[0] = a->own_name[0] = 0; a->br = 0; a->round = a->set_bo = 0; a->turn_secs = -1;
@@ -3216,6 +3269,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
         } else if (!strcmp(line, "opp")) snprintf(a->opp, sizeof a->opp, "%s", rest);
         else if (!strcmp(line, "score")) sscanf(rest, "%d %d %d %d", &a->mine, &a->theirs, &a->need, &a->game);
         else if (!strcmp(line, "rules")) sscanf(rest, "%d", &a->rule_stocks);
+        else if (!strcmp(line, "stn")) sscanf(rest, "%d", &a->station);      /* (lobby 3.6) */
         else if (!strcmp(line, "phase")) { if (sscanf(rest, "%7s %d %d %d", a->phase, &a->my_turn, &a->left, &a->turn_secs) < 4) a->turn_secs = -1; }
         else if (!strcmp(line, "ar")) {                  /* (2026-12-12) an arena of the list */
             int id, left, me, pts, place, in; long long end;
@@ -3287,6 +3341,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     if (now.set >= 0 && (old.set != now.set || old.game != now.game)) say("tournament: set %d, game %d against %s", now.set, now.game, now.opp);
     if (now.set >= 0 && old.set < 0 && old.known && now.me >= 0) {      /* (2026-12-10, owner: "a warning that it is his turn") */
         if (!strncmp(now.own_name, "Moneymatch:", 11)) m[0] = 0;      /* (2026-12-13) a moneymatch: the lobby's own word and its screen say it */
+        else if (now.station > 0) snprintf(m, sizeof m, "Your tournament match against %s is ready: STATION %d.\nOn the Ranked Room's map: go to the TOURNAMENT ROOM and sit at station %d.\nWithout the map: open the Tournament screen.", now.opp, now.station, now.station);      /* (lobby 3.6) */
         else snprintf(m, sizeof m, "Your tournament match against %s is ready.\nOpen the Tournament screen to play it.\nUntil it is over you cannot play in the Ranked Room (watching is fine).", now.opp);
         if (m[0]) menu_popup("TOURNAMENT: YOUR TURN", m);
     }
@@ -3359,6 +3414,7 @@ static void tourney_doc_parse(int tid, uint32_t ver, char *text) {   /* (client 
                         for (int k = 0; k < d.nsets; k++) if (d.sets[k].id == sid) { d.sets[k].live = 1; d.sets[k].live_game = game;
                             snprintf(d.sets[k].live_phase, sizeof d.sets[k].live_phase, "%s", ph); snprintf(d.sets[k].live_stage, sizeof d.sets[k].live_stage, "%s", strcmp(st, "-") ? st : ""); }
                     break; }
+        case 'K': { int sid, n; if (sscanf(rest, "%d %d", &sid, &n) == 2) for (int k = 0; k < d.nsets; k++) if (d.sets[k].id == sid) d.sets[k].station = n; break; }   /* (lobby 3.6) its station */
         case 'X': { int sid; if (sscanf(rest, "%d", &sid) == 1) for (int k = 0; k < d.nsets; k++) if (d.sets[k].id == sid) d.sets[k].flag = 1; break; }   /* (2.6) waits for the organizer */
         case 'R': if (d.nplaces < NET_T_MAX && sscanf(rest, "%d %d", &d.places[d.nplaces][0], &d.places[d.nplaces][1]) == 2) d.nplaces++; break;
         case 'A':                                       /* (2026-12-12) an arena: "AT" its end, "A" a row of its table, "AM" a set played */
@@ -4208,6 +4264,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_HALL_CHAT_LOG:                           /* (lobby 3.4) */
             if (g_joined) chat_log(buf + 4, n - 4);
+            break;
+        case T_HALL_WALK:                               /* (lobby 3.6) the Ranked Room's map */
+            if (g_joined) walk_rx(buf + 4, n - 4);
             break;
         case T_HALL_ROSTER:
             if (g_joined) hall_roster(buf + 4, n - 4);
