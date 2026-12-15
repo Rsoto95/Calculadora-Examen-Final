@@ -534,6 +534,12 @@ int WideCharToMultiByte(UINT cp, DWORD flags, LPCWSTR w, int wn, LPSTR s, int n,
 #define VK_RCONTROL 0xA3
 #define VK_OEM_PLUS 0xBB
 #define VK_OEM_MINUS 0xBD
+#ifndef VK_ADD
+#define VK_ADD 0x6B
+#endif
+#ifndef VK_SUBTRACT
+#define VK_SUBTRACT 0x6D
+#endif
 SHORT GetAsyncKeyState(int vk);
 HWND GetForegroundWindow(void);                          /* the game window when it has the keyboard focus */
 #define SetForegroundWindow(h) TRUE                /* does nothing: the window manager decides (nnapplet.c's text dialog) */

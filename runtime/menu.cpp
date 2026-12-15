@@ -314,6 +314,20 @@ extern "C" int menu_wndproc(void *hwnd, unsigned m, uintptr_t w, intptr_t l) {
         return 1;
     }
     if (m == WM_CHAR && g_chat_eat_t && (w == 't' || w == 'T')) { g_chat_eat_t = 0; return 1; }
+    if (g_hall_open && !g_open && !osk_active()) {      /* (2026-12-15, owner: "no puedo hacer click en el juego") the rooms' screens: the
+                                                         * mouse (the bars, ADD SONGS, the search box, the map's wheel) and the keys J, + and -
+                                                         * (the Rocola, the zoom); the keys still reach the game too (a keyboard player) */
+        switch (m) {
+        case WM_MOUSEMOVE: q_push(EV_MOVE, (short)LOWORD(l), (short)HIWORD(l)); return 0;
+        case WM_LBUTTONDOWN: case WM_LBUTTONUP: q_push(EV_BTN, 0, m == WM_LBUTTONDOWN); return 1;
+        case WM_RBUTTONDOWN: case WM_RBUTTONUP: q_push(EV_BTN, 1, m == WM_RBUTTONDOWN); return 1;
+        case WM_MOUSEWHEEL: q_push(EV_WHEEL, GET_WHEEL_DELTA_WPARAM(w), 0); return 1;
+        case WM_KEYDOWN: case WM_KEYUP:
+            if (w == 'J' || w == VK_OEM_PLUS || w == VK_OEM_MINUS || w == VK_ADD || w == VK_SUBTRACT) q_push(EV_KEY, (int)w, m == WM_KEYDOWN);
+            return 0;
+        }
+        return 0;
+    }
     if (!g_open || osk_active()) return 0;
     switch (m) {
     case WM_MOUSEMOVE: q_push(EV_MOVE, (short)LOWORD(l), (short)HIWORD(l)); return 0;
@@ -427,7 +441,11 @@ static bool SDLCALL menu_sdl_watch(void *user, SDL_Event *e) {
         if (down && e->key.scancode == SDL_SCANCODE_F1) { if (!e->key.repeat && menu_enabled()) menu_request_toggle(); return true; }
         if (down && e->key.scancode == SDL_SCANCODE_F2) { if (!e->key.repeat && menu_enabled()) InterlockedIncrement(&g_stats_req); return true; }      /* the stats overlay */
         if (down && e->key.scancode == SDL_SCANCODE_T && g_hall_open && !g_open && !g_ct_on && !chat_t_bound()) { if (!e->key.repeat) InterlockedIncrement(&g_chat_type_req); return true; }      /* (2026-12-08) the Ranked Room's chat */
-        if (!g_open) return true;
+        if (!g_open) {                                 /* (2026-12-15) the rooms' screens: J, + and - (see the Windows side) */
+            int hv = g_hall_open && !osk_active() ? sdl_vk(e->key.scancode) : 0;
+            if (hv == 'J' || hv == VK_OEM_PLUS || hv == VK_OEM_MINUS || hv == VK_ADD || hv == VK_SUBTRACT) q_push(EV_KEY, hv, down);
+            return true;
+        }
         int vk = sdl_vk(e->key.scancode);
         if (vk) q_push(EV_KEY, vk, down);
         return true; }
@@ -442,15 +460,15 @@ static bool SDLCALL menu_sdl_watch(void *user, SDL_Event *e) {
         }
         return true; }
     case SDL_EVENT_MOUSE_MOTION:
-        if (g_open && !osk_active()) q_push(EV_MOVE, (int)(e->motion.x * g_sdl_density), (int)(e->motion.y * g_sdl_density));
+        if ((g_open || g_hall_open) && !osk_active()) q_push(EV_MOVE, (int)(e->motion.x * g_sdl_density), (int)(e->motion.y * g_sdl_density));
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
         int b = e->button.button == SDL_BUTTON_LEFT ? 0 : e->button.button == SDL_BUTTON_RIGHT ? 1 : e->button.button == SDL_BUTTON_MIDDLE ? 2 : -1;
-        if (g_open && !osk_active() && b >= 0) q_push(EV_BTN, b, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+        if ((g_open || g_hall_open) && !osk_active() && b >= 0) q_push(EV_BTN, b, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
         return true; }
     case SDL_EVENT_MOUSE_WHEEL: {
         float y = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
-        if (g_open && !osk_active() && y != 0.0f) q_push(EV_WHEEL, (int)(y * WHEEL_DELTA), 0);
+        if ((g_open || g_hall_open) && !osk_active() && y != 0.0f) q_push(EV_WHEEL, (int)(y * WHEEL_DELTA), 0);
         return true; }
     }
     return true;
@@ -5745,7 +5763,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
         io.DeltaTime = dt > 0.0f && dt < 1.0f ? dt : 1.0f / 60.0f; prev = now; }
     Ev ev[256];
     int n = q_take(ev, 256);
-    for (int i = 0; i < n && g_open; i++) {
+    for (int i = 0; i < n && (g_open || g_hall_open); i++) {      /* (2026-12-15: the rooms' screens too) */
         Ev &e = ev[i];
         if (e.type == EV_KEY && g_capture >= 0 && e.b) {                      /* a new keyboard binding */
             if (e.a != VK_ESCAPE) { nnpad_kb_bind(g_capture, e.a); char nm[16]; nnpad_vk_name(e.a, nm, sizeof nm); printf("menu: keyboard %s bound to %s\n", nnpad_target_name(g_capture), nm); fflush(stdout); g_capture = -1; }
