@@ -191,14 +191,17 @@ def ranked_room():
     prop("music", 108, 45.0, 1.0)
     obj("place", 42.0, 4.6, name="ranking")
 
-    # ---- the tournaments (right, middle): two big screens on a black table, the bracket board, on a purple rug
+    # ---- (2026-12-14, owner: "the tournament needs an entrance") the way to the Tournament Room: a doorway in the right
+    # wall, a red carpet (the Tournament Room's own) leading to it, plants on both sides, the bracket board beside it
     rug(36, 9, 46, 16, 8, 18)
-    prop("class", 32, 40, 9.2, hi=0, solid=(40, 10, 41, 10))
-    desk(39, 12, 4)
-    for k in (0, 2):
-        prop("basement", 164, 39 + k, 10.7, hi=12, screen=1, z=100)
-        prop("class", 2, 39.5 + k, 13.15, dark=1)
-    obj("place", 41.0, 15.4, name="tourney")             # (with the Tournament Room's files: its door)
+    prop("class", 32, 38, 9.2, hi=0, solid=(38, 10, 39, 10))
+    for y in (11, 12, 13):
+        layers["solid"][y * W + W - 1] = 0
+    fill("floor", 36, 11, W - 1, 13, "floors", 4, 20, 3, 2)
+    for x, y in ((44.6, 8.0), (44.6, 13.6)):
+        prop("museum", 197, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
+    obj("place", 45.2, 12.6, name="tourney")             # (A here, or walking into the doorway: the Tournament Room)
+    obj("door", W - 1, 11, to=1, w=1, h=3, dir=2)        # (the doorway; arriving through it: walking left, into the room)
 
     # ---- the replays (bottom left): big screens on a black stand, two long black sofas facing them, on a grey rug
     rug(2, 22, 15, 29, 12, 16)
@@ -278,6 +281,7 @@ def tourney_room():
     stamp("floor", 13, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
     stamp("floor", 15, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
     obj("place", 15.0, H - 3.2, name="exit")                           # the door: back to the Ranked Room
+    obj("door", 13, H - 2, to=0, w=4, h=1, dir=1)                       # (walking into it too; arriving through it: walking up)
     obj("entry", 15.0, H - 4.6)
 
 

@@ -3188,6 +3188,7 @@ static void hs_member_a(const NetHall *hp, const NetHallMember *m, int can) {
 }
 /* (2026-12-14) the Ranked Room's map (hall_map.inc, included before draw_hall_screen) */
 static int g_hm_view = -1;                              /* 1: the map is the Ranked Room's view; 0: the list (the default); -1: not read yet */
+static int g_hm_full;                                   /* (2026-12-14) the map on the whole screen (ZL: list -> map -> whole screen -> list; keyboard F; its button) */
 static int g_hm_av_open, g_hm_av_at, g_hm_intro;       /* the look picker (the mirror), its cursor; the first-time explanation */
 static int hm_ready(void);
 static void hm_set_view(int map, const char *why);
@@ -3383,8 +3384,12 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: %s\n", h.ready_me == 1 ? "not ready" : "ready"); fflush(stdout);
         }
     } else if ((down & BIT(B_PLUS)) && !rbn_hs_waiting() && !pilot && h.state != NET_HP_PLAYING) { net_hall_get_ready(); printf("menu: hall screen: get ready asked\n"); fflush(stdout); }
-    if (((down & BIT(B_ZL)) || (!g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_M, false))) && hm_ready())      /* (2026-12-14) ZL / M: the list or the map */
-        hm_set_view(!(g_hm_view == 1), "ZL / M");
+    if (((down & BIT(B_ZL)) || (!g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_M, false))) && hm_ready()) {      /* (2026-12-14) ZL / M: the list, the map, the map on the whole screen */
+        if (g_hm_view != 1) hm_set_view(1, "ZL / M");
+        else if (!g_hm_full) { g_hm_full = 1; printf("menu: hall map: full screen on (ZL / M)%c", 10); fflush(stdout); }
+        else { g_hm_full = 0; hm_set_view(0, "ZL / M"); }
+    }
+    if (g_hm_view == 1 && !g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_F, false)) { g_hm_full = !g_hm_full; printf("menu: hall map: full screen %s (F)%c", g_hm_full ? "on" : "off", 10); fflush(stdout); }
     int rows[2] = {hall_slot_count(&h), h.nmembers};
     if (g_hm_view == 1 && hm_ready()) g_hs_col = 0;     /* (the map: the arrows walk) */
     else {
@@ -3771,7 +3776,9 @@ static void draw_hall_screen(void) {
     /* ---- the stations */
     const float x0 = W * 0.065f, cw = W * 0.42f, top = H * 0.155f, rh = H * 0.185f;
     const int map_ = g_hm_view == 1 && hm_ready();      /* (2026-12-14) the map instead of the stations' cards */
-    if (map_) draw_hall_map(dl, f, F, h, ImVec2(W * 0.02f, H * 0.13f), ImVec2(W * 0.497f, H * 0.905f), H);
+    const int full_ = map_ && g_hm_full && !h.from && !(h.mm_known && h.mm_n > 0) && !g_hs_pick_open && !g_hs_stage_open && !g_hs_ctl_open && !g_hs_ask_watch
+                      && !g_hs_ask_unqueue && !g_hs_ask_leave && !g_hs_ask_join && !g_hs_mm_to && !g_ct_on && !g_chat_panel;      /* (2026-12-14) the map on the whole screen (not while a choice is asked) */
+    if (map_ && !full_) draw_hall_map(dl, f, F, h, ImVec2(W * 0.02f, H * 0.13f), ImVec2(W * 0.497f, H * 0.905f), H);
     else {
     int nslots = hall_slot_count(&h), first = 0;
     if (g_hs_row[0] >= 4) first = g_hs_row[0] - 3;
@@ -4423,6 +4430,7 @@ static void draw_hall_screen(void) {
         hs_button(dl, f, bs, &bx, by, "A", "Choose"); hs_button(dl, f, bs, &bx, by, "B", "Back");
         dl->AddText(f, H * 0.02f, ImVec2(bx, by - H * 0.01f), dim, "Random: any of these, each match.");
     }
+    if (full_) draw_hall_map(dl, f, F, h, ImVec2(0, 0), ImVec2(W, H * 0.918f), H);      /* (over everything above; the pop-ups below stay on top) */
     if (g_hm_av_open && !h.from) { int cw_ = 0, ch_ = 0, ct_ = hall_art(ART_OURS, "hall_chars", &cw_, &ch_); hm_draw_picker(dl, f, F, W, H, ct_, cw_, ch_); }      /* (2026-12-14) the mirror */
     if (g_hm_intro && !h.from) hm_draw_intro(dl, f, F, W, H);
     hs_toast_draw(dl, f, W, H);
@@ -4451,7 +4459,7 @@ static void draw_hall_screen(void) {
         hs_button(dl, f, bs, &bx, by, "X", "Fighter");
         hs_button(dl, f, bs, &bx, by, "R", "Stage");
         hs_button(dl, f, bs, &bx, by, "L", "Controls");
-        if (hm_ready()) hs_button(dl, f, bs, &bx, by, "ZL", map_ ? "List" : "Map");      /* (2026-12-14) */
+        if (hm_ready()) hs_button(dl, f, bs, &bx, by, "ZL", map_ ? (g_hm_full ? "List" : "Full screen") : "Map");      /* (2026-12-14) */
     }
 }
 /* the hall over the game while F1 is closed and no online fight is shown: who is where, and a challenge waiting */

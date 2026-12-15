@@ -311,6 +311,28 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
     light(lo, hi, W, H, TS, LEDS.get(led, LED))
     for x, y, im in logos:                       # (after the light: the logo keeps its own colours)
         lo.alpha_composite(im, (x, y))
+    for l in doc["layers"]:                      # (2026-12-14) a doorway in a side wall: no LED strip across it, its frame, the
+        if l["type"] != "objectgroup":           # other room's light coming through
+            continue
+        for o in l["objects"]:
+            if (o.get("type") or o.get("class")) != "door":
+                continue
+            pp = {q["name"]: q["value"] for q in o.get("properties", [])}
+            x0, y0 = int(o["x"]), int(o["y"])
+            x1, y1 = x0 + int(pp.get("w", 1)) * TS, y0 + int(pp.get("h", 1)) * TS
+            if x1 - x0 >= y1 - y0:
+                continue
+            hi.paste((0, 0, 0, 0), (x0 - 4, y0, x1, y1))
+            glow = Image.new("RGBA", (x1 - x0 + 8, y1 - y0), (0, 0, 0, 0))
+            gp = glow.load()
+            for gx in range(glow.size[0]):
+                a_ = int(200 * gx / max(1, glow.size[0] - 1))
+                for gy in range(glow.size[1]):
+                    gp[gx, gy] = (255, 90, 190, a_)
+            lo.alpha_composite(glow, (x0 - 8, y0))
+            frame = Image.new("RGBA", (x1 - x0 + 6, 7), (34, 26, 58, 255))
+            ImageDraw.Draw(frame).line((0, 0, frame.size[0], 0), fill=(255, 150, 220, 255))
+            lo.alpha_composite(frame, (x0 - 6, y0 - 7)); lo.alpha_composite(frame, (x0 - 6, y1))
     # ---- the spots
     spots = []
     for l in doc["layers"]:
@@ -381,6 +403,9 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview):
     for name, (x, y) in sorted(places.items()):
         lines.append("place %s %d %d" % (name, round(x), round(y)))
     lines.append("entry %d %d" % (round(entry[0][0]), round(entry[0][1])))
+    for kind, name, x, y, p in spots:                 # (2026-12-14) the doors: to room, its rectangle (px), the way in
+        if kind == "door":
+            lines.append("door %d %d %d %d %d %d" % (int(p.get("to", 0)), round(x), round(y), round(x + int(p.get("w", 1)) * TS), round(y + int(p.get("h", 1)) * TS), int(p.get("dir", 3))))
     lines += extra
     with open(os.path.join(a.out, prefix + ".map"), "w", encoding="ascii", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
