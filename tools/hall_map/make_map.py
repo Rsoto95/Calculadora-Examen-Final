@@ -361,8 +361,8 @@ def town():
     obj("door", 10, 9, to=0, w=2, h=1, dir=3)              # (arriving through it: walking down, out of the house)
     obj("place", 11.0, 10.7, name="house")
     obj("entry", 11.0, 11.6)
-    rect("building", 23, 0, 19, 11, name="coliseo")       # the Coliseo: x 23..41, y 0..10
-    block(23, 0, 41, 10)
+    rect("building", 23, 0, 18, 11, name="coliseo")       # the Coliseo: x 23..40, y 0..10 (its door in its middle)
+    block(23, 0, 40, 10)
     block(31, 10, 32, 10, on=False)
     obj("door", 31, 10, to=3, w=2, h=1, dir=3)
     obj("place", 32.0, 11.7, name="coliseo")
@@ -380,40 +380,35 @@ def town():
         block(x, y + 2, x + 1, y + 2)
     for x, y in ((14, 14.2), (26, 14.2), (16, 26), (26, 26)):      # benches along the avenue and the square
         prop("museum", 36, x, y, solid=(x, int(y) + 1, x + 1, int(y) + 1))
-    for x, y in ((8.2, 8.0), (12.2, 8.0), (29.2, 9.0), (33.4, 9.0)):      # planters beside the two doors
+    for x, y in ((8.2, 8.0), (12.2, 8.0)):      # planters beside the Smash House's door
         prop("museum", 197, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
 
 
 def coliseo():
-    """(2026-12-15, owner: "una sala ... tipo coliseo o pelea de gallos") the COLISEO (hall_colis.tmj): a round sand RING in
-    the middle (the two fighters are drawn in it by the game during their set; nobody else walks on it), stands around it
-    (the pack's benches), the DESK where a fight is set up, the door back to Smash Town. Its stone floor, its wall with
-    arches and torches and the ring are bake.py's (coli_art)."""
+    """(2026-12-15, owner: "tiene que ser estilo coliseo romano por dentro tambien no son sillones si no como graderias")
+    the COLISEO (hall_colis.tmj), a Roman amphitheatre seen from above: the oval sand ARENA in the middle (the two
+    fighters are drawn in it by the game during their set; nobody else walks on it), stone tiers (graderias) all around
+    it where the players stand and watch, more tiers behind them full of public, the awning over the top. A stone table
+    where a fight is set up, the passage at the bottom out to Smash Town. All of it is drawn by bake.py (coli_ground)
+    from the rectangles here."""
     rim()
-    block(0, 0, W - 1, 4)                                   # the wall
-    rect("ring", 12, 9, 16, 10)                            # x 12..27, y 9..18
-    for y in range(9, 19):                                 # (its ellipse: solid)
-        for x in range(12, 28):
-            if ((x + 0.5 - 20) / 8.0) ** 2 + ((y + 0.5 - 14) / 5.0) ** 2 <= 1.0:
+    CX, CY = 20.0, 14.0
+    rect("ring", 12, 9, 16, 10)                            # the arena: x 12..27, y 9..18
+    rect("stands", CX - 15.5, CY - 11, 31, 22)             # the tiers the players walk on (an ellipse in this box)
+    rect("crowd", CX - 19.5, CY - 13.6, 39, 27.2)          # the tiers of the public, behind (an ellipse in this box)
+    for y in range(H):
+        for x in range(W):
+            u, v = x + 0.5 - CX, y + 0.5 - CY
+            if (u / 15.5) ** 2 + (v / 11.0) ** 2 > 1.0 or (u / 8.0) ** 2 + (v / 5.0) ** 2 <= 1.0:
                 layers["solid"][y * W + x] = FIRST["solid"]
+    block(19, 24, 20, H - 2, on=False)                     # the passage under the public's tiers, to the door
     obj("place", 20.0, 20.4, name="ring")                  # (A here: the fight, the pool, watch)
-    for side, xs in ((0, (2, 5, 8)), (1, (29, 32, 35))):   # the stands: three rows of benches each side, facing the ring
-        for k, x in enumerate(xs):
-            for y in (7, 11, 15):
-                prop("museum", 36, x, y, dark=1, solid=(x, y + 1, x + 1, y + 1))
-    for x in (13, 16, 22, 25):                             # and a row behind the ring, under the wall
-        prop("museum", 36, x, 5.2, dark=1, solid=(x, 6, x + 1, 6))
-    desk(4, 22, 4)                                         # the desk: set up a fight
-    prop("basement", 171, 5.5, 21.9, z=120)
-    obj("place", 6.0, 24.8, name="colidesk")
-    for x, y, k in ((1.4, 20.0, 197), (9.0, 20.0, 196), (W - 3.4, 20.0, 197), (W - 3.4, 4.0, 196), (1.4, 4.0, 196)):
-        prop("museum", k, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
-    for x in (19, 20):                                     # the door at the bottom: out to Smash Town
-        layers["solid"][(H - 2) * W + x] = 0
-        layers["solid"][(H - 1) * W + x] = FIRST["solid"]
+    rect("table", 9, 19, 4, 2)                             # the stone table: a fight is set up here
+    block(9, 19, 12, 20)
+    obj("place", 11.0, 21.7, name="colidesk")
     obj("door", 19, H - 2, to=2, w=2, h=1, dir=1)
     obj("place", 20.0, H - 2.4, name="town")
-    obj("entry", 20.0, H - 4.6)
+    obj("entry", 20.0, H - 5.6)
 
 
 def solid_png():

@@ -369,6 +369,29 @@ static void jk_name(int kind, uint64_t id, const char *sent_title, char *out, si
 }
 static void jk_time(char *out, size_t n, float s) { int t = (int)(s < 0 ? 0 : s); snprintf(out, n, "%d:%02d", t / 60, t % 60); }
 
+/* (2026-12-15, owner: "smash town tiene que tener las canciones de los pueblos de pokemon y el coliseo tambien tiene que
+ * tener canciones adentro") the music of Smash Town and of the Coliseo: a fixed list of the game's own songs each (stream
+ * ids as in juke_songs.inc; the sound is the player's own data.arc), played one after another. Which song and where in it
+ * come from the calendar clock, so everyone there hears about the same. -> 1 with the song and when it began. */
+static int jk_ambient(int hm_room, uint64_t *id, double *start) {
+    static const uint64_t town[] = {0x34ac463be1ull /* Pokemon Center */, 0x3ff31338aaull /* Road to Viridian City */, 0x3004807723ull /* Lumiose City */,
+                                    0x334a36fed0ull /* Saffron City */, 0x3243f7f563ull /* Route 209 */};
+    static const uint64_t coli[] = {0x3196685701ull /* Fire Emblem: the Coliseum medley */, 0x35fe6a258aull /* Pokemon Stadium */, 0x2fad4889d5ull /* Duel Zone */,
+                                    0x3b39e922ceull /* Pokemon Stadium 2 */, 0x36b5a492a1ull /* the Champion's battle */};
+    const uint64_t *L = hm_room == HM_TOWN ? town : coli; const int n = 5;
+    static int was_room = -1, was_i = -1; static double began;
+    uint32_t ms[5]; uint64_t total = 0;
+    for (int i = 0; i < n; i++) { int k = juke_song_find(L[i]); ms[i] = 0; if (k >= 0) juke_song(k, NULL, NULL, NULL, &ms[i]); total += ms[i]; }
+    if (!total) return 0;
+    uint64_t at = ((uint64_t)time(NULL) * 1000ull) % total; int i = 0;
+    while (i < n - 1 && (ms[i] == 0 || at >= ms[i])) { at -= ms[i]; i++; }
+    if (hm_room != was_room || i != was_i) {
+        was_room = hm_room; was_i = i; began = juke_now_s() - at / 1000.0;
+        printf("menu: %s music: song %d of %d, %.0f s in\n", hm_room == HM_TOWN ? "Smash Town" : "Coliseo", i + 1, n, at / 1000.0); fflush(stdout);
+    }
+    *id = L[i]; *start = began;
+    return 1;
+}
 /* ---- every frame of the room's screen */
 static void jk_frame(const NetHall *h) {
     g_jk_coins = h->mm_known ? h->mm_balance - h->mm_held : -1;
@@ -380,7 +403,8 @@ static void jk_frame(const NetHall *h) {
     if (room == 1 && !g_jk_known && now - asked > 4.0) { asked = now; net_juke_op(NET_JUKE_LOOK, 0, 0, ""); }
     int kind = -1; uint64_t id = 0; double start = 0;
     if (g_jk_known && g_jk.playing) { kind = g_jk.now.kind; id = g_jk.now.id; start = g_jk.rx_s - g_jk.elapsed_ms / 1000.0; }
-    juke_frame(room, room == 1 ? kind : -1, id, start, g_jk_vol);
+    if (room == 2 && g_hm_room >= HM_TOWN && jk_ambient(g_hm_room, &id, &start)) juke_frame(1, 0, id, start, g_jk_vol);      /* (Smash Town, the Coliseo: their own music) */
+    else juke_frame(room, room == 1 ? kind : -1, id, start, g_jk_vol);
     static int broke_was;
     if (g_jk_known && g_jk.broke && !broke_was) hs_toast("You need 1 SotoCoin to put a song in the queue", IM_COL32(255, 120, 90, 255));
     broke_was = g_jk_known && g_jk.broke;

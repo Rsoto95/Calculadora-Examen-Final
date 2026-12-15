@@ -259,6 +259,33 @@ def arch(d, x0, y0, x1, y1, fill, edge):
     d.line((x1, y0 + r, x1, y1), fill=edge)
 
 
+def crowd(im, cx, cy, rings, seed, skip=None, step=5.0):
+    """the public on the tiers: a head and a body every few px along each ellipse of rings [(rx, ry)] (the same every time)"""
+    import math, random
+    rnd = random.Random(seed)
+    d = ImageDraw.Draw(im)
+    cloth = [(200, 60, 60), (60, 90, 190), (230, 200, 80), (240, 240, 235), (120, 170, 90), (150, 90, 170), (220, 130, 60), (90, 170, 200)]
+    skin = [(240, 200, 160), (210, 160, 120), (160, 110, 80), (250, 220, 190)]
+    for rx, ry in rings:
+        n = int(2 * math.pi * math.sqrt((rx * rx + ry * ry) / 2) / step)
+        for k in range(n):
+            a = (k + rnd.random() * 0.5) * 2 * math.pi / n
+            if rnd.random() < 0.12 or (skip and skip(a)):
+                continue
+            x, y = cx + rx * math.cos(a), cy + ry * math.sin(a)
+            d.rectangle((x - 1, y, x + 1, y + 2), fill=rnd.choice(cloth) + (255,))
+            d.rectangle((x - 1, y - 2, x, y - 1), fill=rnd.choice(skin) + (255,))
+
+
+def tiers(d, cx, cy, r_in, r_out, n, shades, edge):
+    """n stone tiers between two ellipses (radii pairs), the outer first: each a step, its riser a darker line"""
+    for t in range(n, 0, -1):
+        f = t / float(n)
+        rx, ry = r_in[0] + (r_out[0] - r_in[0]) * f, r_in[1] + (r_out[1] - r_in[1]) * f
+        d.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=shades[t % len(shades)], outline=edge)
+        d.arc((cx - rx + 1, cy - ry + 2, cx + rx - 1, cy + ry + 1), 200, 340, fill=edge)      # (the far side's riser, seen from the front)
+
+
 def town_art(lo, hi, doc, W, H, TS):
     """(2026-12-15) Smash Town, drawn here (no outdoor tile in the pack; owner: "con lo que ya hay"): the grass, the paved
     avenue and the walks to the doors, the square with its fountain, the buildings' fronts (the Smash House in the club's
@@ -291,29 +318,45 @@ def town_art(lo, hi, doc, W, H, TS):
             hd.line((cx, cy - 12, cx + k, cy - 2), fill=(200, 235, 255, 200))
     for x0, y0, x1, y1, name in rect_named(doc, "building", TS):
         bw, bh = x1 - x0, y1 - y0
-        if name == "coliseo":
-            wall, dark, light = (214, 186, 136, 255), (150, 120, 80, 255), (238, 216, 170, 255)
-            d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=wall, outline=dark)
-            speckle(lo, (x0 + 2, y0 + 2, x1 - 2, y1 - 2), [(200, 170, 120, 255), (226, 200, 150, 255)], 500, 21)
-            for band in (y0 + bh // 3, y0 + 2 * bh // 3):                               # its two cornices
-                d.rectangle((x0, band - 3, x1 - 1, band), fill=light, outline=dark)
-            n = 8
-            for tier, (ty0, ty1) in enumerate(((y0 + 6, y0 + bh // 3 - 6), (y0 + bh // 3 + 4, y0 + 2 * bh // 3 - 6))):
-                for i in range(n):                                                      # two rows of arches, dark inside
-                    ax = x0 + 8 + i * (bw - 16) // n
-                    arch(d, ax + 4, ty0, ax + (bw - 16) // n - 4, ty1, (58, 40, 34, 255), dark)
-            for i in range(n + 1):                                                      # the columns of the ground floor
-                ax = x0 + 6 + i * (bw - 16) // n
-                d.rectangle((ax, y0 + 2 * bh // 3 + 2, ax + 4, y1 - 2), fill=light, outline=dark)
-            cx = (x0 + x1) // 2
-            arch(d, cx - TS - 6, y1 - 2 * TS - 12, cx + TS + 6, y1 - 1, (30, 20, 18, 255), dark)      # the great door
-            for bx in (cx - TS - 22, cx + TS + 10):                                     # banners beside it
-                d.rectangle((bx, y1 - 2 * TS - 8, bx + 11, y1 - 12), fill=(190, 40, 50, 255), outline=(110, 20, 30, 255))
-                d.polygon(((bx, y1 - 12), (bx + 6, y1 - 6), (bx + 11, y1 - 12)), fill=(190, 40, 50, 255))
-                d.ellipse((bx + 3, y1 - 2 * TS - 2, bx + 8, y1 - 2 * TS + 3), fill=(255, 200, 70, 255))
-            hd = ImageDraw.Draw(hi)
-            for i in range(0, bw, 12):                                                  # its broken top edge, over the sky
-                hd.rectangle((x0 + i, y0, x0 + i + 7, y0 + 3), fill=light)
+        if name == "coliseo":                  # (owner: "estilo coliseo romano") the amphitheatre from the front and a little above
+            import math
+            wall, dark, light, hole = (226, 208, 170, 255), (150, 124, 88, 255), (244, 232, 204, 255), (64, 46, 38, 255)
+            cx, rx, ry = (x0 + x1) // 2, bw // 2 - 3, 56
+            ey = y0 + ry + 6                                                            # the oval's middle
+            hf = y1 - 1 - (ey + ry)                                                     # the front's height under the oval
+            arc = [(cx + rx * math.sin(math.radians(a)), ey + ry * math.cos(math.radians(a))) for a in range(-90, 91, 3)]
+            d.ellipse((cx - rx + 4, y1 - 14, cx + rx - 4, y1 + 6), fill=(60, 110, 66, 150))                       # its shadow on the ground
+            d.polygon(arc + [(x, y + hf) for x, y in reversed(arc)], fill=wall, outline=dark)                     # the curved front
+            d.ellipse((cx - rx, ey - ry, cx + rx, ey + ry), fill=(236, 228, 208, 255), outline=dark)              # the top: the awning's ring
+            for a in range(0, 360, 10):                                                 # (its ropes)
+                ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+                d.line((cx + rx * ca, ey + ry * sa, cx + rx * 0.8 * ca, ey + ry * 0.76 * sa), fill=(196, 184, 160, 255))
+            ix, iy = rx * 0.8, ry * 0.76
+            tiers(d, cx, ey + 2, (ix * 0.5, iy * 0.46), (ix, iy), 5, [(196, 178, 142, 255), (214, 196, 158, 255)], dark)      # the tiers inside
+            crowd(lo, cx, ey + 2, [(ix * (0.56 + 0.1 * t), iy * (0.53 + 0.1 * t)) for t in range(5)], 77, step=4.0)
+            d.ellipse((cx - ix * 0.5, ey + 2 - iy * 0.46, cx + ix * 0.5, ey + 2 + iy * 0.46), fill=(150, 70, 50, 255), outline=dark)      # the arena's wall
+            d.ellipse((cx - ix * 0.46, ey + 5 - iy * 0.4, cx + ix * 0.46, ey + 2 + iy * 0.42), fill=(226, 200, 144, 255))                # its sand
+            # the nearer wall hides the near tiers: the front again from the oval's lower edge, a little inside
+            for row in range(3):                                                        # three storeys of arches, following the curve
+                oy = 4 + row * (hf - 6) / 3.0
+                d.line([(x, y + oy - 3) for x, y in arc], fill=light, width=2)           # its cornice
+                d.line([(x, y + oy - 1) for x, y in arc], fill=dark)
+                for a in range(-80, 81, 8):
+                    t = math.radians(a)
+                    ax, ay = cx + rx * math.sin(t), ey + ry * math.cos(t) + oy
+                    hw = max(1.5, 4.6 * math.cos(t))
+                    if row == 2 and abs(a) < 8:
+                        continue                                                        # (the great door is there)
+                    arch(d, int(ax - hw), int(ay + 1), int(ax + hw), int(ay + (hf - 6) / 3.0 - 4), hole, dark)
+                    if row < 2 and a % 32 == 0 and hw > 3:                              # red cloths hang in some
+                        d.rectangle((int(ax - hw) + 1, int(ay + 5), int(ax + hw) - 1, int(ay + 11)), fill=(180, 44, 44, 255))
+            d.line([(x, y + hf - 1) for x, y in arc], fill=dark, width=2)                 # its foot
+            arch(d, cx - 13, y1 - 30, cx + 13, y1 - 1, (30, 20, 18, 255), dark)           # the great door
+            d.rectangle((cx - 16, y1 - 34, cx + 16, y1 - 31), fill=light, outline=dark)
+            for bx in (cx - 30, cx + 20):                                               # banners beside it
+                d.rectangle((bx, y1 - 30, bx + 9, y1 - 10), fill=(190, 40, 50, 255), outline=(110, 20, 30, 255))
+                d.polygon(((bx, y1 - 10), (bx + 5, y1 - 5), (bx + 9, y1 - 10)), fill=(190, 40, 50, 255))
+                d.ellipse((bx + 2, y1 - 26, bx + 7, y1 - 21), fill=(255, 200, 70, 255))
         elif name == "house":
             wall, dark = (70, 52, 120, 255), (36, 26, 66, 255)
             d.rectangle((x0, y0 + 2 * TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
@@ -374,52 +417,76 @@ def town_art(lo, hi, doc, W, H, TS):
 
 
 def coli_ground(lo, hi, doc, W, H, TS):
-    """(2026-12-15) the Coliseo's inside, drawn here: the flagstones, the wall of the back with its arches and torches,
-    the sand RING with its rope, the carpet from the door"""
+    """(2026-12-15, owner: "estilo coliseo romano ... no son sillones si no como graderias") the Coliseo's inside, drawn
+    here: a Roman amphitheatre from above. From the outside in: the awning (velarium) and its ropes, the public's tiers
+    (full), the tiers the players walk on with their stairways, the arena's red wall, the sand."""
+    import math
     w, h = W * TS, H * TS
-    paving(lo, (0, 0, w, h), (132, 112, 92, 255), (104, 86, 70, 255), step=32, shift=16)
-    speckle(lo, (0, 0, w, h), [(120, 100, 82, 255), (146, 126, 104, 255)], 900, 3)
     d = ImageDraw.Draw(lo)
-    wy = 5 * TS
-    d.rectangle((0, 0, w, wy - 1), fill=(176, 148, 108, 255))
-    paving(lo, (0, 0, w, wy - 8), (186, 158, 116, 255), (150, 122, 86, 255), step=24, shift=12)
-    d.rectangle((0, wy - 8, w, wy - 1), fill=(112, 88, 62, 255))
-    for i in range(9):                                                                  # arches along the wall
-        ax = 14 + i * (w - 28) // 9
-        arch(d, ax + 6, 14, ax + (w - 28) // 9 - 6, wy - 9, (40, 28, 26, 255), (120, 94, 64, 255))
-    for i in range(10):                                                                 # torches between them
-        tx = 14 + i * (w - 28) // 9
-        d.rectangle((tx - 1, 30, tx + 1, 46), fill=(70, 50, 30, 255))
-        d.ellipse((tx - 4, 20, tx + 4, 32), fill=(255, 150, 40, 255))
-        d.ellipse((tx - 2, 23, tx + 2, 30), fill=(255, 230, 120, 255))
-    for x0, y0, x1, y1, _n in rect_named(doc, "ring", TS):
-        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-        d.ellipse((x0 - 6, y0 - 4, x1 + 6, y1 + 8), fill=(84, 66, 52, 255))               # the ring's stone kerb
-        d.ellipse((x0, y0, x1, y1), fill=(222, 196, 140, 255), outline=(150, 120, 80, 255))
-        ring = Image.new("RGBA", lo.size, (0, 0, 0, 0))
-        speckle(ring, (x0, y0, x1, y1), [(206, 178, 124, 255), (236, 214, 164, 255), (190, 160, 108, 255)], 700, 11)
-        mask = Image.new("L", lo.size, 0)
-        ImageDraw.Draw(mask).ellipse((x0 + 3, y0 + 3, x1 - 3, y1 - 3), fill=255)
-        lo.paste(ring, (0, 0), ImageChops.multiply(mask, ring.split()[3]))
-        d.ellipse((cx - 34, cy - 20, cx + 34, cy + 20), outline=(180, 60, 50, 255), width=2)      # the circle in its middle
-        d.line((cx, cy - 20, cx, cy + 20), fill=(180, 60, 50, 255))
-        for side, col in ((-1, (200, 50, 60, 255)), (1, (50, 90, 200, 255))):             # the two fighters' marks
-            d.rectangle((cx + side * 22 - 5, cy + 9, cx + side * 22 + 5, cy + 11), fill=col)
-        hd = ImageDraw.Draw(hi)
-        import math
-        for k in range(28):                                                             # the rope's posts (the near half over the players)
-            a = k * 2 * math.pi / 28
-            px, py = cx + math.cos(a) * (x1 - x0) / 2, cy + math.sin(a) * (y1 - y0) / 2
-            (hd if math.sin(a) > 0.2 else d).rectangle((px - 1, py - 9, px + 1, py + 1), fill=(96, 70, 44, 255))
-            (hd if math.sin(a) > 0.2 else d).ellipse((px - 2, py - 11, px + 2, py - 7), fill=(255, 200, 70, 255))
-        d.arc((x0, y0 - 7, x1, y1 - 7), 180, 360, fill=(190, 40, 50, 255), width=1)
-        hd.arc((x0, y0 - 7, x1, y1 - 7), 12, 168, fill=(190, 40, 50, 255), width=1)
-    for l in doc["layers"]:                                                             # the red carpet from the door to the ring
+    ring = rect_named(doc, "ring", TS)[0]; st = rect_named(doc, "stands", TS)[0]; cr = rect_named(doc, "crowd", TS)[0]
+    cx, cy = (ring[0] + ring[2]) / 2.0, (ring[1] + ring[3]) / 2.0
+    r_ar = ((ring[2] - ring[0]) / 2.0, (ring[3] - ring[1]) / 2.0)
+    r_st = ((st[2] - st[0]) / 2.0, (st[3] - st[1]) / 2.0)
+    r_cr = ((cr[2] - cr[0]) / 2.0, (cr[3] - cr[1]) / 2.0)
+    stone, stone2, edge = (222, 206, 170, 255), (206, 188, 150, 255), (150, 126, 92, 255)
+    d.rectangle((0, 0, w, h), fill=(236, 228, 208, 255))                                   # the awning, to the edges
+    for a in range(0, 360, 6):                                                           # its ropes and seams
+        ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+        d.line((cx + r_cr[0] * ca, cy + r_cr[1] * sa, cx + 2.2 * r_cr[0] * ca, cy + 2.2 * r_cr[1] * sa), fill=(200, 188, 164, 255))
+    d.ellipse((cx - r_cr[0] - 5, cy - r_cr[1] - 5, cx + r_cr[0] + 5, cy + r_cr[1] + 5), fill=(170, 146, 110, 255), outline=(110, 90, 64, 255))      # the top wall
+    tiers(d, cx, cy, r_st, r_cr, 4, [(176, 158, 124, 255), (190, 172, 136, 255)], (120, 100, 74, 255))      # the public's tiers
+    door = None
+    for l in doc["layers"]:
         if l["type"] == "objectgroup":
             for o in l["objects"]:
                 if (o.get("type") or o.get("class")) == "door":
-                    x0 = int(o["x"])
-                    d.rectangle((x0 + 4, 20 * TS + 8, x0 + 2 * TS - 5, h - TS), fill=(150, 36, 44, 255), outline=(250, 200, 80, 255))
+                    door = int(o["x"])
+    gap = (lambda a: abs(math.degrees(a) - 90) < 7)                                       # (nobody over the passage)
+    crowd(lo, cx, cy, [(r_st[0] + (r_cr[0] - r_st[0]) * f, r_st[1] + (r_cr[1] - r_st[1]) * f) for f in (0.14, 0.38, 0.62, 0.86)], 5, skip=gap)
+    tiers(d, cx, cy, (r_ar[0] + 12, r_ar[1] + 10), r_st, 5, [stone, stone2], edge)        # the tiers the players stand on
+    speckle(lo, (int(cx - r_st[0]), int(cy - r_st[1]), int(cx + r_st[0]), int(cy + r_st[1])), [(216, 200, 164, 255), (200, 182, 146, 255)], 500, 3)
+    for a in (22, 68, 112, 158, 202, 248, 292, 338):                                      # stairways down through the tiers
+        ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+        nx, ny = -sa * 5, ca * 5
+        p0 = (cx + (r_ar[0] + 13) * ca, cy + (r_ar[1] + 11) * sa); p1 = (cx + (r_st[0] - 2) * ca, cy + (r_st[1] - 2) * sa)
+        d.polygon(((p0[0] - nx, p0[1] - ny), (p0[0] + nx, p0[1] + ny), (p1[0] + nx, p1[1] + ny), (p1[0] - nx, p1[1] - ny)), fill=(236, 222, 190, 255), outline=edge)
+        for k in range(1, 12):
+            f = k / 12.0
+            qx, qy = p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f
+            d.line((qx - nx, qy - ny, qx + nx, qy + ny), fill=edge)
+    if door is not None:                                                                 # the passage from the door, its red carpet
+        d.rectangle((door - 3, cy + r_st[1] - 20, door + 2 * TS + 2, h - TS), fill=(120, 100, 76, 255), outline=(80, 64, 46, 255))
+        d.rectangle((door + 4, ring[3] + 14, door + 2 * TS - 5, h - TS), fill=(150, 36, 44, 255), outline=(250, 200, 80, 255))
+    # the arena: its wall (podium), the sand
+    d.ellipse((ring[0] - 9, ring[1] - 6, ring[2] + 9, ring[3] + 10), fill=(232, 220, 190, 255), outline=edge)
+    d.ellipse((ring[0] - 5, ring[1] - 3, ring[2] + 5, ring[3] + 7), fill=(150, 58, 44, 255), outline=(96, 34, 28, 255))
+    d.ellipse(ring[:4], fill=(226, 200, 144, 255), outline=(150, 120, 80, 255))
+    sand = Image.new("RGBA", lo.size, (0, 0, 0, 0))
+    speckle(sand, ring[:4], [(206, 178, 124, 255), (240, 218, 168, 255), (190, 160, 108, 255)], 800, 11)
+    mask = Image.new("L", lo.size, 0)
+    ImageDraw.Draw(mask).ellipse((ring[0] + 3, ring[1] + 3, ring[2] - 3, ring[3] - 3), fill=255)
+    lo.paste(sand, (0, 0), ImageChops.multiply(mask, sand.split()[3]))
+    for side, col in ((-1, (200, 50, 60, 255)), (1, (50, 90, 200, 255))):                  # the two fighters' marks
+        d.rectangle((cx + side * 22 - 5, cy + 9, cx + side * 22 + 5, cy + 11), fill=col)
+    for gx in (ring[0] + 4, ring[2] - 14):                                                # the two gates of the arena
+        arch(d, int(gx), int(cy - 9), int(gx + 10), int(cy + 8), (40, 28, 26, 255), (96, 34, 28, 255))
+    hd = ImageDraw.Draw(hi)
+    hd.arc((ring[0] - 5, ring[1] - 9, ring[2] + 5, ring[3] + 1), 15, 165, fill=(150, 58, 44, 255), width=5)      # the wall's near side, over the players
+    hd.arc((ring[0] - 5, ring[1] - 11, ring[2] + 5, ring[3] - 1), 15, 165, fill=(232, 220, 190, 255), width=2)
+    bx, by = int(cx), int(cy - r_st[1]) + 4                                               # the box of honour at the top: a red canopy
+    d.rectangle((bx - 30, by - 4, bx + 30, by + 22), fill=(214, 198, 162, 255), outline=edge)
+    d.rectangle((bx - 26, by - 12, bx + 26, by + 4), fill=(170, 36, 44, 255), outline=(250, 200, 80, 255))
+    for k in range(-24, 25, 8):
+        d.polygon(((bx + k - 4, by + 4), (bx + k, by + 9), (bx + k + 4, by + 4)), fill=(170, 36, 44, 255))
+    for px_ in (bx - 28, bx + 26):
+        d.rectangle((px_, by - 10, px_ + 2, by + 22), fill=(244, 232, 204, 255), outline=edge)
+    for x0, y0, x1, y1, _n in rect_named(doc, "table", TS):                               # the stone table, a red cloth, a scroll
+        d.rectangle((x0 + 2, y0 + 6, x1 - 2, y1 + 2), fill=(120, 100, 76, 255))
+        d.rectangle((x0, y0, x1 - 1, y1 - 6), fill=(236, 224, 196, 255), outline=edge)
+        d.rectangle((x0 + 10, y0, x1 - 11, y1 - 2), fill=(170, 36, 44, 255), outline=(250, 200, 80, 255))
+        d.rectangle((x0 + 22, y0 + 6, x0 + 40, y0 + 14), fill=(250, 244, 220, 255), outline=(150, 126, 92, 255))
+        for cxp in (x0 + 2, x1 - 6):
+            d.rectangle((cxp, y1 - 6, cxp + 3, y1 + 2), fill=(206, 188, 150, 255), outline=edge)
 
 
 ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", "mirror", "jukebox", "town"), 15),     # the Ranked Room
@@ -602,7 +669,7 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS
             im.paste(Image.merge("RGBA", rgb.split() + (im.split()[3],)))
     elif led == "coli":                          # (the torches' light: warm, darker toward the edges)
         w_, h_ = lo.size
-        shade = Image.new("L", (w_, h_), 150)
+        shade = Image.new("L", (w_, h_), 205)
         ImageDraw.Draw(shade).ellipse((w_ * 0.08, h_ * 0.05, w_ * 0.92, h_ * 0.95), fill=255)
         shade = shade.filter(ImageFilter.GaussianBlur(40))
         warm = Image.merge("RGB", (shade, shade.point(lambda v: int(v * 0.95)), shade.point(lambda v: int(v * 0.86))))
