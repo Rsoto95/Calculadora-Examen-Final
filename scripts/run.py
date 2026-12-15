@@ -1162,8 +1162,7 @@ def main():
         # (2026-12-08, owner: "quitalo de github ponlo en el servidor") the owner's logo (sotosmash_logo.rgba, drawn by
         # hall_art.c) is fetched from the server beside the exe, in the background: the game draws it once it is there.
         # (2026-12-14) Linux / macOS: only the Ranked Room's map (hall_*: its pictures and hall_map.map)
-        import threading
-        threading.Thread(target=fetch_server_media, args=(rurl, work, 'hall_' if (a.linux or a.mac) else ''), daemon=True).start()
+        media_args = (rurl, work, 'hall_' if (a.linux or a.mac) else '')
     # the runtime creates ..\cache\vk below it but not the folder itself (found 2026-10-13: with SSBU_VK_PREP=0 on a clean build nothing was saved)
     cmd = [exe, os.path.join(a.build, 'binaries', state.get('game_version', '13.0.4'), 'main.elf'), str(a.seconds)]
     t0 = time.time()
@@ -1175,6 +1174,11 @@ def main():
     if share:                                         # (what an earlier session left unsent)
         threading.Thread(target=share_logs_pending, args=(gini, a.build), daemon=True).start()
     out = open(a.log, 'wb') if a.log else None
+    if rurl:                                          # (2026-12-15: after the log is open: its lines go into it, ShawnFox)
+        import threading
+        global MEDIA_LOG_FD
+        MEDIA_LOG_FD = out.fileno() if out else None
+        threading.Thread(target=fetch_server_media, args=media_args, daemon=True).start()
     if share:                                         # (after each online match, while the game runs)
         threading.Thread(target=share_log_watch, args=(a.log, gini, a.build, stop), daemon=True).start()
     if a.play and rurl:
@@ -1207,6 +1211,22 @@ def replay_url(gini, env):
     return 'https://160-34-219-118.sslip.io:8443' if host in ('160.34.219.118', '160-34-219-118.sslip.io') else ''
 
 
+MEDIA_LOG_FD = None
+LAST_HTTP_ERROR = ''
+
+
+def media_say(msg):
+    """(2026-12-15, ShawnFox: no map and no clue why) the media download's outcome, on the console and in the game's log
+    (the same file the game writes: os.write on its handle, a whole line at a time)"""
+    line = 'launcher: media: %s\n' % msg
+    print(line, end='', flush=True)
+    if MEDIA_LOG_FD is not None:
+        try:
+            os.write(MEDIA_LOG_FD, line.encode('utf-8', 'replace'))
+        except OSError:
+            pass
+
+
 def fetch_server_media(url, work, only=''):
     """(2026-12-08) the files the server lists in /media.json that are missing beside the exe or changed (sha1): the
     owner's logo; and libopus-0.dll (the music and most sounds) for the installs whose .zst unpacking failed (ShawnFox,
@@ -1218,6 +1238,8 @@ def fetch_server_media(url, work, only=''):
     import fetch_media as fm
     st, body = replay_http(url + '/media.json', timeout=8)
     insecure = False
+    if st != 200:
+        media_say('media.json: %s %s' % (st, LAST_HTTP_ERROR))
     if st == 0:
         # (2026-12-08, ShawnFox) a PC that does not trust the server's certificate (Let's Encrypt's newer chain, see
         # fetch_media.urlopen_pinned): only libopus-0.dll is fetched then, without the certificate check, because its
@@ -1225,6 +1247,7 @@ def fetch_server_media(url, work, only=''):
         st, body = replay_http(url + '/media.json', timeout=8, insecure=True)
         insecure = True
     if st != 200:
+        media_say('media.json not reached without the check either: %s %s' % (st, LAST_HTTP_ERROR))
         return
     try:
         listed = json.loads(body.decode('utf-8'))
@@ -1239,8 +1262,8 @@ def fetch_server_media(url, work, only=''):
             continue                                  # (2026-12-14) Linux / macOS: the map's files only
         if name.endswith('.dll') and name != 'libopus-0.dll':
             continue
-        if insecure and name != 'libopus-0.dll':
-            continue
+        if insecure and name != 'libopus-0.dll' and not name.startswith('hall_'):
+            continue                                  # (2026-12-15: the room map's pictures and text too: no code, bounds-checked by the game)
         dst = os.path.join(work, name)
         if name.endswith('.dll') and os.path.exists(dst):
             continue                                  # (a DLL that is there already is never replaced: only a missing one)
@@ -1251,13 +1274,16 @@ def fetch_server_media(url, work, only=''):
         except OSError:
             pass
         st, data = replay_http(url + '/media/' + name, timeout=30, insecure=insecure)
+        if not (st == 200 and hashlib.sha1(data).hexdigest() == info.get('sha1')):
+            media_say('%s: not fetched (%s %s, %d bytes)' % (name, st, LAST_HTTP_ERROR, len(data)))
         if st == 200 and hashlib.sha1(data).hexdigest() == info.get('sha1'):
             if name.endswith('.dll') and hashlib.sha256(data).hexdigest() != fm.OPUS_DLL_SHA256:
                 continue
             try:
                 replay_put(dst, data)
-            except OSError:
-                pass
+                media_say('%s: fetched (%d bytes%s)' % (name, len(data), ', without the certificate check' if insecure else ''))
+            except OSError as e:
+                media_say('%s: not written: %s' % (name, e))
 
 
 # (2026-12-15, ShawnFox: no map button) Let's Encrypt's root, ISRG Root X1 (SHA-256 96BCEC06...BDDF08C6, checked against
@@ -1323,7 +1349,9 @@ def replay_http(url, body=None, timeout=20, insecure=False):
             return e.code, e.read(4096)
         finally:
             e.close()
-    except Exception:
+    except Exception as e:
+        global LAST_HTTP_ERROR
+        LAST_HTTP_ERROR = ('%s: %s' % (type(e).__name__, e))[:300]
         return 0, b''
 
 
