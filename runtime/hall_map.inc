@@ -31,6 +31,7 @@ extern "C" int menu_shop_open(void);                    /* shop_screen.inc */
 extern "C" int menu_tourney_open(void);                 /* tourney_screen.inc */
 static void tv_screen_open(const char *why);            /* (2026-12-15) tv_screen.inc: the stream on the whole screen */
 static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back);
+static void hm_bracket_tv(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, double now, int px, int py);      /* (2026-12-16) the Tournament Room's BRACKET TV */
 static int tv_keys(uint64_t down);
 static float g_tv_vol = 0.8f; static int g_tv_lights = 1;
 static int g_jk_off;                                   /* (2026-12-15, owner: "una opcion en la rocola de apagarla para el mismo") the Rocola off for this player (hall_map.txt jkoff=) */
@@ -104,6 +105,10 @@ static int g_hm_was_state = -1;                         /* this player's NET_HP_
 static ULONGLONG g_hm_tick_t;                          /* hm_tick's last run (a pop-up over the map stops it: not walking then) */
 static int g_hm_last_st, g_hm_last_side;                /* the station it sat at (side 1 / 2) or waited at (side 0) */
 static int g_hm_tsit, g_hm_tside;                       /* the Tournament Room's station this player sits at (0 none), its side (1 / 2) */
+/* (2026-12-16, owner: "un tele en donde se puedan ver las brackets ... y las views donde se elijen los sets y todo lo demas solo
+ * sale cuando estas en el set") g_tt_tv: the Tournament screen opened from the BRACKET TV (the bracket and the players only;
+ * MY SET only to sign up or check in); g_tt_from_map: opened from the map (B / - close it back to the map, not the main menu) */
+static int g_tt_tv, g_tt_from_map;
 static int g_hm_nag_set = -2, g_hm_nag_game = -1;       /* the set (and game) this player was last sent to its station for */
 /* (2026-12-15, owner: "cada vez que se inicie una pelea se tiene que ver la animacion de el avatar caminando hacia la estacion
  * donde le toca... en torneo") the walk to the set's station by itself: through the Tournament Room's door when in the Ranked
@@ -302,7 +307,7 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "tourney")) return g_hmr[1].ok ? "Go to the TOURNAMENT ROOM" : "TOURNAMENTS";
     if (!strcmp(name, "replays")) return "REPLAYS";
     if (!strcmp(name, "mirror")) return "Make your character";
-    if (!strcmp(name, "bracket")) return "TOURNAMENTS: sign up, the bracket";
+    if (!strcmp(name, "bracket")) return "Watch the BRACKET (and sign up)";
     if (!strcmp(name, "exit")) return "Back to the Ranked Room";
     if (!strcmp(name, "stage")) return hm_tour()->tv_sid[0] ? "Watch the STREAM full screen" : "THE STAGE: the stream shows here";
     if (!strcmp(name, "jukebox")) return "Choose a SONG at the ROCOLA";
@@ -322,7 +327,7 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "tourney")) return g_hmr[1].ok ? "TOURNAMENT ROOM" : "TOURNAMENTS";
     if (!strcmp(name, "replays")) return "REPLAYS";
     if (!strcmp(name, "mirror")) return "MIRROR";
-    if (!strcmp(name, "bracket")) return "TOURNAMENTS";
+    if (!strcmp(name, "bracket")) return "BRACKET";
     if (!strcmp(name, "exit")) return "RANKED ROOM";
     if (!strcmp(name, "stage")) return "STAGE";
     if (!strcmp(name, "jukebox")) return "ROCOLA";
@@ -455,6 +460,28 @@ static void hm_tback(void) {
     if (g_hm_view != 1) hm_set_view(1, "back to the station");
     if (g_hm_room != 1) { g_hm_room = 1; g_hm_nshow = 0; }
     hall_screen_show(1, "back to the tournament station");
+}
+/* (2026-12-16, owner: "si apretas f3 cuando regresas no te regresa al torneo si no al main menu") the room's screen on the map
+ * in the Tournament Room: seated at this player's station while its set goes on, else in front of the BRACKET TV */
+static int hm_troom_go(const char *why) {
+    if (!net_hall_member() || !hm_troom_ready()) return 0;
+    if (g_hm_tsit) { hm_tback(); return 1; }
+    if (g_hm_view != 1) hm_set_view(1, why);
+    g_hm_door_to = -1;
+    if (g_hm_room != 1) {
+        float x = -1, y = -1;
+        for (int i = 0; i < g_hmr[1].npl; i++) if (!strcmp(g_hmr[1].pl[i].name, "bracket")) { x = (float)g_hmr[1].pl[i].x; y = (float)g_hmr[1].pl[i].y + 24; }
+        hm_enter_room(1, x, y, why);
+    }
+    hall_screen_show(1, why);
+    return 1;
+}
+/* the Tournament screen opened from the map closed (B, -): back to the map where this player was */
+static void hm_map_back(const char *why) {
+    if (!net_hall_member() || !hm_ready()) return;
+    if (g_hm_tsit) { hm_tback(); return; }
+    if (g_hm_view != 1) hm_set_view(1, why);
+    hall_screen_show(1, why);
 }
 /* every frame (tourney_screen_tick): a seated player stays on the others' maps while its Tournament screen or its fight is
  * shown; its set over (or moved): up */
@@ -705,7 +732,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
             else if (h->state != NET_HP_FREE) hs_toast("Leave your station or line first (B), then the Tournament Room", IM_COL32(255, 200, 90, 255));
             else hm_door_go(1, "A at its door");
         }
-        else if (!strcmp(nm, "bracket")) menu_tourney_open();
+        else if (!strcmp(nm, "bracket")) { g_tt_tv = 1; g_tt_from_map = 1; menu_tourney_open(); }      /* (2026-12-16) the BRACKET TV */
         else if (!strcmp(nm, "exit")) hm_door_go(0, "A at the door");
         else if (!strcmp(nm, "stage")) tv_screen_open("A in front of the stage");      /* (2026-12-15) tv_screen.inc */
         else if (!strcmp(nm, "jukebox")) jk_open("A at the jukebox");      /* (2026-12-15) juke_screen.inc */
@@ -987,6 +1014,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
                 if (u) { ImVec2 q = S((float)g_hm.pl[i].x - 8, (float)g_hm.pl[i].y - 44); hs_pill(dl, f, s * 0.7f, q.x, q.y, u, IM_COL32(40, 10, 50, 220), IM_COL32(255, 120, 220, 255), 1); }
                 continue;
             }
+            if (room == 1 && !strcmp(nm_, "bracket")) hm_bracket_tv(dl, f, F, o, z, H, now, g_hm.pl[i].x, g_hm.pl[i].y);      /* (2026-12-16) */
             ImVec2 p = S((float)g_hm.pl[i].x, (float)g_hm.pl[i].y + 12);
             hs_pill(dl, f, s, p.x, p.y, hm_place_title(nm_), IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1);
         }
@@ -1033,7 +1061,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             dl->AddText(f, ts, ImVec2((a.x + b.x - hs_w(f, ts, cut)) * 0.5f, a.y + ts * 1.95f), gold_, cut);
             const char *l3 = ad->signed_up ? "YA ESTAS INSCRITO" : fmodf((float)now, 8.0f) < 4.0f ? left : "CLIC: INSCRIBETE";
             dl->AddText(f, ts * 0.85f, ImVec2((a.x + b.x - hs_w(f, ts * 0.85f, l3)) * 0.5f, a.y + ts * 3.25f), ad->signed_up ? IM_COL32(110, 235, 130, 255) : IM_COL32(230, 225, 240, 255), l3);
-            if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the tournament poster clicked (tournament %d)\n", ad->tid); fflush(stdout); menu_tourney_open_now(); }
+            if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the tournament poster clicked (tournament %d)\n", ad->tid); fflush(stdout); g_tt_from_map = 1; menu_tourney_open_now(); }
         }
     }
     {   static int shot = -2; static double t0;          /* (test only) SSBU_HALL_SHOT=<s>: a picture of the map <s> s after it is drawn */
@@ -1277,4 +1305,51 @@ static void hm_draw_picker(ImDrawList *dl, ImFont *f, ImFont *F, float W, float 
     float bx = p0.x + W * 0.04f, by = p1.y - H * 0.04f, bs = H * 0.024f;
     hs_button(dl, f, bs, &bx, by, "A", "Save"); hs_button(dl, f, bs, &bx, by, "B", "Back");
     dl->AddText(f, H * 0.018f, ImVec2(bx + bs, by - H * 0.009f), IM_COL32(150, 160, 200, 230), "Up / down: a row. Left / right: change it.");
+}
+
+/* (2026-12-16, owner: "un tele en donde se puedan ver las brackets que diga bracket") THE BRACKET TV: a screen on its stand over
+ * the Tournament Room's bracket place: BRACKET at the top, then the tournament (its name and state) and its sets being played
+ * now (LIVE, the score), or how many signed up; A in front of it opens the Tournament screen on the bracket (g_tt_tv) */
+static void hm_bracket_tv(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, double now, int px, int py) {
+    const NetTourney *t = hm_tour();
+    float w = 74 * z, h = 46 * z, cx = o.x + px * z, bot = o.y + (py - 6) * z;
+    ImVec2 a(cx - w * 0.5f, bot - h), b(cx + w * 0.5f, bot);
+    const ImU32 neon = IM_COL32(90, 220, 255, 255), gold_ = IM_COL32(255, 200, 70, 255), white = IM_COL32(240, 240, 250, 255), dim = IM_COL32(170, 180, 210, 255);
+    dl->AddRectFilled(ImVec2(cx - 3 * z, bot), ImVec2(cx + 3 * z, bot + 5 * z), IM_COL32(40, 40, 52, 255));      /* (its stand) */
+    dl->AddRectFilled(ImVec2(a.x + 2 * z, a.y + 3 * z), ImVec2(b.x + 2 * z, b.y + 3 * z), IM_COL32(0, 0, 0, 90), 2 * z);      /* (its shadow) */
+    dl->AddRectFilled(ImVec2(a.x - 2.5f * z, a.y - 2.5f * z), ImVec2(b.x + 2.5f * z, b.y + 2.5f * z), IM_COL32(26, 26, 34, 255), 2.5f * z);      /* the frame */
+    dl->AddRectFilledMultiColor(a, b, IM_COL32(10, 16, 44, 255), IM_COL32(10, 16, 44, 255), IM_COL32(4, 6, 20, 255), IM_COL32(4, 6, 20, 255));
+    float glow = 0.6f + 0.4f * (0.5f + 0.5f * sinf((float)now * 1.4f));
+    dl->AddRect(a, b, hs_alpha(neon, glow), 1.5f * z, 0, 0.8f * z);
+    float ts = h * 0.2f; if (ts < H * 0.013f) ts = H * 0.013f;
+    const char *bt = "BRACKET";
+    hs_text_outline(dl, F, ts, ImVec2(cx - hs_w(F, ts, bt) * 0.5f, a.y + h * 0.05f), neon, IM_COL32(0, 30, 60, 255), bt);
+    float ls = ts * 0.62f, y = a.y + h * 0.05f + ts * 1.15f, tw = w - ls; char line[120], cut[120];
+    dl->AddLine(ImVec2(a.x + ls * 0.5f, y - ls * 0.15f), ImVec2(b.x - ls * 0.5f, y - ls * 0.15f), IM_COL32(90, 220, 255, 90), 0.6f * z);
+    if (!t->known || (!t->focus && !t->n)) {
+        hs_fit(cut, sizeof cut, f, ls, tw, "No tournament now");
+        dl->AddText(f, ls, ImVec2(cx - hs_w(f, ls, cut) * 0.5f, y + ls * 0.4f), dim, cut);
+        return;
+    }
+    const char *nm = t->focus ? t->name : t->list[0].name, *st = t->focus ? t->tstate : t->list[0].state;
+    hs_fit(cut, sizeof cut, f, ls, tw, nm);
+    dl->AddText(f, ls, ImVec2(cx - hs_w(f, ls, cut) * 0.5f, y), white, cut); y += ls * 1.15f;
+    int lines = 0;
+    if (t->focus && !strcmp(st, "running")) {
+        for (int i = 0; i < t->nsets && lines < 2; i++) {
+            const NetTourneySet *ss = &t->sets[i];
+            if (!ss->live || ss->p[0] < 0 || ss->p[1] < 0 || ss->p[0] >= t->nent || ss->p[1] >= t->nent) continue;
+            snprintf(line, sizeof line, "%s %d-%d %s", t->ent[ss->p[0]].name, ss->score[0], ss->score[1], t->ent[ss->p[1]].name);
+            hs_fit(cut, sizeof cut, f, ls * 0.9f, tw - ls * 1.2f, line);
+            float lx = cx - (hs_w(f, ls * 0.9f, cut) + ls * 1.2f) * 0.5f;
+            dl->AddCircleFilled(ImVec2(lx + ls * 0.4f, y + ls * 0.45f), ls * 0.28f, hs_alpha(IM_COL32(255, 60, 70, 255), 0.5f + 0.5f * hs_pulse(2)), 10);
+            dl->AddText(f, ls * 0.9f, ImVec2(lx + ls * 1.2f, y), white, cut); y += ls * 1.05f; lines++;
+        }
+        if (!lines) { const char *m = "In progress"; dl->AddText(f, ls * 0.9f, ImVec2(cx - hs_w(f, ls * 0.9f, m) * 0.5f, y), gold_, m); }
+    } else {
+        int n = t->focus ? t->nent : t->list[0].players;
+        snprintf(line, sizeof line, "%s  -  %d players", !strcmp(st, "signup") ? "Sign-ups open" : !strcmp(st, "checkin") ? "Check-in open" : !strcmp(st, "done") ? "Finished" : !strcmp(st, "running") ? "In progress" : st, n);
+        hs_fit(cut, sizeof cut, f, ls * 0.9f, tw, line);
+        dl->AddText(f, ls * 0.9f, ImVec2(cx - hs_w(f, ls * 0.9f, cut) * 0.5f, y), !strcmp(st, "signup") || !strcmp(st, "checkin") ? IM_COL32(110, 235, 130, 255) : gold_, cut);
+    }
 }

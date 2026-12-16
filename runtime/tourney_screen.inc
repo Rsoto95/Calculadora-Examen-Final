@@ -61,9 +61,16 @@ static void tourney_screen_show(int on, const char *why) {
     InterlockedExchange(&g_guard, 1);                    /* (closing: nothing reaches the game until every button is up) */
     if (!on) g_closed_at = g_frame;
     g_tt_pick_open = g_tt_prob_open = g_tt_ctl_open = 0; g_tt_dec = -1; g_tt_ask = TA_NONE; g_tb_detail = 0;
-    if (!on && !strcmp(why, "B")) hm_tback();           /* (2026-12-14) seated at its Tournament Room station: back to the seat on the map */
-    if (on) { g_tt_tab = TT_SET; net_tourney_get(&g_ts); }
-    if (on && !g_ts.focus && !(g_ts.set >= 0 || (g_ts.own_id && strcmp(g_ts.own_state, "done") && strcmp(g_ts.own_state, "cancelled"))))
+    if (!on && (!strcmp(why, "B") || !strcmp(why, "-"))) { if (g_hm_tsit) hm_tback(); else if (g_tt_from_map) hm_map_back("the Tournament screen closed: back to the map"); }      /* (2026-12-14) seated at its Tournament Room station: back to the seat on the map; (2026-12-16) opened from the map: back to it */
+    if (!on) g_tt_tv = g_tt_from_map = 0;
+    if (on) { net_tourney_get(&g_ts); g_tt_tab = g_tt_tv && !(g_ts.focus && (!strcmp(g_ts.tstate, "signup") || !strcmp(g_ts.tstate, "checkin"))) ? TT_BRACKET : TT_SET; }
+    if (on && g_tt_tv && !g_ts.focus) {                 /* (2026-12-16) the BRACKET TV: on the player's own tournament, else the first one going on */
+        int id = g_ts.own_id;
+        for (int i = 0; !id && i < g_ts.n; i++) if (!strcmp(g_ts.list[i].state, "running")) id = g_ts.list[i].id;
+        if (!id && g_ts.n) id = g_ts.list[0].id;
+        if (id) net_tourney_look(id);
+    }
+    if (on && !g_tt_tv && !g_ts.focus && !(g_ts.set >= 0 || (g_ts.own_id && strcmp(g_ts.own_state, "done") && strcmp(g_ts.own_state, "cancelled"))))
         for (int i = 0; i < g_ts.nads && i < NET_ADS; i++) if (g_ts.ads[i].tid) { net_tourney_look(g_ts.ads[i].tid); break; }      /* (2026-12-08) on the banner's tournament: A signs up */
     printf("menu: tournament screen %s (%s)\n", on ? "opened" : "closed", why); fflush(stdout);
 }
@@ -90,6 +97,17 @@ static int tt_money(const NetTourney *t, int *coins) {
 }
 static int tt_in(const NetTourney *t) {                 /* this player is in a tournament that is not over */
     return t->known && (t->set >= 0 || (t->own_id && strcmp(t->own_state, "done") && strcmp(t->own_state, "cancelled")));
+}
+static int tt_in_now(void) { return tt_in(&g_ts); }    /* (2026-12-16) menu.cpp's F3 */
+/* (2026-12-16, owner: "las views donde se elijen los sets y todo lo demas solo sale cuando estas en el set") opened from the
+ * BRACKET TV, MY SET is there only to sign up or check in: the set's own screen is at its station */
+static int tt_set_hidden(const NetTourney *t) {
+    if (!g_tt_tv || !t->focus) return 0;
+    return !((!strcmp(t->tstate, "signup") || !strcmp(t->tstate, "checkin")) && t->set < 0);
+}
+static void tourney_screen_show(int on, const char *why);
+static void tt_back_b(const NetTourney *t) {            /* B on a tab: MY SET, or (MY SET hidden) the screen closed */
+    if (tt_set_hidden(t)) tourney_screen_show(0, "B"); else g_tt_tab = TT_SET;
 }
 extern "C" int match_start_on_main_menu(void);           /* match_start.c */
 extern "C" int nnro_fighter_modules(void);               /* nnro.c: the fighters' script modules loaded now */
@@ -299,6 +317,10 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         /* (2026-12-15, owner: "cuando inicia la view te manda a main menu y no te deja en las rooms, deberias aparecer en las
          * rooms") a game WATCHED from the rooms: the rooms again after it (where this player stood), not the Tournament screen */
         if (g_tt_after_game && g_tt_watch_room && t.set < 0 && net_hall_member()) { g_tt_after_game = 0; g_tt_watch_room = 0; hall_screen_show(1, "the watched game is over: back to the rooms"); }
+        else if (g_tt_after_game && t.set < 0 && !t.w_tid && hm_troom_go("a tournament set is over: back to the Tournament Room")) {      /* (2026-12-16, owner: a set over: the Tournament Room, not the main menu) */
+            g_tt_after_game = 0; g_tt_watch_room = 0;
+            hs_toast("YOUR SET IS OVER: the BRACKET TV here shows what comes next", IM_COL32(255, 196, 60, 255));
+        }
         else if (g_tt_after_game && (tt_in(&t) || t.w_tid)) { g_tt_after_game = 0; g_tt_watch_room = 0; tourney_screen_show(1, "a tournament game is over: back on the main menu"); }
         else if (t.set >= 0 && (t.set != g_tt_seen_set || t.game != g_tt_seen_game)) {
             if (hm_tflow() && g_hm_tsit != hm_tflow() && hm_go_station("the main menu")) {}      /* (2026-12-14) the Tournament Room: walk to the set's station and sit (once; then as before) */
@@ -383,6 +405,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
     int org = t.focus && tt_is_org(&t), tabs = org || (t.focus && t.nflags) ? 4 : 3;      /* (lobby 2.9: a mod sees the tab while a set waits for it) */
     if (tt_money(&t, NULL)) tabs = 1;                    /* (2026-12-13) a moneymatch: its set only */
     if (g_tt_tab >= tabs) g_tt_tab = TT_SET;
+    if (g_tt_tab == TT_SET && tabs > 1 && tt_set_hidden(&t)) g_tt_tab = TT_BRACKET;      /* (2026-12-16) the BRACKET TV */
     /* ---- the questions first */
     if (g_tt_ask) {
         if (down & BIT(B_A)) {
@@ -464,8 +487,8 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         if (down & (BIT(B_A) | BIT(B_B))) g_tb_detail = 0;
         return;
     }
-    if (down & BIT(B_L)) g_tt_tab = (g_tt_tab + tabs - 1) % tabs;
-    if (down & BIT(B_R)) g_tt_tab = (g_tt_tab + 1) % tabs;
+    if (down & BIT(B_L)) { g_tt_tab = (g_tt_tab + tabs - 1) % tabs; if (g_tt_tab == TT_SET && tabs > 1 && tt_set_hidden(&t)) g_tt_tab = tabs - 1; }
+    if (down & BIT(B_R)) { g_tt_tab = (g_tt_tab + 1) % tabs; if (g_tt_tab == TT_SET && tabs > 1 && tt_set_hidden(&t)) g_tt_tab = TT_BRACKET; }
     if (down & (BIT(B_MINUS))) { tourney_screen_show(0, "-"); return; }
     if (g_tt_tab == TT_SET) {
         if (!t.focus) {                                  /* the list */
@@ -542,7 +565,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         return;
     }
     if (g_tt_tab == TT_BRACKET) {
-        if (!t.focus || !t.nsets || t.is_arena) { if (down & BIT(B_B)) g_tt_tab = TT_SET; return; }
+        if (!t.focus || !t.nsets || t.is_arena) { if (down & BIT(B_B)) tt_back_b(&t); return; }
         tb_layout(&t);
         static ULONGLONG rep_t; static uint64_t held_dir;
         uint64_t dirs = b & (BIT(B_LEFT) | BIT(B_RIGHT) | BIT(B_UP) | BIT(B_DOWN));
@@ -562,7 +585,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             const NetTourneySet *s = &t.sets[g_tb_sel];
             g_tb_hl = g_tb_hl == s->p[0] && s->p[1] >= 0 ? s->p[1] : g_tb_hl == s->p[1] && g_tb_hl >= 0 ? -1 : s->p[0] >= 0 ? s->p[0] : -1;
         }
-        if (down & BIT(B_B)) g_tt_tab = TT_SET;
+        if (down & BIT(B_B)) tt_back_b(&t);
         return;
     }
     if (g_tt_tab == TT_PLAYERS) {
@@ -574,7 +597,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             if ((down & BIT(B_A)) && t.nsets) { g_tb_hl = g_tt_prow; g_tt_tab = TT_BRACKET; int ls = tt_live_of(&t, g_tt_prow); if (ls >= 0) g_tb_sel = ls; g_tb_free = 0; }
             if ((down & BIT(B_Y)) && org && strcmp(t.tstate, "done") && strcmp(t.tstate, "cancelled")) { g_tt_ask = TA_DQ; g_tt_ask_arg = g_tt_prow; }
         }
-        if (down & BIT(B_B)) g_tt_tab = TT_SET;
+        if (down & BIT(B_B)) tt_back_b(&t);
         return;
     }
     if (g_tt_tab == TT_ORG) {                           /* rows: the actions, then the flagged sets */
@@ -590,7 +613,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             else if (g_tt_orow == 2 && strcmp(t.tstate, "done") && strcmp(t.tstate, "cancelled")) g_tt_ask = TA_CANCEL;
             else if (g_tt_orow >= nact) { g_tt_dec = g_tt_orow - nact; g_tt_dec_at = 2; }
         }
-        if (down & BIT(B_B)) g_tt_tab = TT_SET;
+        if (down & BIT(B_B)) tt_back_b(&t);
     }
 }
 
@@ -812,7 +835,8 @@ static void draw_tourney_screen(void) {
         float x = W * 0.035f, y = H * 0.135f, s = H * 0.026f;
         dl->AddText(f, s * 0.8f, ImVec2(x, y + s * 0.22f), dim, "L"); x += s * 1.3f;
         for (int i = 0; i < tabs; i++) {
-            const char *nm = i == TT_SET && !t.focus ? "TOURNAMENTS" : names[i];
+            if (i == TT_SET && tabs > 1 && tt_set_hidden(&t)) continue;      /* (2026-12-16) the BRACKET TV: no MY SET */
+            const char *nm = i == TT_SET && !t.focus ? "TOURNAMENTS" : i == TT_SET && g_tt_tv ? "SIGN UP" : names[i];
             float w = hs_w(F, s, nm) + s * 2.0f; ImVec2 a(x, y), b(x + w, y + s * 1.5f);
             hs_slant(dl, a, b, s * 0.4f, i == g_tt_tab ? IM_COL32(255, 210, 90, 255) : IM_COL32(40, 44, 90, 230), i == g_tt_tab ? IM_COL32(225, 130, 30, 255) : IM_COL32(20, 22, 50, 230));
             dl->AddText(F, s, ImVec2(x + s, y + s * 0.25f), i == g_tt_tab ? IM_COL32(30, 16, 0, 255) : white, nm);

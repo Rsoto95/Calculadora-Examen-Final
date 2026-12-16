@@ -3247,6 +3247,8 @@ static void hm_set_view(int map, const char *why);
 static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can);
 static int hm_popup_keys(const NetHall *h, uint64_t down);
 static int hm_a_not_play(void);                         /* the map is on and A there is not to sit / queue / challenge */
+static int hm_troom_go(const char *why);               /* (2026-12-16) hall_map.inc: the Tournament Room on the map */
+static int tt_in_now(void);                             /* (2026-12-16) tourney_screen.inc: this player is in a tournament */
 static int g_menu_kb_typing(void) { return ImGui::GetIO().WantTextInput; }
 static void hall_screen_tick(uint64_t b, uint64_t down) {
     if (shop_intro_tick(down)) return;
@@ -3274,7 +3276,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         } else { minus_t0 = 0; minus_done = 0; }
     }
     was_in = in; from_seen = in ? h.from : 0; was_wait = wait; was_pilot = pilot;
-    if (toggle) { if (g_hall_open) hall_screen_show(0, "asked"); else if (in && !g_open && !fight) { hall_screen_show(1, "asked"); down = 0; } else if (!in) InterlockedIncrement(&g_tt_toggle); }      /* (2026-12-05: not in the Ranked Room: F3 is the Tournament screen's) */
+    if (toggle) { if (g_hall_open) hall_screen_show(0, "asked"); else if (in && !g_open && !fight) { if (!(tt_in_now() && hm_troom_go("F3: back to the tournament"))) hall_screen_show(1, "asked"); down = 0; } else if (!in) InterlockedIncrement(&g_tt_toggle); }      /* (2026-12-16, owner: "si apretas f3 cuando regresas no te regresa al torneo si no al main menu": in a tournament, the Tournament Room) */      /* (2026-12-05: not in the Ranked Room: F3 is the Tournament screen's) */
     if (g_hall_open && (!in || g_open || fight)) hall_screen_show(0, !in ? "not in a hall any more" : fight ? "an online fight began" : "F1 opened");
     if (g_hall_open && in && h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1 && (!h.sp_known || h.sp_both)) hall_screen_show(0, "both players ready: off to the match");      /* (2026-12-04, owner) */
     {   /* (2026-12-05, a friend's test: "the controller did not work and the room screen did not go away") the screen took the
