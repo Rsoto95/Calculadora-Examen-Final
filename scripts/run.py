@@ -30,6 +30,7 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_location  # noqa: E402
+import build_state  # noqa: E402
 
 
 def ini_on(path, key):
@@ -973,9 +974,14 @@ def main():
             ap.error('--userdata is required (or --play)')
     main_exe = 'ssbu_native' if (a.linux or a.mac) else 'ssbu_native.exe'
     a.exe = a.exe or main_exe
-    state_file = os.path.join(a.build, 'state.json')
-    with open(state_file) as f:
-        state = json.load(f)
+    # (2026-12-15, a friend: "JSONDecodeError: Expecting value" here) an empty / cut state.json: made again from its last
+    # good copy or from the build folder (build_state.py), the game starts all the same
+    state = build_state.read(a.build, log=print)
+    if not state:
+        print('The record of this installation (%s) is missing or damaged and could not be made again.\n'
+              'Double-click "Install SSBU.bat" and press Resume: it puts it back (nothing already done is lost).'
+              % os.path.join(a.build, 'state.json'))
+        return 1
     work = os.path.join(a.build, 'work')
     rollback = False
     gini = os.path.join(a.build, 'config', 'graphics.ini')
@@ -1030,7 +1036,7 @@ def main():
             except OSError:
                 pass
     env = {k: v for k, v in os.environ.items() if not k.startswith(('RECOMP_', 'SSBU_'))}
-    romfs = state['dump']['romfs']
+    romfs = (state.get('dump') or {}).get('romfs') or os.path.join(a.build, 'dump', 'romfs')
     if not os.path.isdir(romfs) and os.path.isdir(os.path.join(a.build, 'dump', 'romfs')):
         romfs = os.path.join(a.build, 'dump', 'romfs')       # the folder was moved: state.json still names the old place
     env['SSBU_ROMFS'] = romfs

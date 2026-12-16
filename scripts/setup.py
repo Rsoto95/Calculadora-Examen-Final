@@ -50,6 +50,7 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, 'scripts'))
 import build_location  # noqa: E402  (the install location chosen in the installer window)
+import build_state  # noqa: E402  (state.json read and written so that a damaged file stops nothing)
 STEPS =['deps', 'stage', 'convert', 'modules', 'tables', 'lift', 'sdk', 'compile', 'nro', 'link', 'check']
 # The game builds this port handles, told apart by the size of main's code (the first segment of the converted dump).
 # 13.0.4 is the reference build: the game addresses written in the runtime are 13.0.4 addresses, and GA() (runtime/hostrt.c)
@@ -137,10 +138,7 @@ class Ctx:
         self.work = os.path.join(self.build, 'work')
         self.logs = os.path.join(self.build, 'logs')
         self.state_file = os.path.join(self.build, 'state.json')
-        self.state = {}
-        if os.path.exists(self.state_file):
-            with open(self.state_file) as f:
-                self.state = json.load(f)
+        self.state = build_state.read(self.build, log=say)      # (2026-12-15: an empty state.json stopped everything)
         if self.posix:
             # Linux / macOS: a compiler per CPU thread (at most 24). build_opt.py shares RAM - 4 GB among them by reservations
             # (most files need well under 1 GB, a few many GB), so RAM no longer caps the count: a 16 GB, 8-thread Steam Deck
@@ -160,9 +158,7 @@ class Ctx:
         return os.path.join(self.build, 'binaries', self.state.get('game_version', '13.0.4'))
 
     def save(self):
-        os.makedirs(self.build, exist_ok=True)
-        with open(self.state_file, 'w') as f:
-            json.dump(self.state, f, indent=1)
+        build_state.write(self.build, self.state)
 
     def env(self, **extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('RECOMP_', 'SSBU_'))}
