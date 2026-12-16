@@ -757,6 +757,28 @@ static void fight_shot_poll(int ticks) {
 static volatile unsigned long long g_last_press_ms;
 /* (2026-12-06) milliseconds since a button or stick of any player was last seen by the game (from the start: since then) */
 unsigned long long nnhid_idle_ms(void) { static unsigned long long t0; unsigned long long now = GetTickCount64(); if (!t0) t0 = now; return now - (g_last_press_ms ? g_last_press_ms : t0); }
+/* (2026-12-16, owner: "el juego por default esta en el main menu y eso siempre abre como una replay o algo mas y ese idle
+ * cuando queres iniciar un juego tiende a bugear: siempre se deberia de quedar en el main menu") the main menu, left
+ * alone for ~240 s, ENDS by itself and the game queues the title, its demo fight and the main menu again: a scene
+ * change that a room's fight starting at that moment runs into (match_start.c's idle_title only turned the title into
+ * another main menu; forgetting the request does not help, the menu is over by then: tried). The main menu's own wait
+ * starts again at any button, and ZL does nothing there (tried: L and ZL, no scene asked, the same picture). So while
+ * the game stands on its main menu and the player is not using it (our screens take the pad, or nothing was pressed
+ * for 30 s), player 1 "presses" ZL for a few polls every 60 s. It is not a press for nnhid_idle_ms. SSBU_IDLE_DEMO=1: off. */
+static int idle_poke(void) {
+    static int off = -1; static unsigned long long next_ms; static int left; static unsigned long n;
+    int match_start_on_main_menu(void);
+    if (off < 0) { const char *e = getenv("SSBU_IDLE_DEMO"); off = e && e[0] == '1'; }
+    if (off) return 0;
+    if (left > 0) { left--; return 1; }
+    unsigned long long now = GetTickCount64();
+    if (!next_ms) next_ms = now + 60000;
+    if (now < next_ms) return 0;
+    if (g_pilot_state || !match_start_on_main_menu() || !(menu_input_blocked() || nnhid_idle_ms() >= 30000)) { next_ms = now + 5000; return 0; }
+    next_ms = now + 60000; left = 7; n++;      /* (8 calls: the game may ask for player 1 in two styles per poll) */
+    if (n == 1 || n % 30 == 0) { printf("nn::hid: the main menu is kept awake (ZL for a few polls every 60 s while nobody uses it; %lu so far): no title, no demo fight%c", n, 10); fflush(stdout); }
+    return 1;
+}
 static void fill_pad(uint64_t out, uint32_t id, int kind) {
     size_t size = kind == 2 ? 0x30 : 0x28;
     { void r1_wrote(uint64_t, uint64_t); r1_wrote(out, size); }   /* R1: marked (nothing without SSBU_R1_MARK) */
@@ -852,6 +874,7 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
     if (rx > STICK_MAX / 2) buttons |= 1ull << (BTN_SL_RIGHT + 4);
     if (ry < -STICK_MAX / 2) buttons |= 1ull << (BTN_SL_DOWN + 4);
     if (buttons) g_last_press_ms = GetTickCount64();          /* (2026-12-06) match_start.c: the main menu's idle wait for the title */
+    if (id == 0 && idle_poke()) buttons |= 1ull << BTN_ZL;    /* (2026-12-16) the main menu kept awake (after the stamp above: not a press) */
     wr64(out + 8, buttons);
     if (g_test_vk && (int)id == g_keyboard_player) { InterlockedIncrement(&g_test_polls); InterlockedOr64(&g_test_seen, (LONG64)buttons); }      /* U1 test only */
     if (id == 0) { void display_l1_poll(uint64_t buttons, long long fight_ticks, long long poll); int r1_ra_phase(void); if (r1_ra_phase() != 1) display_l1_poll(buttons, l1_ticks, (long long)g_seq_polls); }      /* (R1 run-ahead: the speculative pass's poll is not a poll of the real timeline) */      /* L1 (input latency): the time of player 1's poll, the press it saw */
