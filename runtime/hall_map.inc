@@ -204,7 +204,7 @@ static void hm_config_save(void) {
     char p[MAX_PATH + 64]; hm_dir_file(p, sizeof p, "hall_map.txt", "..\\config\\");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\njkfight=%d\nytvol=%d\nvoicemic=%d\nvoicehear=%d\nvoicevol=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off, g_jk_fight, g_yt_vol, g_vc_mic, g_vc_hear, g_vc_vol);
+    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\njkfight=%d\nytvol=%d\nvoicemic=%d\nvoicehear=%d\nvoicevol=%d\nvoicedev=%s\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off, g_jk_fight, g_yt_vol, g_vc_mic, g_vc_hear, g_vc_vol, g_vc_dev);
     fclose(f);
 }
 static void hm_config_load(void) {
@@ -225,6 +225,7 @@ static void hm_config_load(void) {
         else if (!strncmp(line, "jkfight=", 8)) g_jk_fight = atoi(line + 8) != 0;
         else if (!strncmp(line, "voicemic=", 9)) { int v = atoi(line + 9); g_vc_mic = v < 0 ? -1 : v ? 1 : 0; }      /* (2026-12-16) the voice chat */
         else if (!strncmp(line, "voicehear=", 10)) g_vc_hear = atoi(line + 10) != 0;
+        else if (!strncmp(line, "voicedev=", 9)) { snprintf(g_vc_dev, sizeof g_vc_dev, "%s", line + 9); g_vc_dev[strcspn(g_vc_dev, "\r\n")] = 0; }      /* (2026-12-16) the microphone chosen */
         else if (!strncmp(line, "voicevol=", 9)) { int v = atoi(line + 9); g_vc_vol = v < 0 ? 0 : v > 100 ? 100 : v; }
         else if (!strncmp(line, "ytvol=", 6)) { int v = atoi(line + 6); g_yt_vol = v < 0 ? 0 : v > 100 ? 100 : v; }
         else if (!strncmp(line, "zoom=", 5)) { int v = atoi(line + 5); g_hm_zoom = v < 0 ? 0 : v > 6 ? 6 : v; }

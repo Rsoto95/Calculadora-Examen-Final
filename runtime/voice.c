@@ -158,6 +158,53 @@ void voice_gain(uint32_t ip, float g) {
 }
 
 /* ---------------------------------------------------------------- this player's microphone (the voice thread) */
+/* (2026-12-16, owner: the microphone chosen in F1 > Audio) the name asked for, its generation (the thread opens the
+ * microphone again when it changes) and the name of the one open now */
+static SRWLOCK g_pick_lock = SRWLOCK_INIT;
+static char g_pick[VOICE_MIC_NAME], g_used[VOICE_MIC_NAME];
+static volatile LONG g_pick_gen;
+void voice_mic_pick(const char *name) {
+    if (!name) name = "";
+    AcquireSRWLockExclusive(&g_pick_lock);
+    if (strncmp(g_pick, name, sizeof g_pick - 1)) { snprintf(g_pick, sizeof g_pick, "%s", name); InterlockedIncrement(&g_pick_gen); }
+    ReleaseSRWLockExclusive(&g_pick_lock);
+}
+void voice_mic_used(char *out, int n) {
+    AcquireSRWLockShared(&g_pick_lock);
+    snprintf(out, (size_t)n, "%s", g_used);
+    ReleaseSRWLockShared(&g_pick_lock);
+}
+int voice_mics(char (*names)[VOICE_MIC_NAME], int max) {
+    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return 0;
+    int n = 0, k = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioRecordingDevices(&n);
+    if (!ids) return 0;
+    for (int i = 0; i < n && k < max; i++) {
+        const char *nm = SDL_GetAudioDeviceName(ids[i]);
+        if (nm && *nm) snprintf(names[k++], VOICE_MIC_NAME, "%s", nm);
+    }
+    SDL_free(ids);
+    return k;
+}
+/* the device of the name asked for (the system's default one: none asked, or it is not there any more) */
+static SDL_AudioDeviceID mic_device(char *used, int nused) {
+    char want[VOICE_MIC_NAME];
+    AcquireSRWLockShared(&g_pick_lock);
+    snprintf(want, sizeof want, "%s", g_pick);
+    ReleaseSRWLockShared(&g_pick_lock);
+    SDL_AudioDeviceID dev = SDL_AUDIO_DEVICE_DEFAULT_RECORDING;
+    snprintf(used, (size_t)nused, "the system's default microphone");
+    if (!want[0]) return dev;
+    int n = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioRecordingDevices(&n);
+    for (int i = 0; ids && i < n; i++) {
+        const char *nm = SDL_GetAudioDeviceName(ids[i]);
+        if (nm && !strncmp(nm, want, sizeof want - 1)) { dev = ids[i]; snprintf(used, (size_t)nused, "%s", nm); break; }
+    }
+    if (ids) SDL_free(ids);
+    if (dev == SDL_AUDIO_DEVICE_DEFAULT_RECORDING) vlog("the microphone chosen (%s) is not there: the system's default one", want);
+    return dev;
+}
 static struct { ULONGLONG due; int n; uint8_t b[PKT_MOST]; } g_lq[64];      /* (loopback) frames waiting to come back */
 static int g_lq_w, g_lq_r;
 static void loop_tick(ULONGLONG now) {
@@ -183,6 +230,7 @@ static DWORD WINAPI voice_thread(LPVOID unused) {
     void *enc = NULL;
     static int16_t pcm[FRAME], prev[FRAME];
     int sdl_ok = 0, have_prev = 0, said_err = 0, last_flags = -1, was_open = 0;
+    LONG pick_gen = g_pick_gen;
     unsigned seq = 0;
     ULONGLONG want_ms = 0, try_ms = 0, hello_ms = 0, here_ms = 0, loud_ms = 0, sent = 0, said_ms = GetTickCount64();
     double floor_ = 300;
@@ -199,12 +247,17 @@ static DWORD WINAPI voice_thread(LPVOID unused) {
         if (!loop && have && vi.port && where && now - here_ms > 1000) { here_ms = now; net_voice_send(0xFFFFFFFFu, NULL, 0); }
         int want = voice_can() && where && g_mic_on && (loop || (have && vi.port && !(vi.flags & 1)));
         if (want) want_ms = now;
+        if (pick_gen != g_pick_gen) {                    /* (another microphone chosen: this one closed, the new one opened at once) */
+            pick_gen = g_pick_gen; try_ms = 0; said_err = 0;
+            if (mic) { SDL_DestroyAudioStream(mic); mic = NULL; vlog("another microphone was chosen: the open one is closed"); }
+        }
         if (want && !mic && now - try_ms > 5000) {
             try_ms = now;
+            char used[VOICE_MIC_NAME] = "";
             if (!sdl_ok) sdl_ok = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 1 : -1;
             if (sdl_ok > 0) {
                 SDL_AudioSpec spec; spec.format = SDL_AUDIO_S16; spec.channels = 1; spec.freq = RATE;
-                mic = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, NULL, NULL);
+                mic = SDL_OpenAudioDeviceStream(mic_device(used, (int)sizeof used), &spec, NULL, NULL);
                 if (mic) SDL_ResumeAudioStreamDevice(mic);
             }
             if (mic && !enc) {
@@ -218,7 +271,8 @@ static DWORD WINAPI voice_thread(LPVOID unused) {
                     p_enc_ctl(enc, 4010 /* OPUS_SET_COMPLEXITY */, 5);
                 } else { vlog("the Opus encoder could not be made (error %d)", err); SDL_DestroyAudioStream(mic); mic = NULL; }
             }
-            if (mic) { vlog("the microphone is open (%s)", where == VOICE_ROOM ? "in a room" : "watching a fight"); said_err = 0; have_prev = 0; floor_ = 300; was_open = 1; }
+            AcquireSRWLockExclusive(&g_pick_lock); snprintf(g_used, sizeof g_used, "%s", mic ? used : ""); ReleaseSRWLockExclusive(&g_pick_lock);
+            if (mic) { vlog("the microphone is open (%s): %s", where == VOICE_ROOM ? "in a room" : "watching a fight", used); said_err = 0; have_prev = 0; floor_ = 300; was_open = 1; }
             else if (!said_err) { said_err = 1; vlog("the microphone could not be opened: %s", sdl_ok > 0 ? SDL_GetError() : "SDL has no sound here"); }
             InterlockedExchange(&g_mic_state, mic ? 1 : -1);
         }

@@ -135,6 +135,7 @@ static int g_chat_eat_t;                                 /* (window thread) the 
 /* (2026-12-16, lobby 3.13) the voice chat (voice_screen.inc, voice.c): N turns this player's microphone on / off */
 #include "voice.h"
 static volatile LONG g_vc_key_req;
+static char g_vc_dev[128];                              /* (2026-12-16) the microphone chosen in F1 > Audio, by name (hall_map.txt voicedev=; "": the system's default one) */
 static int g_vc_mic = -1, g_vc_hear = 1, g_vc_vol = 100;      /* (hall_map.txt voicemic= / voicehear= / voicevol=) the microphone: -1 never turned on yet (off), 0 off, 1 on */
 static void vc_settings(void);
 static int vc_keys(uint64_t b, uint64_t down);

@@ -55,6 +55,7 @@ static void vc_frame(void) {
     const int fighting = dm_fight_on() && !rbn_spectating();
     const int on_map = g_hall_open && net_hall_member() && g_hm_sent_look >= 0 && g_hm_sent_look != 0xFF;
     const int where = fighting ? VOICE_NOWHERE : rbn_spectating() ? VOICE_WATCHING : on_map ? VOICE_ROOM : VOICE_NOWHERE;
+    voice_mic_pick(g_vc_dev);
     voice_frame(where, g_vc_mic == 1, g_vc_hear, g_vc_vol);
     voice_status(&g_vc);
     if (where != g_vc_where) { printf("menu: voice: %s%c", where == VOICE_ROOM ? "in a room: the players near are heard" : where == VOICE_WATCHING ? "watching a fight: its other watchers are heard" : fighting ? "fighting: nobody is heard, the microphone is closed" : "no room, no fight watched: off", 10); fflush(stdout); }
@@ -156,6 +157,27 @@ static void vc_settings(void) {
     help("In a room, the players near you on the map hear each other. Watching a fight, the others watching it. While you fight you hear nobody and your microphone is closed.");
     bool mic = g_vc_mic == 1, hear = g_vc_hear != 0;
     if (ImGui::Checkbox("My microphone is on (N, or L + R on a controller, in a room)##vcmic", &mic)) vc_set_mic(mic, "F1 > Audio");
+    {   /* (2026-12-16, owner: "como elijo mi microfono? ... agrega el selector de microfono en F1 > Audio") the microphones
+         * the system has, read again every 2 s while this page is shown; the one chosen is kept by name */
+        static char mics[16][VOICE_MIC_NAME]; static int nmics; static double read_t = -10;
+        if (ImGui::GetTime() - read_t > 2.0) { read_t = ImGui::GetTime(); nmics = voice_mics(mics, 16); }
+        int there = !g_vc_dev[0];
+        for (int i = 0; i < nmics; i++) if (!strcmp(mics[i], g_vc_dev)) there = 1;
+        char cur[VOICE_MIC_NAME + 32];
+        if (!g_vc_dev[0]) snprintf(cur, sizeof cur, "The system's default microphone"); else snprintf(cur, sizeof cur, "%s%s", g_vc_dev, there ? "" : " (not connected)");
+        if (ImGui::BeginCombo("Microphone##vcdev", cur)) {
+            if (ImGui::Selectable("The system's default microphone##vcdev0", !g_vc_dev[0])) { g_vc_dev[0] = 0; hm_config_save(); printf("menu: voice: microphone chosen: the default one%c", 10); fflush(stdout); }
+            for (int i = 0; i < nmics; i++) {
+                char lb[VOICE_MIC_NAME + 16]; snprintf(lb, sizeof lb, "%s##vcdev%d", mics[i], i + 1);
+                if (ImGui::Selectable(lb, !strcmp(mics[i], g_vc_dev))) { snprintf(g_vc_dev, sizeof g_vc_dev, "%s", mics[i]); hm_config_save(); printf("menu: voice: microphone chosen: %s%c", g_vc_dev, 10); fflush(stdout); }
+            }
+            ImGui::EndCombo();
+        }
+        if (!nmics) help("No microphone found: plug one in, or let the game use it (Settings > Privacy > Microphone).");
+        else if (g_vc_dev[0] && !there) help("That microphone is not connected: the default one is used until it is back.");
+        char used[VOICE_MIC_NAME]; voice_mic_used(used, (int)sizeof used);
+        if (g_vc.mic > 0 && used[0]) { char u[VOICE_MIC_NAME + 16]; snprintf(u, sizeof u, "In use: %s", used); help(u); }
+    }
     if (ImGui::Checkbox("Hear the others' voices##vchear", &hear)) { g_vc_hear = hear ? 1 : 0; hm_config_save(); printf("menu: voice: listening %s%c", hear ? "on" : "off", 10); fflush(stdout); }
     int v = g_vc_vol;
     if (ImGui::SliderInt("Voices' volume##vcvol", &v, 0, 100, "%d %%")) g_vc_vol = v;

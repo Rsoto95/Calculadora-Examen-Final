@@ -22,6 +22,14 @@ typedef struct {
 /* every frame of the menu (a fight's too): where this player is, and its settings (volume 0..100) */
 void voice_frame(int where, int mic_on, int listen, int volume);
 void voice_status(VoiceStatus *out);
+/* (2026-12-16, owner: "como elijo mi microfono? ... agrega el selector de microfono en F1 > Audio") the microphones
+ * Windows / the system has: up to max names (VOICE_MIC_NAME bytes each, UTF-8) -> how many. Slow-ish: not every frame. */
+#define VOICE_MIC_NAME 128
+int voice_mics(char (*names)[VOICE_MIC_NAME], int max);
+/* the microphone to use, by its name ("" or NULL: the system's default one). Changed while open: it is opened again. A
+ * name the system no longer has: the default one. Cheap: called every frame with the player's setting. */
+void voice_mic_pick(const char *name);
+void voice_mic_used(char *out, int n);          /* the name of the microphone open now ("" none) */
 void voice_gain(uint32_t ip, float g);          /* how loud that player's voice is here (0..1: its distance on the map; 0: muted by this player) */
 void voice_rx(const uint8_t *body, int n);      /* (net_relay.c, its thread) a VOICE_DOWN: speaker u32, seq u16, flags u8, the frame */
 int voice_running(void);                        /* (nnaudio.c) there are voices to mix */
