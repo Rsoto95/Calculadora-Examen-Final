@@ -2907,6 +2907,44 @@ static void juke_state_rx(const uint8_t *p, int n) {   /* version, flags, votes,
     g_juke = j; g_juke_at = ms_now();
     ReleaseSRWLockExclusive(&g_juke_lock);
 }
+/* ---- (2026-12-16, lobby 3.13) voice chat (voice.c). VOICE (flags) to the lobby every few seconds: "this game has voice";
+ * VOICE_INFO from it: the voice server's port on the lobby's address, the radius, flags. The frames themselves go to that
+ * port (VOICE_UP: cookie, seq, flags, frame) and come from it (VOICE_DOWN: speaker, seq, flags, frame), on this socket. */
+#define T_VOICE 66
+#define T_VOICE_INFO 67
+#define T_VOICE_UP 70
+#define T_VOICE_DOWN 71
+void voice_rx(const uint8_t *body, int n);              /* voice.c */
+static struct sockaddr_in g_voice_at;                   /* (client thread writes; port 0: none) */
+static volatile LONG g_voice_port, g_voice_radius, g_voice_full, g_voice_flags;
+static uint64_t g_voice_info_ms;
+void net_voice_hello(int flags) {
+    if (!net_online() || !g_joined) return;
+    uint8_t p[4 + 8 + 1];
+    hdr(p, T_VOICE); s64(p + 4, g_cookie); p[12] = (uint8_t)flags;
+    tx(p, sizeof p, &g_lobby);
+}
+int net_voice_info(NetVoiceInfo *out) {
+    if (!g_joined || !g_voice_info_ms || ms_now() - g_voice_info_ms > 15000) return 0;
+    out->port = (int)g_voice_port; out->radius = (int)g_voice_radius; out->full = (int)g_voice_full; out->flags = (int)g_voice_flags;
+    return 1;
+}
+void net_voice_send(unsigned seq, const uint8_t *frame, int n) {
+    if (!g_joined || !g_voice_port || !g_voice_at.sin_port || n < 0 || n > 200) return;
+    uint8_t p[4 + 8 + 2 + 1 + 200];
+    hdr(p, T_VOICE_UP); s64(p + 4, g_cookie); s16(p + 12, (uint16_t)seq); p[14] = 0;
+    if (n) memcpy(p + 15, frame, (size_t)n);
+    tx(p, 15 + n, &g_voice_at);
+}
+static void voice_info_rx(const uint8_t *p, int n) {    /* (client thread) */
+    if (n < 7) return;
+    int port = g16(p);
+    if (port != g_voice_port) say("voice: %s", port ? "this lobby has voice chat" : "this lobby has no voice chat");
+    g_voice_at = g_lobby; g_voice_at.sin_port = htons((uint16_t)port);
+    InterlockedExchange(&g_voice_radius, g16(p + 2)); InterlockedExchange(&g_voice_full, g16(p + 4)); InterlockedExchange(&g_voice_flags, p[6]);
+    InterlockedExchange(&g_voice_port, port);
+    g_voice_info_ms = ms_now();
+}
 /* ---- (2026-12-16, lobby 3.12) the Ranked Room's YouTube TV: TV (op, arg, video id, length, title) to the lobby; TV_STATE
  * (text lines) from it (tools/net/tv.py): the room's state, or the results of this game's search ("sr" first) */
 #define T_TV 64
@@ -4538,6 +4576,7 @@ static DWORD WINAPI client_thread(LPVOID unused) {
         int n = recvfrom(g_sock, (char *)buf, sizeof buf, 0, (struct sockaddr *)&from, &flen);
         if (n < 4 || buf[0] != 'S' || buf[1] != 'U' || buf[2] != PROTO) continue;
         if (relay_from(&from)) { relay_rx(buf, n); continue; }          /* (2026-11-27) the relay */
+        if (g_voice_port && same_at(&from, &g_voice_at)) { if (buf[3] == T_VOICE_DOWN && g_joined) voice_rx(buf + 4, n - 4); continue; }      /* (2026-12-16) the voice server */
         if (!same_at(&from, &g_lobby)) { if (buf[3] == T_RB_DIRECT) rbd_rx(buf, n, &from); else if (g_joined && g_direct) from_player(buf, n, &from); continue; }
         switch (buf[3]) {
         case T_DATA:
@@ -4609,6 +4648,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_JUKE_STATE:                              /* (lobby 3.9) the jukebox */
             if (g_joined) juke_state_rx(buf + 4, n - 4);
+            break;
+        case T_VOICE_INFO:                              /* (lobby 3.13) voice chat */
+            if (g_joined) voice_info_rx(buf + 4, n - 4);
             break;
         case T_TV_STATE:                                /* (lobby 3.12) the YouTube TV */
             if (g_joined) tv_state_rx(buf + 4, n - 4);

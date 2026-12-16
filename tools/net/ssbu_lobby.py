@@ -258,7 +258,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.12"
+LOBBY_VERSION = "3.13"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -346,6 +346,17 @@ COLI, COLI_STATE = 62, 63
 # Also 3.12 (owner: "un boton ... para escuchar las canciones de la rocola mientras estas jugando en pelea"): JUKE op 6 /
 # 7: this game hears the Rocola in its fights (on / off), so a song does not wait while such a player fights.
 TV, TV_STATE = 64, 65
+# 3.13 (2026-12-16, owner: "ponerle voice chat ... los que estan peleando no deberian de escuchar a nadie"): voice chat.
+# The voice itself never comes here: it goes through ssbu_voice.py, a process and a UDP port of its own (--voice-port), so
+# it never waits in front of a fight's messages. This lobby tells that process who is where (VOICE_TABLE to 127.0.0.1,
+# every VOICE_EVERY s: see ssbu_voice.py): a room's map (heard by nearness), a fight's watchers (its RB_GROUP: among
+# themselves), a fighter (nothing). A game with voice says so every few seconds:
+#   VOICE (66) game -> lobby: cookie u64, flags u8 (1 = its microphone is on, 2 = it listens)
+#   VOICE_INFO (67) lobby -> that game: voice port u16 (0: no voice on this lobby), radius u16 and full-volume radius
+#       u16 (the map's pixels), flags u8 (1 = an admin muted it: the chat's mute, 2 = the voice process answers)
+# A player an admin muted in the chat (chat_muted.json) is muted in voice too.
+VOICE, VOICE_INFO, VOICE_TABLE = 66, 67, 72
+VOICE_EVERY, VOICE_ASKED_FOR, VOICE_RADIUS, VOICE_FULL = 0.2, 30.0, 160, 48      # (16 pixels a tile: heard up to 10 tiles away, at full volume up to 3)
 COLI_GONE_FOR = float(os.environ.get("SSBU_COLI_GONE_FOR", "480"))
 COLI_WAIT_FOR = float(os.environ.get("SSBU_COLI_WAIT_FOR", "480"))     # s after the countdown a fighter away / in a fight is waited for
 COLI_EVERY, COLI_LAST_FOR = 5.0, 120.0
@@ -555,6 +566,8 @@ class Client:
         self.walk_at = 0.0        # 3.6: when its last HALL_POS was taken
         self.walk_ok = False      # 3.6: its game sent HALL_POS (it has the map)
         self.juke_fight = False   # 3.12: it hears the Rocola in its fights (JUKE op 6 / 7)
+        self.voice_at = -1e9      # 3.13: when its game last sent VOICE (a game with voice), and its flags (1 microphone on, 2 it listens)
+        self.voice_flags = 0
         self.walk_view = False    # 3.6: ... and shows the map now (its last look was not 0xFF): it is sent HALL_WALK
         self.hall_chara = 0       # 2.8: its fighter in the hall (CRC-32 of "ui_chara_<name>", HALL op 1's argument; 0 none)
         self.hall_back = True     # 2.3: its game is back in the hall after its last match (HALL op 14); the station's next match waits for it
@@ -2591,6 +2604,10 @@ class Lobby(TourneyMixin):
             return self.on_arena_info(p, now)
         if kind == RELAY_HB:
             return self.on_relay_hb(p, at, now)
+        if kind == VOICE_TABLE:                         # 3.13: the voice process answers its table: it is alive
+            if at[0] == "127.0.0.1":
+                self.voice_seen = now
+            return
         c = self.by_at.get(at)
         if kind == JOIN:
             return self.on_join(p, at, c, now)
@@ -2717,6 +2734,8 @@ class Lobby(TourneyMixin):
             self.on_juke(c, p, now)                     # 3.9
         elif kind == TV and self.halls_on and len(p) >= 93 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_tv(c, p, now)                       # 3.12
+        elif kind == VOICE and len(p) >= 13 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_voice(c, p[12], now)                # 3.13
         elif kind == COLI and len(p) >= 20 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_coli(c, p, now)                     # 3.10
         elif kind == ARC_IN and self.halls_on and 16 <= len(p) <= 12 + 96 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
@@ -4389,6 +4408,53 @@ class Lobby(TourneyMixin):
             if who.hall is not None and who.walk_ok:
                 self.send(hdr(TV_STATE) + tv_mod.results_text(n, text, rows), who.at)
                 self.say("hall %s: tv: %d results for %s's \"%s\"" % (who.hall.code, len(rows), who.name, text[:50]))
+
+    # ---- 3.13 (2026-12-16): voice chat (ssbu_voice.py carries it; this lobby says who is where)
+    def on_voice(self, c, flags, now):
+        if c.voice_at < now - VOICE_ASKED_FOR:
+            self.say("voice: %s's game has voice (microphone %s)" % (c.name, "on" if flags & 1 else "off"))
+        elif (flags ^ c.voice_flags) & 1:
+            self.say("voice: %s turned its microphone %s" % (c.name, "on" if flags & 1 else "off"))
+        c.voice_at, c.voice_flags = now, flags
+        port = getattr(self, "voice_port", 0)
+        muted = shown_name(c).lower() in self.chat_muted_names()
+        alive = now - getattr(self, "voice_seen", -1e9) < 3.0
+        self.send(hdr(VOICE_INFO) + struct.pack(">HHHB", port, VOICE_RADIUS, VOICE_FULL, (1 if muted else 0) | (2 if alive else 0)), c.at)
+
+    def voice_where(self, c, now, playing):
+        """-> (kind, key, x, y): 1 a room's map (key: its room bits), 2 a fight's watchers (key: the fight's group), 0 no voice"""
+        if (c.rb_to and now - c.rb_at <= FIGHT_SEEN) or c in playing or c.match is not None:
+            return 0, 0, 0, 0                           # (it fights, or its match is starting: nobody is heard, nobody hears it)
+        if c.rb_group:
+            return 2, c.rb_group, 0, 0
+        if c.hall is not None and c.walk is not None and c.walk_view and now - c.walk_at <= WALK_GONE:
+            return 1, c.walk[2] & 0x48, c.walk[0], c.walk[1]
+        return 0, 0, 0, 0
+
+    def voice_entries(self, now):
+        """the table for ssbu_voice.py: [(cookie, ip, part, kind, key, x, y, flags)] of the games with voice"""
+        muted = self.chat_muted_names()
+        playing = {x for h in self.halls.values() for st in h.stations.values() if st.playing for x in st.players if x is not None}
+        out = []
+        for c in self.by_at.values():
+            if now - c.voice_at > VOICE_ASKED_FOR:
+                continue
+            kind, key, x, y = self.voice_where(c, now, playing)
+            part = zlib.crc32(repr((c.part, c.hall.code if c.hall is not None and kind == 1 else "")).encode()) & 0xFFFFFFFF
+            flags = (0 if c.voice_flags & 1 and shown_name(c).lower() not in muted else 1) | (0 if c.voice_flags & 2 else 2)
+            out.append((c.cookie, c.ip, part, kind, key, x, y, flags))
+        return out
+
+    def voice_tick(self, now):
+        port = getattr(self, "voice_port", 0)
+        if not port:
+            return
+        e = self.voice_entries(now)[:2000]
+        if not e and not getattr(self, "voice_had", False):
+            return                                      # (nobody with voice: one last empty table went out)
+        self.voice_had = bool(e)
+        body = struct.pack(">HH", VOICE_RADIUS, len(e)) + b"".join(struct.pack(">QIIBQHHB", *x) for x in e)
+        self.send(hdr(VOICE_TABLE) + body, ("127.0.0.1", port))
 
     def on_arc_in(self, c, p):
         h = c.hall
@@ -7054,6 +7120,7 @@ def main():
     ap.add_argument("--shop-status", action="store_true", help="shop: this week, the catalog, the moneymatches, and exit")
     ap.add_argument("--shop-rotate-now", metavar="FILE", help="shop: this week's list made again with other skins, ADDED to it (the new ids written to FILE), and exit")
     ap.add_argument("--shop-prune", metavar="FILE", help="shop: this week's items not listed in FILE taken out of its list, and exit")
+    ap.add_argument("--voice-port", type=int, default=0, help="3.13: the UDP port of ssbu_voice.py on this server (voice chat); 0: no voice")
     ap.add_argument("--no-halls", action="store_true", help="halls (1.9: several pairs playing at once) off: HALL is not answered, as an older lobby")
     o = ap.parse_args()
     ladder = None
@@ -7153,6 +7220,9 @@ def main():
     lobby = Lobby(sock, o.verbose, o.search_secs, o.match_secs, ladder, o.arena_streak, admins)
     lobby.resolve_tadmins()                       # (2026-12-05) organizers by account id
     lobby.halls_on = not o.no_halls
+    lobby.voice_port = o.voice_port
+    if o.voice_port:
+        lobby.say("voice: the games' voice goes through ssbu_voice.py on UDP %d" % o.voice_port)
     if o.relay_secret:
         with open(o.relay_secret, "rb") as f:
             lobby.relay_secret = f.read().strip()
@@ -7195,7 +7265,7 @@ def main():
     if o.status_port:
         srv = start_status_server(lobby, o.status_bind, o.status_port, started)
         lobby.say("status endpoint on http://%s:%d/status%s" % (srv.server_address[:2] + (" (ladder: /ladder)" if ladder is not None else "",)))
-    last_sweep = last_stats = last_walk = time.monotonic()
+    last_sweep = last_stats = last_walk = last_voice = time.monotonic()
     last_decay = last_sweep - 3600.0            # (2026-12-03) ladder.py decay (rule 1): at the start, then every hour
     while True:
         r, _, _ = select.select([sock], [], [], 0.05)      # (3.6: 0.2 before; the map's walkers go out every WALK_EVERY s)
@@ -7206,6 +7276,12 @@ def main():
                 lobby.walk_tick(now)
             except Exception as e:   # never stops the lobby
                 lobby.say("walk: %r" % (e,))
+        if now - last_voice >= VOICE_EVERY:
+            last_voice = now
+            try:
+                lobby.voice_tick(now)
+            except Exception as e:   # never stops the lobby
+                lobby.say("voice: %r" % (e,))
         lobby.web_drain(now)
         if r:
             try:

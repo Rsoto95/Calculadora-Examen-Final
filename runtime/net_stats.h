@@ -414,6 +414,12 @@ typedef struct {
 } NetTv;
 typedef struct { int n; char text[64]; int nrows; NetTvRow rows[8]; } NetTvFound;      /* n: counts this game's searches (0: none yet) */
 void net_tv_op(int op, int arg, const char *vid, uint32_t secs, const char *title);
+/* (2026-12-16, lobby 3.13) voice chat (voice.c): the voice goes through the club's voice server (tools/net/ssbu_voice.py),
+ * a UDP port of its own beside the lobby. flags of net_voice_hello: 1 this game's microphone is on, 2 it listens. */
+typedef struct { int port, radius, full, flags; } NetVoiceInfo;       /* flags: 1 an admin muted this player, 2 the voice server is up */
+void net_voice_hello(int flags);                /* "this game has voice" to the lobby (every few seconds): its answer is net_voice_info */
+int net_voice_info(NetVoiceInfo *out);          /* 1: the lobby's latest answer (at most 15 s old); 0: none (an older lobby, not joined) */
+void net_voice_send(unsigned seq, const uint8_t *frame, int n);      /* one encoded frame to the voice server (n 0: "I am here") */
 int net_tv_state(NetTv *out);       /* 1: the lobby's latest (at most 15 s old); 0: none (an older lobby, not in the room) */
 int net_tv_found(NetTvFound *out);  /* the last search's results; -> its n */
 int net_tv_url(const char *key, const char *mine, char *out, int n);      /* the page of the room's TV on the club's server; 0: no server */

@@ -49,6 +49,7 @@
 #include "arcade.h"
 #include "tv_stream.h"                  /* (2026-12-15) the Tournament Room's giant screen */
 #include "juke.h"                       /* (2026-12-15) the Ranked Room's jukebox */
+#include "voice.h"                      /* (2026-12-16) the voice chat */
 #include <mmsystem.h>
 #include "runtime.h"
 #include "hostrt.h"
@@ -349,6 +350,7 @@ static void audio_AppendAudioOutBuffer(Ctx *c) {      /* (AudioOut *, AudioOutBu
             if (tv_running()) tv_mix((int16_t *)s->pcm, (int)frames, (int)g_rate);  /* (2026-12-15) the giant screen's stream (tv_stream.c) */
             if (juke_running()) juke_mix((int16_t *)s->pcm, (int)frames, (int)g_rate);    /* (2026-12-15) the Ranked Room's jukebox (juke.c) */
         }
+        if (voice_running()) voice_mix((int16_t *)s->pcm, (int)frames, (int)g_rate);      /* (2026-12-16) the voice chat (voice.c): over an arcade game too */
         if (peak && !g_heard) { g_heard = 1; printf("nn::audio: first buffer with sound (buffer %llu, peak %u)\n", g_total_appended, peak); }
         {   /* TEST ONLY, SSBU_AUDIO_HASH=<file> (round "four players"): one line per buffer the game hands to the device:
              * index, frames, peak, FNV-1a 64 of the game's own samples (before our stereo copy). Compares the mixer's output
@@ -692,6 +694,17 @@ static void opus_load(void) {
     printf("nn::codec: libopus %s%s\n", g_opus_dll ? "loaded from " : "NOT FOUND: Opus streams will be silent (set SSBU_OPUS_DLL)", g_opus_dll ? used : "");
 }
 
+/* (2026-12-16) libopus's encoder for the voice chat (voice.c): 1 = this libopus has it */
+int nnaudio_opus_enc(void *(**create)(int, int, int, int *), int (**encode)(void *, const int16_t *, int, unsigned char *, int),
+                     int (**ctl)(void *, int, ...), void (**destroy)(void *)) {
+    opus_load();
+    if (!g_opus_dll) return 0;
+    *create = (void *(*)(int, int, int, int *))GetProcAddress(g_opus_dll, "opus_encoder_create");
+    *encode = (int (*)(void *, const int16_t *, int, unsigned char *, int))GetProcAddress(g_opus_dll, "opus_encode");
+    *ctl = (int (*)(void *, int, ...))GetProcAddress(g_opus_dll, "opus_encoder_ctl");
+    *destroy = (void (*)(void *))GetProcAddress(g_opus_dll, "opus_encoder_destroy");
+    return *create && *encode && *ctl && *destroy;
+}
 /* (2026-12-15) libopus for the jukebox (juke.c plays the game's own songs with it): 1 = loaded */
 int nnaudio_opus(int (**get_size)(int), int (**init)(void *, int, int), int (**decode)(void *, const unsigned char *, int, int16_t *, int, int)) {
     opus_load();

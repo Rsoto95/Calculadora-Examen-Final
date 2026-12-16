@@ -132,6 +132,13 @@ extern "C" int menu_hall_screen_open(void) { return g_enabled > 0 && g_hall_open
  * the quick messages (hall_screen_tick) */
 static volatile LONG g_chat_type_req, g_chat_osk, g_chat_fail;
 static int g_chat_eat_t;                                 /* (window thread) the T's own character is not typed into the message */
+/* (2026-12-16, lobby 3.13) the voice chat (voice_screen.inc, voice.c): N turns this player's microphone on / off */
+#include "voice.h"
+static volatile LONG g_vc_key_req;
+static int g_vc_mic = -1, g_vc_hear = 1, g_vc_vol = 100;      /* (hall_map.txt voicemic= / voicehear= / voicevol=) the microphone: -1 never turned on yet (off), 0 off, 1 on */
+static void vc_settings(void);
+static int vc_keys(uint64_t b, uint64_t down);
+extern "C" int rbn_spectating(void);                    /* (net_session.c) this game watches a fight */
 /* (2026-12-09, owner: "el teclado sale atras del overlay ... que cuando estas escribiendo salga en el chat lo que estas
  * escribiendo") T types the message right in the chat box, as in any chat: the window thread takes the PC keyboard's
  * characters (Enter sends, Esc cancels, Backspace deletes), the render thread draws the line and sends it. The on-screen
@@ -314,6 +321,7 @@ extern "C" int menu_wndproc(void *hwnd, unsigned m, uintptr_t w, intptr_t l) {
         return 1;
     }
     if (m == WM_CHAR && g_chat_eat_t && (w == 't' || w == 'T')) { g_chat_eat_t = 0; return 1; }
+    if (m == WM_KEYDOWN && w == 'N' && !(l & (1 << 30)) && !g_open && !osk_active() && (g_hall_open || rbn_spectating())) InterlockedIncrement(&g_vc_key_req);      /* (2026-12-16) the voice chat's microphone */
     if (g_hall_open && !g_open && !osk_active()) {      /* (2026-12-15, owner: "no puedo hacer click en el juego") the rooms' screens: the
                                                          * mouse (the bars, ADD SONGS, the search box, the map's wheel) and the keys J, + and -
                                                          * (the Rocola, the zoom); the keys still reach the game too (a keyboard player) */
@@ -441,6 +449,7 @@ static bool SDLCALL menu_sdl_watch(void *user, SDL_Event *e) {
         if (down && e->key.scancode == SDL_SCANCODE_F1) { if (!e->key.repeat && menu_enabled()) menu_request_toggle(); return true; }
         if (down && e->key.scancode == SDL_SCANCODE_F2) { if (!e->key.repeat && menu_enabled()) InterlockedIncrement(&g_stats_req); return true; }      /* the stats overlay */
         if (down && e->key.scancode == SDL_SCANCODE_T && g_hall_open && !g_open && !g_ct_on && !chat_t_bound()) { if (!e->key.repeat) InterlockedIncrement(&g_chat_type_req); return true; }      /* (2026-12-08) the Ranked Room's chat */
+        if (down && e->key.scancode == SDL_SCANCODE_N && !e->key.repeat && !g_open && !g_ct_on && (g_hall_open || rbn_spectating())) InterlockedIncrement(&g_vc_key_req);      /* (2026-12-16) the voice chat's microphone */
         if (!g_open) {                                 /* (2026-12-15) the rooms' screens: J, + and - (see the Windows side) */
             int hv = g_hall_open && !osk_active() ? sdl_vk(e->key.scancode) : 0;
             if (hv == 'J' || hv == VK_OEM_PLUS || hv == VK_OEM_MINUS || hv == VK_ADD || hv == VK_SUBTRACT) q_push(EV_KEY, hv, down);
@@ -1222,6 +1231,7 @@ static void sec_audio(void) {
     if (ImGui::Button("Volume: auto (100 %)")) { S.volume = -1; nnaudio_set_volume(100); ini("volume", "auto"); }
     ImGui::Separator();
     help("Music and sound effects apart: the game's own Options > Sound (it mixes them itself; the PC gets the finished mix, and this volume scales all of it).");
+    vc_settings();                                      /* (2026-12-16) the voice chat */
 }
 /* ------------------------------------------------------------------ the Controls page: remapping of the keyboard and of every
  * controller (nnpad_sdl.c writes controllers.ini; all of it is used at once). The game's own actions next to each control are
@@ -3357,6 +3367,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             return;
         }
     }
+    if (!h.from && !g_jk_open && !g_yt_open && !g_tv_open && !g_cl_open && !g_lr_open && vc_keys(b, down)) return;      /* (2026-12-16) L + R: the voice chat's microphone */
     int can = h.state == NET_HP_FREE || h.state == NET_HP_SEATED;
     if (g_hs_ask_unqueue && !h.from) {                   /* (2026-12-04) the line: A = yes, out of it; B = stay */
         if (h.state != NET_HP_QUEUED) g_hs_ask_unqueue = 0;
@@ -3822,6 +3833,7 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 #include "tv_screen.inc"                               /* (2026-12-15) the stage's giant screen and the stream on the whole screen */
 #include "juke_screen.inc"                             /* (2026-12-15) the Ranked Room's jukebox */
 #include "yt_screen.inc"                               /* (2026-12-16) the Ranked Room's YouTube TV */
+#include "voice_screen.inc"                            /* (2026-12-16) the voice chat */
 #include "coli_screen.inc"                             /* (2026-12-15) Smash Town's Coliseo: one big moneymatch at a time */
 #include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
 static void draw_hall_screen(void) {
@@ -5814,13 +5826,14 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
 #endif
     NetLadder score_ld;
     yt_guard();                                         /* (2026-12-16) the TV's browser window never outlives its screen */
+    vc_frame(); MFS("voice");                           /* (2026-12-16) the voice chat: where this player is, its microphone's key */
     jk_spec_frame(); MFS("juke_spec");                  /* (2026-12-15) a spectator hears the Rocola (before the overlay's frame is skipped) */
 #ifdef _WIN32
     /* (2026-12-06, Chino) the full-screen pages draw by themselves: the Tournament screen was skipped here (a black screen) for
      * a player in no Ranked Room, whose hall HUD did not keep the frame on */
-    if (!g_open && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !daily_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
+    if (!g_open && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !vc_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !daily_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
 #else
-    if (!g_open && !osk_active() && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !daily_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
+    if (!g_open && !osk_active() && !S.overlay && !S.stats && !g_notice_on && !popup_on() && !toast_on() && !score_get(&score_ld) && !hall_hud_on() && !vc_hud_on() && !room_score_on() && !g_rs_open && !g_t_open && !g_hall_open && !g_room_open && rpl_play_active() != 2 && !ads_on() && !daily_on() && !rr_card_on() && !guide_on()) { Ev drop[8]; while (q_take(drop, 8) == 8) continue; return 0; }
 #endif
     if (!g_im_ready) im_init(height);
     ImGuiIO &io = ImGui::GetIO();
@@ -5880,6 +5893,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     draw_hall_screen(); MFS("hall_screen");
     draw_tourney_screen(); MFS("tourney_screen");
     draw_watch_note(); MFS("watch_note");            /* (2026-12-16) a watcher is told what its set waits for */
+    vc_draw_watch(); MFS("voice_watch");             /* (2026-12-16) watching a fight: the microphone's pill, who speaks */
     draw_room_page(); MFS("room_page");
     draw_replay_screen(); MFS("replay_screen");
     draw_shop_intro(); MFS("guides");
