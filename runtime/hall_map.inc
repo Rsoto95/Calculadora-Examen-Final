@@ -343,6 +343,7 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "youtube")) return "Sit down and watch the TV (YouTube)";
     if (!strcmp(name, "mirror")) return "Make your character";
     if (!strcmp(name, "bracket")) return "Watch the BRACKET (and sign up)";
+    if (!strcmp(name, "signup")) return "Sign up for the TOURNAMENT";      /* (2026-12-16) the Ranked Room's sign-up desk */
     if (!strcmp(name, "exit")) return "Back to the Ranked Room";
     if (!strcmp(name, "stage")) return hm_tour()->tv_sid[0] ? "Watch the STREAM full screen" : "THE STAGE: the stream shows here";
     if (!strcmp(name, "jukebox")) return "Choose a SONG at the ROCOLA";
@@ -364,6 +365,7 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "youtube")) return "TV";
     if (!strcmp(name, "mirror")) return "MIRROR";
     if (!strcmp(name, "bracket")) return "BRACKET";
+    if (!strcmp(name, "signup")) return "TOURNAMENT SIGN-UP";
     if (!strcmp(name, "exit")) return "RANKED ROOM";
     if (!strcmp(name, "stage")) return "STAGE";
     if (!strcmp(name, "jukebox")) return "ROCOLA";
@@ -807,6 +809,9 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
             else hm_door_go(1, "A at its door");
         }
         else if (!strcmp(nm, "bracket")) { g_tt_tv = 1; g_tt_from_map = 1; menu_tourney_open(); }      /* (2026-12-16) the BRACKET TV */
+        /* (2026-12-16, owner: "un espacio para meterse al torneo para que vayas y te podas inscribir") the sign-up desk by the
+           arcades: the Tournament screen on the announced tournament (A there signs up); B comes back to the map */
+        else if (!strcmp(nm, "signup")) { printf("menu: hall map: A at the tournament sign-up desk%c", 10); fflush(stdout); g_tt_tv = 0; g_tt_from_map = 1; menu_tourney_open(); }
         else if (!strcmp(nm, "exit")) hm_door_go(0, "A at the door");
         else if (!strcmp(nm, "stage")) tv_screen_open("A in front of the stage");      /* (2026-12-15) tv_screen.inc */
         else if (!strcmp(nm, "jukebox")) jk_open("A at the jukebox");      /* (2026-12-15) juke_screen.inc */
@@ -1221,6 +1226,46 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             const char *l3 = ad->signed_up ? "YA ESTAS INSCRITO" : fmodf((float)now, 8.0f) < 4.0f ? left : "CLIC: INSCRIBETE";
             dl->AddText(f, ts * 0.85f, ImVec2((a.x + b.x - hs_w(f, ts * 0.85f, l3)) * 0.5f, a.y + ts * 3.25f), ad->signed_up ? IM_COL32(110, 235, 130, 255) : IM_COL32(230, 225, 240, 255), l3);
             if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the tournament poster clicked (tournament %d)\n", ad->tid); fflush(stdout); g_tt_from_map = 1; menu_tourney_open_now(); }
+        }
+        /* (2026-12-16) THE SIGN-UP DESK'S SIGN (the place "signup", below the arcades): always there, so the desk says what it
+           is for: the announced tournament, its day and hour, how many are in, and whether this player is; with none
+           announced, that there is none. A click opens what A at the desk opens. */
+        int desk = -1;
+        for (int i = 0; i < g_hm.npl; i++) if (!strcmp(g_hm.pl[i].name, "signup")) desk = i;
+        if (desk >= 0) {
+            char big[96], brief[64] = "", left[48], cut[120], l2[120];
+            int players = -1;
+            if (ad) {
+                ad_when(ad->when, big, sizeof big, brief, sizeof brief, left, sizeof left);
+                for (char *c = brief; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 32);
+                for (int i = 0; i < tt->n; i++) if (tt->list[i].id == ad->tid) players = tt->list[i].players;
+            }
+            float ts = H * 0.015f, pw = H * 0.25f, ph = ts * 4.5f;
+            ImVec2 foot = S((float)g_hm.pl[desk].x, (float)g_hm.pl[desk].y - 56);      /* (over the desk's screen, under the arcades' standing places) */
+            ImVec2 a(foot.x - pw * 0.5f, foot.y - ph), b(foot.x + pw * 0.5f, foot.y);
+            const ImU32 gold_ = IM_COL32(255, 200, 70, 255), green = IM_COL32(110, 235, 130, 255);
+            ImVec2 mp_ = ImGui::GetIO().MousePos;
+            int over = mp_.x >= a.x && mp_.x <= b.x && mp_.y >= a.y && mp_.y <= b.y;
+            dl->AddRectFilled(ImVec2(a.x + ts * 0.25f, a.y + ts * 0.3f), ImVec2(b.x + ts * 0.25f, b.y + ts * 0.3f), IM_COL32(0, 0, 0, 90), ts * 0.3f);
+            dl->AddRectFilledMultiColor(a, b, IM_COL32(26, 22, 58, 240), IM_COL32(26, 22, 58, 240), IM_COL32(12, 10, 30, 240), IM_COL32(12, 10, 30, 240));
+            dl->AddRect(a, b, hs_alpha(gold_, over ? 1.0f : ad ? 0.55f + 0.45f * (0.5f + 0.5f * sinf((float)now * 1.6f)) : 0.45f), ts * 0.3f, 0, ts * (over ? 0.22f : 0.15f));
+            const char *hd = "INSCRIPCIONES AL TORNEO";
+            hs_fit(cut, sizeof cut, F, ts * 0.95f, pw - ts, hd);
+            hs_text_outline(dl, F, ts * 0.95f, ImVec2((a.x + b.x - hs_w(F, ts * 0.95f, cut)) * 0.5f, a.y + ts * 0.4f), gold_, IM_COL32(40, 20, 0, 255), cut);
+            if (ad) {
+                hs_fit(cut, sizeof cut, f, ts, pw - ts, ad->title);
+                dl->AddText(f, ts, ImVec2((a.x + b.x - hs_w(f, ts, cut)) * 0.5f, a.y + ts * 1.6f), IM_COL32(255, 255, 255, 255), cut);
+                if (players >= 0) snprintf(l2, sizeof l2, "%s  -  %d inscritos", brief, players); else snprintf(l2, sizeof l2, "%s", brief);
+                hs_fit(cut, sizeof cut, f, ts * 0.85f, pw - ts, l2);
+                dl->AddText(f, ts * 0.85f, ImVec2((a.x + b.x - hs_w(f, ts * 0.85f, cut)) * 0.5f, a.y + ts * 2.65f), IM_COL32(200, 205, 230, 255), cut);
+                const char *l3 = ad->signed_up ? "YA ESTAS INSCRITO" : "A: INSCRIBETE";
+                dl->AddText(f, ts * 0.85f, ImVec2((a.x + b.x - hs_w(f, ts * 0.85f, l3)) * 0.5f, a.y + ts * 3.55f), green, l3);
+            } else {
+                const char *n1 = "No hay torneo anunciado", *n2 = "A: ver los torneos";
+                dl->AddText(f, ts * 0.9f, ImVec2((a.x + b.x - hs_w(f, ts * 0.9f, n1)) * 0.5f, a.y + ts * 1.9f), IM_COL32(200, 205, 230, 255), n1);
+                dl->AddText(f, ts * 0.8f, ImVec2((a.x + b.x - hs_w(f, ts * 0.8f, n2)) * 0.5f, a.y + ts * 3.2f), IM_COL32(150, 155, 185, 255), n2);
+            }
+            if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the sign-up desk's sign clicked%c", 10); fflush(stdout); g_tt_tv = 0; g_tt_from_map = 1; menu_tourney_open_now(); }
         }
     }
     {   static int shot = -2; static double t0;          /* (test only) SSBU_HALL_SHOT=<s>: a picture of the map <s> s after it is drawn */

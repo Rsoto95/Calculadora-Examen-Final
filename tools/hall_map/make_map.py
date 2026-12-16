@@ -11,7 +11,7 @@ Run this once to make the first map; after that the map can be changed in Tiled 
 without touching code. Layers: floor (under everything), below (furniture under the players), above (what hides a player
 standing behind it: the top of tall things), solid (any tile = nobody walks there; its own red tile). Objects ("spots"):
 station (number; its TV, where the station's number and state are drawn), seat (station, side 1 / 2), bench (station:
-the station's line and watchers), place (name: shop, ranking, tourney, replays, youtube, mirror), entry (where a player comes in).
+the station's line and watchers), place (name: shop, ranking, tourney, signup, replays, youtube, mirror), entry (where a player comes in).
 
     python tools/hall_map/make_map.py            -> tools/hall_map/hall_map.tmj (+ hall_map_solid.png)
 """
@@ -224,6 +224,12 @@ def ranked_room():
     for i, k in enumerate((218, 219, 218, 219)):
         prop("basement", k, 38 + 2 * i, 19.3, hi=24, solid=(38 + 2 * i, 21, 38 + 2 * i, 21))
         obj("place", 38.5 + 2 * i, 22.3, name="arcade%d" % (i + 1))     # (2026-12-15: A here plays it, arcade.c)
+    # (2026-12-16, owner: "un espacio para meterse al torneo para que vayas y te podas inscribir ... ahi donde estan las
+    # arcades") the tournament's sign-up desk, below the machines on their rug: a black counter with one screen; A in front
+    # of it opens the Tournament screen (hall_map.inc: its sign over it says which tournament and when)
+    desk(40, 26, 3)
+    prop("basement", 164, 41, 24.7, hi=12, screen=1, z=100)
+    obj("place", 41.5, 28.0, name="signup")
     prop("bath", 66, 30, 26, hi=16, solid=(30, 27, 30, 27))
     obj("place", 30.5, 28.6, name="mirror")
     for x, y, k in ((26.2, 1.6, 197), (45, 2.2, 196), (17, 25, 197), (33, 21, 196), (45, 26, 197)):

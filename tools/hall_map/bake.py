@@ -489,7 +489,7 @@ def coli_ground(lo, hi, doc, W, H, TS):
             d.rectangle((cxp, y1 - 6, cxp + 3, y1 + 2), fill=(206, 188, 150, 255), outline=edge)
 
 
-ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", "youtube", "mirror", "jukebox", "town"), 15),     # the Ranked Room
+ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "signup", "replays", "youtube", "mirror", "jukebox", "town"), 15),     # the Ranked Room
          ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit", "stage"), 15),                              # the Tournament Room
          ("hall_town.tmj", "hall_town", ("house", "coliseo", "board"), 0),                              # (2026-12-15) Smash Town
          ("hall_colis.tmj", "hall_colis", ("colidesk", "ring", "town"), 0))                             # (2026-12-15) the Coliseo
