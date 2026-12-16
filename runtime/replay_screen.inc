@@ -249,6 +249,7 @@ static void rs_show(int on, const char *why) {
     if (!on) { g_closed_at = g_frame; g_rf_open = 0; }   /* (the filters stay for the next visit of this session) */
     if (on) rs_ask_list(0);
     printf("menu: replays screen %s (%s)\n", on ? "opened" : "closed", why); fflush(stdout);
+    if (!on && why[0] == 'B' && g_hall_stay && net_hall_member()) hall_screen_show(1, "the Replays / Shop screen closed: back to the room");      /* (2026-12-16) left with B by a player in the rooms: the room at once, never the main menu */
 }
 static DWORD WINAPI rs_search_thread(LPVOID) {
     wchar_t out[48] = L"", init[48]; MultiByteToWideChar(CP_UTF8, 0, g_rs_q_for ? g_rf_vs : g_rs_q, -1, init, 48);

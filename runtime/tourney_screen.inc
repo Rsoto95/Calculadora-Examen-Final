@@ -75,7 +75,7 @@ static void tourney_screen_show(int on, const char *why) {
     InterlockedExchange(&g_guard, 1);                    /* (closing: nothing reaches the game until every button is up) */
     if (!on) g_closed_at = g_frame;
     g_tt_pick_open = g_tt_prob_open = g_tt_ctl_open = 0; g_tt_dec = -1; g_tt_ask = TA_NONE; g_tb_detail = 0;
-    if (!on && (!strcmp(why, "B") || !strcmp(why, "-"))) { if (g_hm_tsit) hm_tback(); else if (g_tt_from_map) hm_map_back("the Tournament screen closed: back to the map"); }      /* (2026-12-14) seated at its Tournament Room station: back to the seat on the map; (2026-12-16) opened from the map: back to it */
+    if (!on && (!strcmp(why, "B") || !strcmp(why, "-"))) { if (g_hm_tsit) hm_tback(); else if (g_tt_from_map) hm_map_back("the Tournament screen closed: back to the map"); else if (g_hall_stay && net_hall_member() && !net_tourney_in_match()) hall_screen_show(1, "the Tournament screen closed: back to the room"); }      /* (2026-12-16) opened with its button from the rooms: back to them at once, never the main menu */      /* (2026-12-14) seated at its Tournament Room station: back to the seat on the map; (2026-12-16) opened from the map: back to it */
     if (!on) g_tt_tv = g_tt_from_map = 0;
     if (on) { net_tourney_get(&g_ts); g_tt_tab = g_tt_tv && !(g_ts.focus && (!strcmp(g_ts.tstate, "signup") || !strcmp(g_ts.tstate, "checkin"))) ? TT_BRACKET : TT_SET; }
     if (on && g_tt_tv && !g_ts.focus) {                 /* (2026-12-16) the BRACKET TV: on the player's own tournament, else the first one going on */

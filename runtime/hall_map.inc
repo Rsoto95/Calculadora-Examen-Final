@@ -54,6 +54,11 @@ static int g_hm_zoom = 3;
 static void hm_config_save(void);
 static const float k_hm_zoom[7] = {0.0f, 0.65f, 0.8f, 1.0f, 1.3f, 1.7f, 2.2f};      /* (0: fit the room) */
 static double g_hm_zoom_t = -100;                       /* when it last changed (its level shown a moment) */
+/* (2026-12-16, owner: "cuando me abre esta ventana ... me saca de las rooms y me regresa al main menu eso esta mal"; his
+ * choice: "la sala detras, oscurecida") g_hall_bg: draw_hall_map is drawing the room as the backdrop of the Tournament /
+ * Replays / Shop screen (menu.cpp draw_hall_backdrop): a picture only, no click and no wheel reaches it */
+static int g_hall_bg;
+static int hm_clicked(void) { return !g_hall_bg && ImGui::IsMouseClicked(0); }
 static void hm_zoom_step(int d, const char *why) {
     int z = g_hm_zoom + d; if (z < 0) z = 0; if (z > 6) z = 6;
     if (z == g_hm_zoom) return;
@@ -1017,7 +1022,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         if (zz < 0.25f) zz = 0.25f;
         z = zz;
         ImGuiIO &io_ = ImGui::GetIO(); ImVec2 mp_ = io_.MousePos;      /* the wheel over the map */
-        if (io_.MouseWheel != 0.0f && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
+        if (io_.MouseWheel != 0.0f && !g_hall_bg && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
         if (!g_menu_kb_typing() && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
             if (ImGui::IsKeyPressed(ImGuiKey_Equal, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, true)) hm_zoom_step(1, "+");
             if (ImGui::IsKeyPressed(ImGuiKey_Minus, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, true)) hm_zoom_step(-1, "-");
@@ -1231,7 +1236,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             dl->AddText(f, ts, ImVec2((a.x + b.x - hs_w(f, ts, cut)) * 0.5f, a.y + ts * 1.95f), gold_, cut);
             const char *l3 = ad->signed_up ? "YA ESTAS INSCRITO" : fmodf((float)now, 8.0f) < 4.0f ? left : "CLIC: INSCRIBETE";
             dl->AddText(f, ts * 0.85f, ImVec2((a.x + b.x - hs_w(f, ts * 0.85f, l3)) * 0.5f, a.y + ts * 3.25f), ad->signed_up ? IM_COL32(110, 235, 130, 255) : IM_COL32(230, 225, 240, 255), l3);
-            if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the tournament poster clicked (tournament %d)\n", ad->tid); fflush(stdout); g_tt_from_map = 1; menu_tourney_open_now(); }
+            if (over && hm_clicked() && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the tournament poster clicked (tournament %d)\n", ad->tid); fflush(stdout); g_tt_from_map = 1; menu_tourney_open_now(); }
         }
         /* (2026-12-16) THE SIGN-UP DESK'S SIGN (the place "signup", below the arcades): always there, so the desk says what it
            is for: the announced tournament, its day and hour, how many are in, and whether this player is; with none
@@ -1271,7 +1276,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
                 dl->AddText(f, ts * 0.9f, ImVec2((a.x + b.x - hs_w(f, ts * 0.9f, n1)) * 0.5f, a.y + ts * 1.9f), IM_COL32(200, 205, 230, 255), n1);
                 dl->AddText(f, ts * 0.8f, ImVec2((a.x + b.x - hs_w(f, ts * 0.8f, n2)) * 0.5f, a.y + ts * 3.2f), IM_COL32(150, 155, 185, 255), n2);
             }
-            if (over && ImGui::IsMouseClicked(0) && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the sign-up desk's sign clicked%c", 10); fflush(stdout); g_tt_tv = 0; g_tt_from_map = 1; menu_tourney_open_now(); }
+            if (over && hm_clicked() && !g_lr_open && !g_tv_open && !g_jk_open) { printf("menu: hall map: the sign-up desk's sign clicked%c", 10); fflush(stdout); g_tt_tv = 0; g_tt_from_map = 1; menu_tourney_open_now(); }
         }
     }
     {   static int shot = -2; static double t0;          /* (test only) SSBU_HALL_SHOT=<s>: a picture of the map <s> s after it is drawn */
@@ -1393,7 +1398,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddRectFilled(b0, b1, over ? IM_COL32(120, 70, 215, 240) : IM_COL32(15, 12, 30, 215), fs * 0.8f);
         dl->AddRect(b0, b1, IM_COL32(190, 180, 255, 200), fs * 0.8f, 0, H * 0.002f);
         dl->AddText(f, fs, ImVec2(b0.x + fs * 0.7f, (b0.y + b1.y) * 0.5f - fs * 0.5f), IM_COL32(235, 238, 248, 255), ft);
-        if (over && !g_lr_open && ImGui::IsMouseClicked(0)) { g_hm_full = !g_hm_full; printf("menu: hall map: full screen %s (click)\n", g_hm_full ? "on" : "off"); fflush(stdout); }
+        if (over && !g_lr_open && hm_clicked()) { g_hm_full = !g_hm_full; printf("menu: hall map: full screen %s (click)\n", g_hm_full ? "on" : "off"); fflush(stdout); }
     }
     /* (2026-12-15) the zoom, under it: - and + (clicked, or the stick clicks / the wheel / the keyboard's - +), its level as dots */
     {   float zs = H * 0.019f, y0 = v0.y + H * 0.02f * 2.6f, bw = zs * 1.9f;
@@ -1410,7 +1415,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             dl->AddRectFilled(b0, b1, over ? IM_COL32(120, 70, 215, 240) : IM_COL32(40, 34, 70, 240), zs * 0.4f);
             const char *t = k ? "+" : "-";
             dl->AddText(f, zs * 1.1f, ImVec2((b0.x + b1.x - hs_w(f, zs * 1.1f, t)) * 0.5f, y0 + zs * 0.25f), IM_COL32(255, 255, 255, 255), t);
-            if (over && !g_lr_open && !g_tv_open && ImGui::IsMouseClicked(0)) hm_zoom_step(k ? 1 : -1, "a click");
+            if (over && !g_lr_open && !g_tv_open && hm_clicked()) hm_zoom_step(k ? 1 : -1, "a click");
             bx = b1.x + zs * 0.4f;
             if (!k) {
                 for (int i = 0; i < 7; i++) dl->AddCircleFilled(ImVec2(bx + zs * 0.25f + i * zs * 0.55f, y0 + zs * 0.85f), zs * (i == g_hm_zoom ? 0.24f : 0.14f), i == g_hm_zoom ? gold : IM_COL32(150, 150, 190, 200), 10);
@@ -1441,7 +1446,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddRectFilled(e0, e1, over ? IM_COL32(205, 50, 62, 245) : IM_COL32(64, 14, 24, 228), es * 0.8f);
         dl->AddRect(e0, e1, IM_COL32(255, 125, 125, 225), es * 0.8f, 0, H * 0.002f);
         dl->AddText(f, es, ImVec2(e0.x + es * 0.8f, (e0.y + e1.y) * 0.5f - es * 0.5f), IM_COL32(255, 236, 236, 255), et);
-        if (over && ImGui::IsMouseClicked(0) && !h.from && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) { g_hs_ask_leave = 1; printf("menu: hall map: the EXIT button clicked: the question%c", 10); fflush(stdout); }
+        if (over && hm_clicked() && !h.from && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) { g_hs_ask_leave = 1; printf("menu: hall map: the EXIT button clicked: the question%c", 10); fflush(stdout); }
         vc_pill(dl, f, e0.x, e1.y + es * 0.45f, H);     /* (2026-12-16) the voice chat's microphone, under it */
     }
     {   float bs = H * 0.024f, y = v1.y - H * 0.03f;
