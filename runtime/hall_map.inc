@@ -470,7 +470,7 @@ static int hm_troom_go(const char *why) {
     g_hm_door_to = -1;
     if (g_hm_room != 1) {
         float x = -1, y = -1;
-        for (int i = 0; i < g_hmr[1].npl; i++) if (!strcmp(g_hmr[1].pl[i].name, "bracket")) { x = (float)g_hmr[1].pl[i].x; y = (float)g_hmr[1].pl[i].y + 24; }
+        for (int i = 0; i < g_hmr[1].npl; i++) if (!strcmp(g_hmr[1].pl[i].name, "bracket")) { x = (float)g_hmr[1].pl[i].x; y = (float)g_hmr[1].pl[i].y + 46; }
         hm_enter_room(1, x, y, why);
     }
     hall_screen_show(1, why);
@@ -1315,7 +1315,7 @@ static void hm_draw_picker(ImDrawList *dl, ImFont *f, ImFont *F, float W, float 
  * now (LIVE, the score), or how many signed up; A in front of it opens the Tournament screen on the bracket (g_tt_tv) */
 static void hm_bracket_tv(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, double now, int px, int py) {
     const NetTourney *t = hm_tour();
-    float w = 74 * z, h = 46 * z, cx = o.x + px * z, bot = o.y + (py - 6) * z;
+    float w = 92 * z, h = 56 * z, cx = o.x + (px - 6) * z, bot = o.y + (py - 4) * z;
     ImVec2 a(cx - w * 0.5f, bot - h), b(cx + w * 0.5f, bot);
     const ImU32 neon = IM_COL32(90, 220, 255, 255), gold_ = IM_COL32(255, 200, 70, 255), white = IM_COL32(240, 240, 250, 255), dim = IM_COL32(170, 180, 210, 255);
     dl->AddRectFilled(ImVec2(cx - 3 * z, bot), ImVec2(cx + 3 * z, bot + 5 * z), IM_COL32(40, 40, 52, 255));      /* (its stand) */
