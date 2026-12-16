@@ -2276,7 +2276,11 @@ static void rbs_fighter_pads(void) {                    /* every pass of the fig
     rbs_hist_update();
     if (g_rbs_loose) {                                   /* (2026-12-04) a hall: the pads go out only while its line has someone (the history is kept anyway) */
         static uint64_t at; static int on; uint64_t now_ = GetTickCount64();
-        if (now_ - at >= 250) { uint32_t wg; int ws, wn = 0, wgo; at = now_; on = net_hall_watch(&wg, &ws, &wn, &wgo) && wn > 0; }
+        /* (2026-12-16, owner: "sigue trabada la transmision en torneos ... el espectar tiene que ser exactamente lo mismo que ranks")
+         * a tournament set has no station line: the pads went out only to a NACK, so its watchers got them in bursts and
+         * stopped 66-206 times a game (Ranked: about once). A tournament set's game: always to its watchers' group, as a
+         * Ranked Room line with someone in it (a watcher may come late; an empty group costs the relay nothing) */
+        if (now_ - at >= 250) { uint32_t wg; int ws, wn = 0, wgo; at = now_; on = g_hs_tq ? 1 : net_hall_watch(&wg, &ws, &wn, &wgo) && wn > 0; }
         if (!on) return;
     }
     rbs_send_pads(g_rbs_hist_n - 7, 8, 1);

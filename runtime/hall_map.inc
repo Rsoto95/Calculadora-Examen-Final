@@ -507,14 +507,14 @@ static void hm_tseat_a(int n) {                         /* A at a Tournament Roo
     char m[120];
     if (mine) { snprintf(m, sizeof m, "Your set is at station %d (the gold one)", mine); hs_toast(m, IM_COL32(255, 196, 60, 255)); return; }
     const NetTourneySet *s = hm_tset_at(n);
-    if (s && s->live) {
+    if (s) {                                            /* (2026-12-16, owner: "el espectar tiene que ser exactamente lo mismo que ranks") between its games too */
         if (t->set >= 0) { hs_toast("You have a set to play: watch the others after it", IM_COL32(255, 200, 90, 255)); return; }
         net_tourney_watch(t->focus, s->id);
-        hs_toast("Watching this set: your game goes to their next game by itself", IM_COL32(110, 200, 255, 255));
+        hs_toast(s->live ? "Watching this set: your game joins it now, then every game of it by itself" : "Watching this set: your game goes to each of its games by itself", IM_COL32(110, 200, 255, 255));
         printf("menu: hall map: watch tournament set %d at station %d\n", s->id, n); fflush(stdout);
         return;
     }
-    hs_toast(s ? "This set is about to start: wait for its first game to watch it" : "A free station: when your set is ready the lobby gives you one", IM_COL32(200, 210, 240, 255));
+    hs_toast("A free station: when your set is ready the lobby gives you one", IM_COL32(200, 210, 240, 255));
 }
 /* a path of free tiles from (x, y) to the tile of (tx, ty) in this room (px): its tile centres, the last one (tx, ty); 0 none */
 static int hm_path(float x, float y, float tx, float ty) {
