@@ -1203,8 +1203,11 @@ static void draw_tourney_screen(void) {
             dl->AddText(f, H * 0.03f, ImVec2((W - hs_w(f, H * 0.03f, m)) * 0.5f, H * 0.5f), dim, m);
         } else tt_draw_bracket(dl, f, F, &t, W, H, v0, v1);
         if (t.w_tid && t.w_tid == t.focus) {             /* (lobby 2.7) the set this player watches */
-            snprintf(tx, sizeof tx, "WATCHING %s%s", t.w_names, t.w_on ? "  -  their game is on: your game joins it (or their next one)" : "  -  your game goes to their game by itself");
-            dl->AddText(f, H * 0.024f, ImVec2(v0.x, v1.y - H * 0.005f), green, tx);
+            char st[300]; int wc = net_tourney_watch_status(st, sizeof st);      /* (2026-12-16) and what the set waits for */
+            if (wc > 0) snprintf(tx, sizeof tx, "WATCHING %s  -  %s", t.w_names, st);
+            else snprintf(tx, sizeof tx, "WATCHING %s%s", t.w_names, t.w_on ? "  -  their game is on: your game joins it (or their next one)" : "  -  your game goes to their game by itself");
+            char fit[320]; hs_fit(fit, sizeof fit, f, H * 0.024f, v1.x - v0.x, tx);
+            dl->AddText(f, H * 0.024f, ImVec2(v0.x, v1.y - H * 0.005f), wc == 2 || wc == 3 || wc == 4 || wc == 6 ? IM_COL32(255, 120, 110, 255) : wc == 1 || wc == 5 ? IM_COL32(255, 200, 90, 255) : green, fit);
         }
         if (t.nsets) { hs_button(dl, f, bs, &bx, by, "A", "Set details"); hs_button(dl, f, bs, &bx, by, "X", "Light a path"); hs_button(dl, f, bs, &bx, by, "ZL/ZR", "Zoom"); }
         if (t.nsets && g_tb_sel >= 0 && g_tb_sel < t.nsets && (t.sets[g_tb_sel].live || tt_watching(&t, &t.sets[g_tb_sel])) && t.set < 0 && !tb_has(&t.sets[g_tb_sel], t.me))
@@ -1408,4 +1411,33 @@ static void draw_tourney_screen(void) {
         dl->AddRectFilled(a, b2, IM_COL32(16, 14, 36, 245), s * 0.5f); dl->AddRect(a, b2, amber, s * 0.5f, 0, H * 0.003f);
         dl->AddText(f, s, ImVec2(a.x + s, a.y + s * 0.45f), amber, g_tt_toast);
     }
+}
+/* (2026-12-16, owner: "cuando una partida este crasheada o algo asi y se este espectando se tiene que decir a los espectadores
+ * para que no crean que esta jugando... y si no entro tambien le tiene que decir para que no solo esperen sin saber") a
+ * watcher outside the fight (the rooms, the main menu): a bar at the top with the set it watches and what that set waits for
+ * (net_tourney_watch_status: the lobby's "wn"): red when the game is NOT being played (cut, a lost connection, a review),
+ * amber while a player is awaited or the set-up goes on, green when its game is played or about to be. */
+static void draw_watch_note(void) {
+    NetTourney &t = g_ts;
+    if (!t.known || !t.w_tid || t.set >= 0 || g_t_open || g_open || g_rs_open || g_room_open || rpl_play_active()) return;
+    if (rbg_score_slot() >= 0 || (dm_fight_on() && nnro_fighter_modules() > 0) || net_tourney_in_match()) return;
+    if (g_jk_open || g_lr_open || g_tv_open || g_cl_open || g_ac_open || g_hs_pick_open || g_hs_stage_open) return;
+    if (!g_hall_open && !match_start_on_main_menu()) return;
+    char st[300], tx[420], fit[420];
+    int code = net_tourney_watch_status(st, sizeof st);
+    if (code < 0 || !st[0]) return;
+    ImGuiIO &io = ImGui::GetIO();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *f = g_font_game ? g_font_game : ImGui::GetFont();
+    const float W = io.DisplaySize.x, H = io.DisplaySize.y, s = H * 0.022f;
+    int bad = code == 2 || code == 3 || code == 4 || code == 6, wait = code == 1 || code == 5;
+    snprintf(tx, sizeof tx, "%s %s:  %s", cl_es() ? "VIENDO" : "WATCHING", t.w_names, st);
+    hs_fit(fit, sizeof fit, f, s, W * 0.9f, tx);
+    float w = hs_w(f, s, fit) + s * 2.0f, y0 = H * (g_hall_open ? 0.058f : 0.02f);
+    ImVec2 p0((W - w) * 0.5f, y0), p1((W + w) * 0.5f, y0 + s * 1.9f);
+    ImU32 edge = bad ? IM_COL32(255, 110, 100, 255) : wait ? IM_COL32(255, 196, 80, 255) : IM_COL32(110, 230, 140, 255);
+    dl->AddRectFilled(p0, p1, bad ? IM_COL32(70, 12, 18, 240) : IM_COL32(12, 12, 26, 235), s * 0.9f);
+    dl->AddRect(p0, p1, bad ? hs_alpha(edge, 0.6f + 0.4f * hs_pulse(3)) : edge, s * 0.9f, 0, H * 0.003f);
+    dl->AddText(f, s, ImVec2(p0.x + s, (p0.y + p1.y) * 0.5f - s * 0.5f), bad ? IM_COL32(255, 225, 220, 255) : IM_COL32(240, 242, 250, 255), fit);
+    {   static int said = -2; if (code != said) { said = code; printf("menu: watching %s: the bar says: %s\n", t.w_names, st); fflush(stdout); } }
 }

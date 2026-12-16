@@ -5867,6 +5867,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     draw_rr_hint(); MFS("rr_hint");
     draw_hall_screen(); MFS("hall_screen");
     draw_tourney_screen(); MFS("tourney_screen");
+    draw_watch_note(); MFS("watch_note");            /* (2026-12-16) a watcher is told what its set waits for */
     draw_room_page(); MFS("room_page");
     draw_replay_screen(); MFS("replay_screen");
     draw_shop_intro(); MFS("guides");

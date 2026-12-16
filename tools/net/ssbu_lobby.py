@@ -252,7 +252,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.10"
+LOBBY_VERSION = "3.11"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -1441,6 +1441,60 @@ class TourneyMixin:
                                                        1 if p.get("phase") == "playing" else 0, 2 + place if place < T_WATCH_SEATS else 255,
                                                        names[0], names[1])
 
+    def t_watch_note(self, c):
+        """(3.11, owner: "cuando una partida este crasheada o algo asi y se este espectando se tiene que decir a los
+        espectadores para que no crean que esta jugando... y si no entro tambien") what the set c watches waits for:
+        (code, seconds left or -1, side 0 / 1 or 2 both or 9 nobody, mask of the sides whose game is NOT on the lobby), or
+        None. Codes: 0 nothing (its game is played, or about to be); 1 a player never came to the set (its no-show clock);
+        2 the game was cut (a crash, a lost connection: the players choose, their clock; side: who caused it); 3 a player
+        lost the connection (its clock to come back); 4 the game waits for the organizer; 5 the set-up (stages,
+        fighters); 6 a game is on and a fighter's game left the lobby (not cut yet)."""
+        w = c.t_watch
+        t = self.tourneys.get(w[0]) if w is not None and self.tourneys is not None else None
+        if t is None or t.state != "running" or not 0 <= w[1] < len(t.sets):
+            return None
+        sid = w[1]
+        v = t.view[sid]
+        if v["state"] not in ("ready", "playing"):
+            return None
+        off = 0
+        for k, e in enumerate(v["p"][:2]):
+            if e is not None and e != tournament_mod.BYE and self.t_client(t, e) is None:
+                off |= 1 << k
+        p = t.procs.get(str(sid)) or {}
+        ph = p.get("phase")
+        if ph == "review":
+            return 4, -1, 9, off
+        dl = t.dc_left(sid)
+        if ph == "cut":
+            cu = (p.get("cut") or {}).get("culprit")
+            left = t.cut_left(sid)
+            return 2, -1 if left is None else left, cu if cu in (0, 1) else 9, off
+        if dl is not None:
+            return 3, dl[1], dl[0], off
+        if ph == "playing":
+            return (6, -1, 2 if off == 3 else 0 if off == 1 else 1, off) if off else (0, -1, 9, 0)
+        ns = t.noshow_left(sid) if v["state"] == "ready" else None
+        if ns is not None:
+            return 1, ns[0], 2 if ns[1] is None else 1 - ns[1], off
+        return 5, -1, 9, off
+
+    def t_watch_sweep(self, now):
+        """(3.11) a watcher's note changes with no change of the tournament (a player's game leaves or joins the lobby): sent
+        when its code / side / mask changes, and every 10 s while a clock runs (the game counts down between two)"""
+        for c in list(self.by_at.values()):
+            if c.t_watch is None:
+                c.t_wnote = None
+                continue
+            wn = self.t_watch_note(c)
+            key = None if wn is None else (wn[0], wn[2], wn[3])
+            old = getattr(c, "t_wnote", None)
+            if old is None or old[0] != key or (wn is not None and wn[1] >= 0 and now - old[1] >= 10.0):
+                first = old is None
+                c.t_wnote = (key, now)
+                if not first:
+                    self.t_send(c, now)
+
     def t_changed(self, t, now):
         """save t, and send the new state to its players (and to whoever looks at it)"""
         self.t_rate(t)
@@ -1568,6 +1622,9 @@ class TourneyMixin:
             wl = self.t_watch_line(c)               # 2.7: the set this game watches
             if wl is not None:
                 out.append(wl)
+                wn = self.t_watch_note(c)           # 3.11: what that set waits for (a watcher is told, not left guessing)
+                if wn is not None:
+                    out.append("wn %d %d %d %d" % wn)
         if c.t_err and time.monotonic() - c.t_err_at < T_ERR_FOR:     # (an error is shown a few seconds, then it is gone)
             out.append("err %s" % c.t_err)
         ts = [t for t in self.t_list(c.part) if not t.is_ladder()]
@@ -2022,6 +2079,7 @@ class TourneyMixin:
                 self.t_changed(t, now)
         self.arena_sweep(now)                           # (2026-12-12) the arenas: their next sets, their end
         self.t_presence(now)                            # (2026-12-10) online = here (no no-show), and no Ranked match while a set waits
+        self.t_watch_sweep(now)                         # 3.11: the watchers' note
         for t in list(self.tourneys.all.values()):
             done = t.sweep()
             for sid, what in done:

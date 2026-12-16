@@ -2146,7 +2146,10 @@ static int rbs_spectate(long round, uint32_t gid, int players, int seat, const i
         if (now - last_tx >= 100) { last_tx = now; rbs_send(&h, sizeof h); hellos++; }
         if (now - last_note >= 250) { last_note = now; char t[400];
             if (g_spec_tq && late) snprintf(t, sizeof t, "Tournament: joining this set's game in progress (%.0f s)...\nIt plays fast until it reaches the players.\nHold B to stop watching.", (now - t0) / 1000.0);
-            else if (g_spec_tq) snprintf(t, sizeof t, "Tournament: you are watching this set.\nWaiting for its players to start their game (%.0f s).\nHold B to stop watching.", (now - t0) / 1000.0);
+            else if (g_spec_tq) {                        /* (2026-12-16) and what the set waits for (a player not there, a cut game...), told by the lobby */
+                char st[300]; int code = net_tourney_watch_status(st, sizeof st);
+                snprintf(t, sizeof t, "Tournament: you are watching this set.\nWaiting for its players to start their game (%.0f s).\n%s%sHold B to stop watching.", (now - t0) / 1000.0, code > 0 ? st : "", code > 0 ? "\n" : "");
+            }
             else if (late) snprintf(t, sizeof t, "Joining the match in progress (%.0f s)...\nIt plays fast until it reaches the fighters.\nPress Esc or hold B to stop.", (now - t0) / 1000.0);
             else if (g_spec_hall) snprintf(t, sizeof t, "You are in line: you watch this match.\nWaiting for the fighters to start it (%.0f s).\nPress Esc or hold B to stop waiting.", (now - t0) / 1000.0);
             else snprintf(t, sizeof t, "Battle Arena: you are watching this match.\nWaiting for the fighters to start it (%.0f s; after %.0f s the game shows it its own way).\nPress Esc or hold B to stop waiting.", (now - t0) / 1000.0, limit / 1000.0);
@@ -2534,7 +2537,10 @@ int rbn_spec_wait(double waited_ms) {
         if (!g_spec_said) { g_spec_said = 1; printf("[rbnet] spectator: waiting for the fighters at frame %lld for 1 s (player 1's pads up to %d, newest seen %lld; player 2's up to %d, newest seen %lld): notice shown\n", (long long)g_cur + 1,
                                                    rb_input_remote_newest_consecutive_frame(0), g_spec_newest[0], rb_input_remote_newest_consecutive_frame(1), g_spec_newest[1]); fflush(stdout); }
         if (GetTickCount64() - last_note >= 500) { last_note = GetTickCount64(); char t[300];
-            snprintf(t, sizeof t, "Watching the match: waiting for the fighters (%.0f s).\nThe match goes on by itself as soon as their moves arrive.", waited_ms / 1000.0); menu_notice(t); g_spec_noticed = 1; }
+            char st[300]; int code = g_spec_tq ? net_tourney_watch_status(st, sizeof st) : -1;      /* (2026-12-16) a tournament set: what the lobby says of it (a cut game, a lost connection) */
+            if (code == 2 || code == 3 || code == 4 || code == 6) snprintf(t, sizeof t, "THE FIGHT STOPPED (%.0f s): the players' moves do not arrive.\n%s", waited_ms / 1000.0, st);
+            else snprintf(t, sizeof t, "Watching the match: waiting for the fighters (%.0f s).\nTheir moves are not arriving: the fight is NOT going on right now.\nIt goes on by itself as soon as they arrive.", waited_ms / 1000.0);
+            menu_notice(t); g_spec_noticed = 1; }
     }
     /* (2026-12-05, owner: "a veces no me deja espectar una partida y se pone el cpu a jugar solo") a hall's 3 s held at frame
      * 1 too: the fighters were still at their own start (one loading slower, up to 120 s there) and the view was given up

@@ -84,6 +84,7 @@ void net_tourney_cut(int tid, int choice) { (void)tid; (void)choice; }
 int net_tourney_watch_start(void) { return 0; }
 uint32_t net_tourney_late_gid(void) { return 0; }
 int net_tourney_watch_pending(uint32_t *gid, int *seat) { (void)gid; (void)seat; return 0; }
+int net_tourney_watch_status(char *out, int n) { if (n > 0) out[0] = 0; return -1; }
 int net_tourney_spec(uint32_t *gid, int *n) { (void)gid; (void)n; return 0; }
 void net_hall_op(int op, uint32_t arg, const char *code) { (void)op; (void)arg; (void)code; }
 const char *net_hall_name(const NetHall *h, uint32_t ip) { (void)h; (void)ip; return ""; }

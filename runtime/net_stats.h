@@ -221,6 +221,11 @@ typedef struct {
      * ready: the game starts now), the game's number, on (that game is being played), this game's seat among the watchers
      * (2.., 255: not waited for), "A vs B"; this player's own set: its watchers' group and how many to wait for ("sp") */
     int w_tid, w_set, w_go, w_game, w_on, w_seat; uint32_t w_gid; char w_names[80];
+    /* (2026-12-16, lobby 3.11) what the watched set waits for ("wn"; wn_code -1: not told, an older lobby): 0 nothing, 1 a
+     * player never came, 2 the game was cut, 3 a player lost the connection, 4 the organizer's review, 5 the set-up, 6 a
+     * fighter's game left the lobby during a game; the seconds left of its clock when it came (-1 none; wn_at: this
+     * game's tick then), the side (0 / 1, 2 both, 9 nobody), the sides whose game is not on the lobby (bits) */
+    int wn_code, wn_left, wn_side, wn_off; unsigned long long wn_at;
     uint32_t sp_gid; int sp_n;
     /* (2026-12-06, lobby 2.9) a game cut by a disconnection or a desync ("cut"; cut_secs -1: none): seconds left to choose,
      * who cut it (0 unknown, 1 this player, 2 the other), the stocks left (-1 unknown), the choices (0 none, 1 Play again,
@@ -279,6 +284,7 @@ long long net_tourney_over_ms(void);             /* ms since the last tournament
 void net_tourney_watch(int tid, int set);        /* (lobby 2.7) watch that set of that tournament from its next game on (set -1: stop) */
 void net_tourney_watch_ready(int ready);         /* (lobby 2.9) the Tournament screen's frame: a watcher able to go to the watched set's next game (sent when it changes) */
 int net_tourney_watch_start(void);               /* (the Tournament screen) the watched set's game starts: the fight from the main menu, to watch it (1: asked for) */
+int net_tourney_watch_status(char *out, int n);  /* (2026-12-16) the watched set's situation in words for its watcher (the game's language): its code (wn_code), -1 not watching */
 int net_tourney_watch_pending(uint32_t *gid, int *seat);  /* (net_session.c) this game's fight is a watched set's game: its group, this game's seat */
 int net_tourney_spec(uint32_t *gid, int *n);     /* (net_session.c) this player's set: its watchers' group, how many to wait for (0: no set) */
 

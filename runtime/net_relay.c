@@ -3432,6 +3432,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     a->next_br = 0; a->next_round = 0; a->next_who[0] = 0;
     a->dcw_who = -1; a->dcw_secs = 0; a->review[0] = 0; a->nlog = 0; a->nflags = 0; a->ns_secs = -1; a->ns_me = 0;
     a->w_tid = 0; a->w_set = -1; a->w_go = a->w_game = a->w_on = 0; a->w_seat = 255; a->w_gid = 0; a->w_names[0] = 0; a->sp_gid = 0; a->sp_n = 0;
+    a->wn_code = -1; a->wn_left = -1; a->wn_side = 9; a->wn_off = 0; a->wn_at = 0;
     a->cut_secs = -1; a->cut_culprit = 0; a->cut_mine = a->cut_theirs = -1; a->cut_cmine = a->cut_ctheirs = 0; a->cut_why[0] = 0; a->spw_n = a->spw_secs = 0;
     a->nads = 0;
     memset(a->l_arena, 0, sizeof a->l_arena); a->leave_secs = -1;
@@ -3481,6 +3482,9 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
             unsigned g = 0;
             if (sscanf(rest, "%d %d %x %d %d %d %d", &a->w_tid, &a->w_set, &g, &a->w_go, &a->w_game, &a->w_on, &a->w_seat) == 7) { a->w_gid = g; t_rest(rest, 7, a->w_names, sizeof a->w_names); }
             else a->w_tid = 0;
+        }
+        else if (!strcmp(line, "wn")) {                  /* (lobby 3.11) what the watched set waits for */
+            if (sscanf(rest, "%d %d %d %d", &a->wn_code, &a->wn_left, &a->wn_side, &a->wn_off) == 4) a->wn_at = GetTickCount64(); else a->wn_code = -1;
         }
         else if (!strcmp(line, "sp")) { unsigned g = 0; if (sscanf(rest, "%x %d", &g, &a->sp_n) == 2) a->sp_gid = g; }   /* (lobby 2.7) this player's set's watchers */
         else if (!strcmp(line, "dcw")) { if (sscanf(rest, "%d %d", &a->dcw_who, &a->dcw_secs) != 2) a->dcw_who = -1; }   /* (2.6) */
@@ -3803,6 +3807,57 @@ int net_tourney_watch_start(void) {
     return 1;
 }
 uint32_t net_tourney_late_gid(void) { return g_t_late_gid; }
+/* (2026-12-16, owner: "cuando una partida este crasheada o algo asi y se este espectando se tiene que decir a los
+ * espectadores para que no crean que esta jugando... y si no entro tambien le tiene que decir para que no solo esperen sin
+ * saber") the watched set's situation in one line, in the game's language (Spanish, else English), from the lobby's "wn"
+ * (3.11): who has not come and its clock, a cut game, a lost connection, the organizer's review, the set-up. Returns the
+ * code (0: its game is played or about to be), -1: this game watches no set. */
+int net_tourney_watch_status(char *out, int n) {
+    void nnmisc_language(char out[16]);
+    if (n <= 0) return -1;
+    out[0] = 0;
+    AcquireSRWLockShared(&g_t_lock);
+    int tid = g_t.known ? g_t.w_tid : 0, own = g_t.set >= 0, code = g_t.wn_code, left = g_t.wn_left, side = g_t.wn_side, off = g_t.wn_off, on = g_t.w_on, game = g_t.w_game;
+    unsigned long long at = g_t.wn_at; char names[80]; snprintf(names, sizeof names, "%s", g_t.w_names);
+    ReleaseSRWLockShared(&g_t_lock);
+    if (!tid || own) return -1;
+    static int es = -1; if (es < 0) { char l[16]; nnmisc_language(l); es = (l[0] == 'e' && l[1] == 's'); }
+    char A[40] = "?", B[40] = "?";
+    {   char *v = strstr(names, " vs "); if (v) { snprintf(A, sizeof A, "%.*s", (int)(v - names), names); snprintf(B, sizeof B, "%s", v + 4); } }
+    const char *who = side == 0 ? A : side == 1 ? B : NULL;
+    char clock[16] = "";
+    if (left >= 0) { long long l = left - (long long)((GetTickCount64() - at) / 1000); if (l < 0) l = 0; snprintf(clock, sizeof clock, "%lld:%02lld", l / 60, l % 60); }
+    if (code < 0) { snprintf(out, n, "%s", on ? (es ? "Su juego se esta jugando." : "Their game is being played.") : (es ? "Esperando a que empiece su juego." : "Waiting for their game to start.")); return 0; }
+    if (code == 1 && who) {
+        int gone = side <= 1 && (off >> side & 1);
+        if (es) snprintf(out, n, "Esperando a %s: no ha llegado a su set%s.%s%s%s", who, gone ? " (no esta conectado)" : "", clock[0] ? " Si no llega en " : "", clock, clock[0] ? " pierde el set." : "");
+        else snprintf(out, n, "Waiting for %s: not at the set yet%s.%s%s%s", who, gone ? " (not connected)" : "", clock[0] ? " The set is lost in " : "", clock, clock[0] ? " if they do not come." : "");
+    } else if (code == 1) {
+        if (es) snprintf(out, n, "Esperando a los dos jugadores: ninguno ha llegado a su set.%s%s", clock[0] ? " Tiempo: " : "", clock);
+        else snprintf(out, n, "Waiting for both players: neither is at the set yet.%s%s", clock[0] ? " Time left: " : "", clock);
+    } else if (code == 2) {
+        char w[90] = "";
+        if (who) snprintf(w, sizeof w, es ? " (el juego de %s se cerro o perdio la conexion)" : " (%s's game closed or lost the connection)", who);
+        if (es) snprintf(out, n, "PARTIDA CORTADA%s: NO se esta jugando. Los jugadores deciden si se repite%s%s%s.", w, clock[0] ? " (" : "", clock, clock[0] ? ")" : "");
+        else snprintf(out, n, "GAME CUT%s: it is NOT being played. The players choose to play it again%s%s%s.", w, clock[0] ? " (" : "", clock, clock[0] ? ")" : "");
+    } else if (code == 3 && who) {
+        if (es) snprintf(out, n, "%s se desconecto: NO se esta jugando.%s%s%s", who, clock[0] ? " Tiene " : "", clock, clock[0] ? " para volver." : "");
+        else snprintf(out, n, "%s lost the connection: it is NOT being played.%s%s%s", who, clock[0] ? " " : "", clock, clock[0] ? " left to come back." : "");
+    } else if (code == 4) snprintf(out, n, "%s", es ? "El juego esta en revision del organizador: NO se esta jugando." : "The game waits for the organizer's decision: it is NOT being played.");
+    else if (code == 6) {
+        const char *x = who ? who : es ? "un jugador" : "a player";
+        if (es) snprintf(out, n, "El juego de %s dejo de responder (pudo cerrarse): puede que NO se este jugando.", x);
+        else snprintf(out, n, "%s's game stopped answering (it may have closed): it may NOT be being played.", x);
+    } else if (code == 5 || code == 3) {
+        const char *x = off == 1 ? A : off == 2 ? B : NULL;
+        if (off == 3) snprintf(out, n, "%s", es ? "Ninguno de los dos jugadores esta conectado ahora: el juego no empieza." : "Neither player is connected now: the game does not start.");
+        else if (x && es) snprintf(out, n, "%s no esta conectado ahora: el juego no empieza hasta que vuelva.", x);
+        else if (x) snprintf(out, n, "%s is not connected now: the game does not start until they are back.", x);
+        else snprintf(out, n, "%s", es ? "Estan eligiendo escenario y personaje: el juego aun no empieza." : "They are choosing the stage and fighters: the game has not started yet.");
+    } else if (on) { if (es) snprintf(out, n, "Su juego %d se esta jugando.", game); else snprintf(out, n, "Their game %d is being played.", game); }
+    else snprintf(out, n, "%s", es ? "Su juego esta por empezar." : "Their game is about to start.");
+    return code;
+}
 int net_tourney_watch_pending(uint32_t *gid, int *seat) {
     if (!g_t_in_match || !g_t_wpend_gid) return 0;
     *gid = g_t_wpend_gid; *seat = g_t_wpend_seat;
