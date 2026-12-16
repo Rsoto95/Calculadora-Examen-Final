@@ -42,6 +42,8 @@ static int g_jk_fight;                                 /* (2026-12-16, owner: "u
 static int g_yt_vol = 80;                              /* (2026-12-16) the YouTube TV's volume 0..100 (yt_screen.inc; hall_map.txt ytvol=) */
 static void yt_open(const NetHall *h, const char *why);      /* (2026-12-16) yt_screen.inc: the Ranked Room's YouTube TV */
 static int yt_seat_ip(uint32_t ip);
+static void vc_pill(ImDrawList *dl, ImFont *f, float x, float y, float H);      /* (2026-12-16) voice_screen.inc: the voice chat */
+static void vc_speaking(ImDrawList *dl, uint32_t ip, int me, ImVec2 c, float r);
 static char g_yt_on_now[96];                           /* what the TV plays, for the map ("" nothing; yt_frame writes it) */
 static void ad_when(long long when, char *big, size_t nb, char *brief, size_t nbr, char *left, size_t nl);      /* (ad_banner.inc) */
 static void test_shot(const char *what);                                                                         /* (menu.cpp, tests) */
@@ -202,7 +204,7 @@ static void hm_config_save(void) {
     char p[MAX_PATH + 64]; hm_dir_file(p, sizeof p, "hall_map.txt", "..\\config\\");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\njkfight=%d\nytvol=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off, g_jk_fight, g_yt_vol);
+    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\njkfight=%d\nytvol=%d\nvoicemic=%d\nvoicehear=%d\nvoicevol=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off, g_jk_fight, g_yt_vol, g_vc_mic, g_vc_hear, g_vc_vol);
     fclose(f);
 }
 static void hm_config_load(void) {
@@ -221,6 +223,9 @@ static void hm_config_load(void) {
         else if (!strncmp(line, "jkvol=", 6)) { int v = atoi(line + 6); g_jk_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
         else if (!strncmp(line, "jkoff=", 6)) g_jk_off = atoi(line + 6) != 0;
         else if (!strncmp(line, "jkfight=", 8)) g_jk_fight = atoi(line + 8) != 0;
+        else if (!strncmp(line, "voicemic=", 9)) { int v = atoi(line + 9); g_vc_mic = v < 0 ? -1 : v ? 1 : 0; }      /* (2026-12-16) the voice chat */
+        else if (!strncmp(line, "voicehear=", 10)) g_vc_hear = atoi(line + 10) != 0;
+        else if (!strncmp(line, "voicevol=", 9)) { int v = atoi(line + 9); g_vc_vol = v < 0 ? 0 : v > 100 ? 100 : v; }
         else if (!strncmp(line, "ytvol=", 6)) { int v = atoi(line + 6); g_yt_vol = v < 0 ? 0 : v > 100 ? 100 : v; }
         else if (!strncmp(line, "zoom=", 5)) { int v = atoi(line + 5); g_hm_zoom = v < 0 ? 0 : v > 6 ? 6 : v; }
     }
@@ -1308,6 +1313,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         x0 += is + ig;
         if (es > 0) draw_emblem(dl, ImVec2(x0 + es * 0.45f, top - ns * 0.5f), es, m->rank);
         dl->AddText(f, ns, ImVec2(x0 + es, top - ns * 1.05f), m->ip == h.me ? gold : white, nm);
+        vc_speaking(dl, m->ip, m->ip == h.me, ImVec2(x0 + es + nw + ns * 0.95f, top - ns * 0.5f), ns * 0.38f);      /* (2026-12-16) its voice is heard now */
         if (room == 0 && !e.rdy) {                      /* (2026-12-15, owner) FIGHTING over the two of a match being played, WATCHING over its spectators */
             const NetHallStation *ps = m->station >= 1 ? hall_slot(&h, m->station) : NULL;
             int fighting = 0, watching = 0;
@@ -1435,6 +1441,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddRect(e0, e1, IM_COL32(255, 125, 125, 225), es * 0.8f, 0, H * 0.002f);
         dl->AddText(f, es, ImVec2(e0.x + es * 0.8f, (e0.y + e1.y) * 0.5f - es * 0.5f), IM_COL32(255, 236, 236, 255), et);
         if (over && ImGui::IsMouseClicked(0) && !h.from && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) { g_hs_ask_leave = 1; printf("menu: hall map: the EXIT button clicked: the question%c", 10); fflush(stdout); }
+        vc_pill(dl, f, e0.x, e1.y + es * 0.45f, H);     /* (2026-12-16) the voice chat's microphone, under it */
     }
     {   float bs = H * 0.024f, y = v1.y - H * 0.03f;
         char what[120];

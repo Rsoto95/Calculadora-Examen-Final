@@ -133,6 +133,9 @@ void net_coli_op(int op, int ft, uint32_t arg, int coins) { (void)op; (void)ft; 
 int net_coli_state(NetColi *out) { (void)out; return 0; }
 void net_tv_op(int op, int arg, const char *vid, uint32_t secs, const char *title) { (void)op; (void)arg; (void)vid; (void)secs; (void)title; }
 int net_tv_state(NetTv *out) { (void)out; return 0; }
+void net_voice_hello(int flags) { (void)flags; }
+int net_voice_info(NetVoiceInfo *out) { (void)out; return 0; }
+void net_voice_send(unsigned seq, const uint8_t *frame, int n) { (void)seq; (void)frame; (void)n; }
 int net_tv_found(NetTvFound *out) { out->n = 0; return 0; }
 int net_tv_url(const char *key, const char *mine, char *out, int n) { (void)key; (void)mine; (void)out; (void)n; return 0; }
 int net_arc_go_take(NetArcGo *out) { (void)out; return 0; }

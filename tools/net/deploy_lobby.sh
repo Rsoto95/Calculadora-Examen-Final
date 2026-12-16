@@ -32,11 +32,15 @@
 # Tournaments (tournament.py, next to ssbu_lobby.py; with the ladder): made and played in the game (F1 > Tournament), the
 #   brackets on https://<domain>/tournaments. By default any account may make one; to allow only some:
 #       sudo LADDER_OPEN=1 TOURNAMENT_ADMINS="Rober,napky" bash deploy_lobby.sh
+# Voice chat (ssbu_voice.py, next to ssbu_lobby.py; lobby 3.13): a second service, ssbu-voice, on UDP $VOICE_PORT (default
+#   39501; VOICE_PORT=0: no voice). The cloud firewall needs that port too (Oracle: one more ingress rule, protocol UDP;
+#   oci_arenas_ports.sh adds it). Its traffic, once a minute: journalctl -u ssbu-voice -f
 # Remove: systemctl disable --now ssbu-lobby; rm -r /opt/ssbu-lobby /usr/local/bin/ssbu-ladder-invite /usr/local/bin/ssbu-account; userdel ssbu-lobby
 #   (the ladder's data: rm -r /var/lib/ssbu-lobby) (and, if it was added: apt-get remove caddy)
 set -euo pipefail
 PORT="${1:-39500}"
 STATUS_PORT="${STATUS_PORT:-8080}"
+VOICE_PORT="${VOICE_PORT:-39501}"         # (2026-12-16) the voice chat's UDP port (ssbu_voice.py); 0: no voice
 STATUS_BIND="${STATUS_BIND:-127.0.0.1}"   # (0.0.0.0: the pages straight on http://<ip>:$STATUS_PORT, no domain: deploy_arenas.sh)
 DOMAIN="${DOMAIN:-}"
 ACME_EMAIL="${ACME_EMAIL:-}"
@@ -47,7 +51,8 @@ TOURNAMENT_ADMINS="${TOURNAMENT_ADMINS:-}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
 [ -f "$HERE/ssbu_lobby.py" ] || { echo "ssbu_lobby.py not found next to this script"; exit 1; }
-[[ "$PORT" =~ ^[0-9]+$ && "$STATUS_PORT" =~ ^[0-9]+$ ]] || { echo "ports must be numbers"; exit 1; }
+[[ "$PORT" =~ ^[0-9]+$ && "$STATUS_PORT" =~ ^[0-9]+$ && "$VOICE_PORT" =~ ^[0-9]+$ ]] || { echo "ports must be numbers"; exit 1; }
+[ -f "$HERE/ssbu_voice.py" ] || { [ "$VOICE_PORT" = 0 ] || echo "note: ssbu_voice.py is not next to this script: no voice chat"; VOICE_PORT=0; }
 [[ "$STATUS_BIND" =~ ^[0-9.]+$ ]] || { echo "STATUS_BIND must be an IPv4 address (127.0.0.1 or 0.0.0.0)"; exit 1; }
 DOMAIN_RE='^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$'
 if [ -n "$DOMAIN" ] && ! [[ "$DOMAIN" =~ $DOMAIN_RE ]]; then
@@ -59,6 +64,11 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || { echo "python 3
 install -d -m 755 /opt/ssbu-lobby
 install -m 644 "$HERE/ssbu_lobby.py" /opt/ssbu-lobby/ssbu_lobby.py
 install -m 644 "$HERE/ratelimit.py" /opt/ssbu-lobby/ratelimit.py        # (2026-12-05, security: its limits)
+VOICE_ARGS=""
+if [ "$VOICE_PORT" != 0 ]; then                                          # (2026-12-16) the voice chat's own process
+    install -m 644 "$HERE/ssbu_voice.py" /opt/ssbu-lobby/ssbu_voice.py
+    VOICE_ARGS=" --voice-port $VOICE_PORT"
+fi
 LADDER_ARGS=""
 if [ "$LADDER" = auto ] && [ ! -f "$HERE/ladder.py" ]; then
     echo "note: ladder.py is not next to this script: no ranked ladder"; LADDER=off
@@ -129,7 +139,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 /opt/ssbu-lobby/ssbu_lobby.py --bind 0.0.0.0 --port $PORT --status-port $STATUS_PORT --status-bind $STATUS_BIND$LADDER_ARGS
+ExecStart=/usr/bin/python3 /opt/ssbu-lobby/ssbu_lobby.py --bind 0.0.0.0 --port $PORT --status-port $STATUS_PORT --status-bind $STATUS_BIND$LADDER_ARGS$VOICE_ARGS
 Restart=always
 RestartSec=3
 User=ssbu-lobby
@@ -150,17 +160,46 @@ LogRateLimitBurst=200
 WantedBy=multi-user.target
 EOF
 
+if [ "$VOICE_PORT" != 0 ]; then                    # (2026-12-16) the voice chat: it only passes the games' voice on, and keeps nothing
+cat > /etc/systemd/system/ssbu-voice.service <<EOF
+[Unit]
+Description=SSBU native port voice chat (UDP $VOICE_PORT; who hears whom comes from ssbu-lobby)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/ssbu-lobby/ssbu_voice.py --bind 0.0.0.0 --port $VOICE_PORT
+Restart=always
+RestartSec=3
+User=ssbu-lobby
+Group=ssbu-lobby
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=128M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
+
 # the VM's own firewall (Oracle's Ubuntu images use iptables rules; ufw if it is active)
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
     ufw allow "$PORT/udp"
+    [ "$VOICE_PORT" = 0 ] || ufw allow "$VOICE_PORT/udp"
 else
     iptables -C INPUT -p udp --dport "$PORT" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport "$PORT" -j ACCEPT
+    [ "$VOICE_PORT" = 0 ] || iptables -C INPUT -p udp --dport "$VOICE_PORT" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport "$VOICE_PORT" -j ACCEPT
     if command -v netfilter-persistent >/dev/null; then netfilter-persistent save; else
         echo "note: install iptables-persistent to keep the firewall rule after a reboot"; fi
 fi
 
 systemctl daemon-reload
 systemctl enable ssbu-lobby
+if [ "$VOICE_PORT" != 0 ]; then systemctl enable ssbu-voice; systemctl restart ssbu-voice; echo "voice chat on UDP $VOICE_PORT (the cloud firewall needs it too). Logs: journalctl -u ssbu-voice -f"
+else systemctl disable --now ssbu-voice 2>/dev/null || true; fi
 systemctl restart ssbu-lobby
 sleep 1
 systemctl --no-pager status ssbu-lobby | head -5
