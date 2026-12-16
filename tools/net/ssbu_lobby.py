@@ -1319,7 +1319,10 @@ class TourneyMixin:
                 t.dq(args[0])
             elif op == T_RESULT:
                 sid, w = struct.unpack_from(">Hb", args, 0)
+                if 0 <= sid < len(t.view) and w in (0, 1) and None not in t.view[sid]["p"]:     # (2026-12-16) said in the set's log
+                    t.set_log(sid, "the organizer gave the set to %s (DQ of %s in this set)" % (t.side_name(sid, w), t.side_name(sid, 1 - w)))
                 t.override(sid, None if w < 0 else w)
+                self.say("tournament %d: set %d: the organizer gave it to side %d" % (t.id, sid, w))
             elif op == T_DECIDE:
                 sid, w = struct.unpack_from(">Hb", args, 0)
                 t.decide(sid, w)

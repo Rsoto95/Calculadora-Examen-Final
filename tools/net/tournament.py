@@ -799,9 +799,11 @@ class Tournament:
         k = zero[0] if len(zero) == 1 else min(zero, key=lambda x: act[x])
         name = self.side_name(sid, k)
         mins = (self.rules.get("idle_dq", RULES["idle_dq"]) or 0) // 60
-        self.set_log(sid, "%s did nothing for %d min (stage / fighter): disqualified" % (name, mins))
-        self.dq(self.view[sid]["p"][k])
-        out.append((sid, "%s idle for %d min: DQ" % (name, mins)))
+        # (2026-12-16, owner: "cuando es dq y ya comenzo el torneo no se tiene que sacar de el juego de el todo si no que solo dq
+        # de el set") the set only: lost by DQ (a winners bracket player drops to the losers bracket), not out of the tournament
+        self.set_log(sid, "%s did nothing for %d min (stage / fighter): DQ of this set" % (name, mins))
+        self.override(sid, 1 - k, by="idle")
+        out.append((sid, "%s idle for %d min: DQ of the set" % (name, mins)))
         return out
 
     def stalled(self, sid):

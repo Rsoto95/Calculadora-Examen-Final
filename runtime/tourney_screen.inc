@@ -25,7 +25,21 @@
  *             them on the web page) see it as MOD while a set waits for them, with only the sets. */
 static NetTourney g_ts;                                 /* (big: static) the lobby's last word */
 enum { TT_SET = 0, TT_BRACKET, TT_PLAYERS, TT_ORG };
-enum { TA_NONE = 0, TA_WITHDRAW, TA_START, TA_CANCEL, TA_DQ, TA_CHECKIN_OPEN, TA_LEAVE_SET };
+enum { TA_NONE = 0, TA_WITHDRAW, TA_START, TA_CANCEL, TA_DQ, TA_CHECKIN_OPEN, TA_LEAVE_SET, TA_SETWIN };
+/* (2026-12-16, owner: "yo como admin desde el juego deberia de poder poner quien gano y a quien darle dq en el torneo")
+ * TA_SETWIN: the organizer gives set g_tt_ask_set to side g_tt_ask_arg (the other one: DQ of that set only) */
+static int g_tt_ask_set = -1;
+static int tt_is_org(const NetTourney *t);
+static int tt_open_set_of(const NetTourney *t, int e) {     /* the index of entrant e's set to play now (ready / playing), -1 none */
+    for (int i = 0; e >= 0 && i < t->nsets; i++) {
+        const NetTourneySet *s = &t->sets[i];
+        if ((s->p[0] == e || s->p[1] == e) && s->p[0] >= 0 && s->p[1] >= 0 && (!strcmp(s->state, "ready") || !strcmp(s->state, "playing"))) return i;
+    }
+    return -1;
+}
+static int tt_can_give(const NetTourney *t, const NetTourneySet *s) {     /* the organizer may give this set to a player */
+    return tt_is_org(t) && s->p[0] >= 0 && s->p[1] >= 0 && (!strcmp(s->state, "ready") || !strcmp(s->state, "playing")) && !strcmp(t->tstate, "running");
+}
 /* (2026-12-12, owner: "un modo torneo que cuando lo estes creando podas elegir entre este o el otro") Create: after the
  * name, the format (g_tt_fmt 1: the bracket or the arena; 2: the arena's duration), then the tournament is made */
 static int g_tt_fmt, g_tt_fmt_at, g_tt_dur = 2;
@@ -416,6 +430,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             case TA_DQ: net_tourney_dq(t.focus, g_tt_ask_arg); break;
             case TA_CHECKIN_OPEN: net_tourney_simple(NET_T_OPEN_CHECKIN, t.focus); break;
             case TA_LEAVE_SET: net_tourney_simple(NET_T_LEAVE_SET, t.own_id ? t.own_id : t.focus); break;      /* (2026-12-12) */
+            case TA_SETWIN: if (g_tt_ask_set >= 0) { net_tourney_result(t.focus, g_tt_ask_set, g_tt_ask_arg); tt_toast("Done: the set is given; the bracket moves on."); } break;      /* (2026-12-16) */
             }
             printf("menu: tournament screen: confirmed %d (%d)\n", g_tt_ask, g_tt_ask_arg); fflush(stdout);
             g_tt_ask = TA_NONE;
@@ -483,6 +498,10 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             net_tourney_on_stage(t.focus, s->id, on);
             printf("menu: tournament screen: set %d %s the stage\n", s->id, on ? "put on" : "taken off"); fflush(stdout);
             tt_toast(on ? "On the stage: its players sit at the stage's desk in the Tournament Room, under the big screen." : "Taken off the stage.");
+        }
+        if ((down & (BIT(B_L) | BIT(B_R))) && g_tb_sel >= 0 && g_tb_sel < t.nsets && tt_can_give(&t, &t.sets[g_tb_sel])) {      /* (2026-12-16) the organizer: who wins it */
+            g_tt_ask = TA_SETWIN; g_tt_ask_set = t.sets[g_tb_sel].id; g_tt_ask_arg = (down & BIT(B_L)) ? 0 : 1; g_tb_detail = 0;
+            return;
         }
         if (down & (BIT(B_A) | BIT(B_B))) g_tb_detail = 0;
         return;
@@ -596,6 +615,11 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             if (g_tt_prow >= n) g_tt_prow = n - 1;
             if ((down & BIT(B_A)) && t.nsets) { g_tb_hl = g_tt_prow; g_tt_tab = TT_BRACKET; int ls = tt_live_of(&t, g_tt_prow); if (ls >= 0) g_tb_sel = ls; g_tb_free = 0; }
             if ((down & BIT(B_Y)) && org && strcmp(t.tstate, "done") && strcmp(t.tstate, "cancelled")) { g_tt_ask = TA_DQ; g_tt_ask_arg = g_tt_prow; }
+            if ((down & BIT(B_X)) && org) {             /* (2026-12-16) DQ of the set only: the player's set to play now goes to the other one */
+                int si = tt_open_set_of(&t, g_tt_prow);
+                if (si >= 0 && tt_can_give(&t, &t.sets[si])) { g_tt_ask = TA_SETWIN; g_tt_ask_set = t.sets[si].id; g_tt_ask_arg = t.sets[si].p[0] == g_tt_prow ? 1 : 0; }
+                else tt_toast("This player has no set to play now.");
+            }
         }
         if (down & BIT(B_B)) tt_back_b(&t);
         return;
@@ -1200,7 +1224,8 @@ static void draw_tourney_screen(void) {
             hs_pill(dl, f, rh * 0.34f, a.x + (b.x - a.x) * 0.75f, ry + rh * 0.44f, st, sc, IM_COL32(10, 10, 20, 255), 0);
         }
         if (t.nent && t.nsets) hs_button(dl, f, bs, &bx, by, "A", "Their path in the bracket");
-        if (t.nent && org && strcmp(t.tstate, "done") && strcmp(t.tstate, "cancelled")) hs_button(dl, f, bs, &bx, by, "Y", "Disqualify");
+        if (t.nent && org && !strcmp(t.tstate, "running") && tt_open_set_of(&t, g_tt_prow) >= 0) hs_button(dl, f, bs, &bx, by, "X", "DQ of this set only");
+        if (t.nent && org && strcmp(t.tstate, "done") && strcmp(t.tstate, "cancelled")) hs_button(dl, f, bs, &bx, by, "Y", !strcmp(t.tstate, "running") ? "DQ of the whole tournament" : "Disqualify");
         hs_button(dl, f, bs, &bx, by, "B", "Back");
     } else if (g_tt_tab == TT_ORG) {
         int pre = !strcmp(t.tstate, "signup") || !strcmp(t.tstate, "checkin");
@@ -1263,14 +1288,24 @@ static void draw_tourney_screen(void) {
         else if (tt_watching(&t, s)) dl->AddText(f, H * 0.024f, ImVec2(p0.x + W * 0.03f, p1.y - H * 0.06f), green, t.w_on ? "You are watching this set: your game joins the game in progress (or their next one)." : "You are watching this set: your game goes to their next game by itself.");
         float bx2 = p0.x + W * 0.03f, by2 = p1.y - H * 0.04f; hs_button(dl, f, bs, &bx2, by2, "B", "Close");
         if ((s->live || tt_watching(&t, s)) && t.set < 0 && !tb_has(s, t.me)) hs_button(dl, f, bs, &bx2, by2, "Y", tt_watching(&t, s) ? "Stop watching" : "Spectate");      /* (lobby 2.7) */
+        if (tt_can_give(&t, s)) {                       /* (2026-12-16) the organizer: who wins it (the other one: DQ of this set) */
+            char g0[64], g1[64]; snprintf(g0, sizeof g0, "%s wins", tt_ename(&t, s->p[0])); snprintf(g1, sizeof g1, "%s wins", tt_ename(&t, s->p[1]));
+            hs_button(dl, f, bs, &bx2, by2, "L", g0); hs_button(dl, f, bs, &bx2, by2, "R", g1);
+        }
         if (tt_stage_can(&t, s)) hs_button(dl, f, bs, &bx2, by2, "X", t.onst_tid == t.focus && t.onst_set == s->id ? "Take it off the stage" : "Put it on the STAGE (the stream)");      /* (lobby 3.8) */
         if (t.onst_tid == t.focus && t.onst_set == s->id) dl->AddText(f, H * 0.024f, ImVec2(p0.x + W * 0.03f, p1.y - H * 0.12f), IM_COL32(255, 120, 200, 255), "ON THE STAGE: played at the stage's desk, under the big screen.");
     }
     if (g_tt_ask) {
-        const char *q = g_tt_ask == TA_LEAVE_SET ? "Cancel this set?" : g_tt_ask == TA_WITHDRAW ? "Withdraw from the tournament?" : g_tt_ask == TA_START ? "Start the tournament now?" : g_tt_ask == TA_CANCEL ? "Cancel the whole tournament?" :
-                        g_tt_ask == TA_DQ ? "Disqualify this player?" : "Open the check-in?";
+        char sw[96] = "", sw2[160] = "";
+        if (g_tt_ask == TA_SETWIN) for (int i = 0; i < t.nsets; i++) if (t.sets[i].id == g_tt_ask_set) {
+            const NetTourneySet *s = &t.sets[i]; int w = g_tt_ask_arg & 1;
+            snprintf(sw, sizeof sw, "Give this set to %s?", tt_ename(&t, s->p[w]));
+            snprintf(sw2, sizeof sw2, "%s loses it (DQ of this set only)%s", tt_ename(&t, s->p[1 - w]), s->br == 'W' ? ": drops to the losers bracket." : ".");
+        }
+        const char *q = g_tt_ask == TA_SETWIN ? sw : g_tt_ask == TA_LEAVE_SET ? "Cancel this set?" : g_tt_ask == TA_WITHDRAW ? "Withdraw from the tournament?" : g_tt_ask == TA_START ? "Start the tournament now?" : g_tt_ask == TA_CANCEL ? "Cancel the whole tournament?" :
+                        g_tt_ask == TA_DQ ? (!strcmp(t.tstate, "running") ? "Out of the WHOLE tournament?" : "Disqualify this player?") : "Open the check-in?";
         tt_box(dl, f, W, H, q, g_tt_ask == TA_CANCEL || g_tt_ask == TA_DQ ? red : gold);
-        const char *t2 = g_tt_ask == TA_LEAVE_SET ? "Nobody played a game of it: nothing changes in your ranking, and you are free to play again." : g_tt_ask == TA_START && t.is_arena ? "The clock starts now. Players can enter while it runs." : g_tt_ask == TA_START ? "The bracket is made now (seeded by rating): nobody else can sign up." : g_tt_ask == TA_CANCEL ? "Every set ends; the games already played still count for the ratings." :
+        const char *t2 = g_tt_ask == TA_SETWIN ? sw2 : g_tt_ask == TA_LEAVE_SET ? "Nobody played a game of it: nothing changes in your ranking, and you are free to play again." : g_tt_ask == TA_START && t.is_arena ? "The clock starts now. Players can enter while it runs." : g_tt_ask == TA_START ? "The bracket is made now (seeded by rating): nobody else can sign up." : g_tt_ask == TA_CANCEL ? "Every set ends; the games already played still count for the ratings." :
                          g_tt_ask == TA_DQ ? tt_ename(&t, g_tt_ask_arg) : g_tt_ask == TA_WITHDRAW ? "You can sign up again while the sign-ups are open." : "Who does not check in is left out at the start.";
         float ts2 = H * 0.024f; dl->AddText(f, ts2, ImVec2((W - hs_w(f, ts2, t2)) * 0.5f, H * 0.33f + H * 0.1f), white, t2);
         float bx2 = W * 0.36f, by2 = H * 0.67f - H * 0.06f; hs_button(dl, f, H * 0.026f, &bx2, by2, "A", "Yes"); hs_button(dl, f, H * 0.026f, &bx2, by2, "B", "No");

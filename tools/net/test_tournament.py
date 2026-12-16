@@ -713,8 +713,9 @@ class ClockTest(unittest.TestCase):
         self.t_now[0] += 101
         done = t.sweep()
         self.assertTrue(any("DQ" in w for _, w in done), done)
-        self.assertTrue(t.entrants[b]["dq"])
+        self.assertFalse(t.entrants[b]["dq"])          # (the set only: b drops to the losers bracket, still in)
         self.assertEqual(t.view[sid]["winner"], a)
+        self.assertTrue(any(b in v["p"] and t.sets[i]["br"] == "L" for i, v in enumerate(t.view)))
 
     def test_idle_step_resets(self):
         """a step of the player itself starts its 8 min again; a ladder match has no idle DQ"""
@@ -734,7 +735,8 @@ class ClockTest(unittest.TestCase):
         self.assertFalse(t.entrants[a]["dq"] or t.entrants[b]["dq"])
         self.t_now[0] += 100
         t.sweep()
-        self.assertTrue(t.entrants[a]["dq"] != t.entrants[b]["dq"])      # (both idle: only one, the longer idle, is out)
+        self.assertEqual(t.view[sid]["state"], "done")  # (both idle: one loses the set, nobody is out of the tournament)
+        self.assertFalse(t.entrants[a]["dq"] or t.entrants[b]["dq"])
 
     def test_noshow_first_set_longer(self):
         """(2026-12-05, owner) 15 min to show up for a player's first set, 5 for the next ones; the countdown"""
