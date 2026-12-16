@@ -1345,7 +1345,11 @@ CREATE TABLE IF NOT EXISTS tournaments (id INTEGER PRIMARY KEY, name TEXT NOT NU
 """
 
 
-KEEP_SHOWN = 2 * 86400.0          # a finished tournament stays in the games' list this long (its web page for ever)
+KEEP_SHOWN = 2 * 86400.0          # a finished tournament stays with the lobby this long (its web page for ever)
+# (2026-12-16, owner: "se queda mamado el torneo viejo ... cuando termina no se borra") the games' own list shows a finished
+# or cancelled tournament only this long after its end (Store.listed); the lobby keeps it KEEP_SHOWN (the pairings it
+# avoids repeating, the prizes)
+LIST_DONE_FOR = 2 * 3600.0
 
 
 class Store:
@@ -1357,9 +1361,13 @@ class Store:
         self.db.executescript(SCHEMA)
         self.db.commit()
         self.all = {}
-        for tid, data in self.db.execute("SELECT id, data FROM tournaments WHERE state IN ('signup', 'checkin', 'running') OR updated > ?",
-                                         (self.now() - KEEP_SHOWN,)):
-            self.all[tid] = Tournament.from_dict(json.loads(data), now)
+        self.ended = {}                 # id -> when it was first saved finished / cancelled (kept in its row: "ended")
+        for tid, updated, data in self.db.execute("SELECT id, updated, data FROM tournaments WHERE state IN ('signup', 'checkin', 'running') OR updated > ?",
+                                                  (self.now() - KEEP_SHOWN,)):
+            d = json.loads(data)
+            self.all[tid] = Tournament.from_dict(d, now)
+            if self.all[tid].state in ("done", "cancelled"):
+                self.ended[tid] = d.get("ended") or updated
 
     def create(self, name, organizer, rules=None):
         cur = self.db.execute("INSERT INTO tournaments (name, state, created, updated, data) VALUES (?, 'signup', ?, ?, '{}')",
@@ -1370,9 +1378,21 @@ class Store:
         return t
 
     def save(self, t):
+        d = t.to_dict()
+        if t.state in ("done", "cancelled"):
+            d["ended"] = self.ended.setdefault(t.id, self.now())
+        else:
+            self.ended.pop(t.id, None)
         self.db.execute("UPDATE tournaments SET state = ?, updated = ?, data = ? WHERE id = ?",
-                        (t.state, self.now(), json.dumps(t.to_dict()), t.id))
+                        (t.state, self.now(), json.dumps(d), t.id))
         self.db.commit()
+
+    def listed(self, t):
+        """is t in the games' list: not over, or over less than LIST_DONE_FOR ago"""
+        if t.state not in ("done", "cancelled"):
+            return True
+        at = self.ended.get(t.id)
+        return at is None or self.now() - at < LIST_DONE_FOR
 
     def get(self, tid):
         return self.all.get(tid)

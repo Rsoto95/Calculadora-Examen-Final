@@ -362,6 +362,54 @@ class TournamentLobbyTest(unittest.TestCase):
         d = a.doc(tid)
         self.assertIn("K %s 1" % va["me"][1], d.split("\n"), d)
 
+    def test_finished_one_does_not_hide_the_next(self):
+        """(2026-12-16, owner: "se queda mamado el torneo viejo") a player signed up for a tournament, with another one of
+        its own finished after that one was made (a higher id): its own tournament is the one with the sign-ups open, the
+        list has it first, and that is the one looked at by default"""
+        org, a, b = self.fake("Org20"), self.fake("Old1"), self.fake("Old2")
+        _, v = org.view(0, L.T_CREATE, b"Weekly".ljust(32, b"\0") + bytes((3, 3, 3, 2, 3)))
+        weekly = int(v["t"][0][0])
+        a.view(weekly, L.T_SIGNUP)
+        _, v = org.view(0, L.T_CREATE, b"Test Cup".ljust(32, b"\0") + bytes((1, 1, 1, 2, 3)))
+        test = max(int(x[0]) for x in v["t"])
+        self.assertGreater(test, weekly)
+        a.view(test, L.T_SIGNUP)
+        b.view(test, L.T_SIGNUP)
+        org.view(test, L.T_START)
+        self.to_ready(a, b, test)
+        def state():
+            return [x[1] for x in org.view(test)[1]["t"] if x[0] == str(test)]
+        for _ in range(6):                                          # (best of 1, double elimination: every set given to a side)
+            for sid in range(4):
+                org.view(test, L.T_DECIDE, struct.pack(">Hb", sid, 0), wait=0.1)
+            if state() == ["done"]:
+                break
+            self.to_ready(a, b, test)
+        _, v = org.view(test)
+        self.assertEqual([x[1] for x in v["t"] if x[0] == str(test)], ["done"], "".join(self.lines[-10:]))
+        _, v = a.view(0)                                            # (no tournament looked at: the lobby chooses)
+        self.assertEqual(v["mt"][:2], [str(weekly), "signup"], v)
+        self.assertEqual(L.Lobby.t_own([]), None)                  # (the default one looked at is t_own too; a looked at it itself: kept)
+        self.assertEqual([(x[0], x[1]) for x in v["t"]], [(str(weekly), "signup"), (str(test), "done")])
+
+    def test_two_tournaments_at_once(self):
+        """two tournaments running at the same time, with different players: each player has its own set, and the two sets
+        have different stations"""
+        org, a, b, t1 = self.two_players("Org21", "Two1", "Two2", b"Cup A")
+        c, d = self.fake("Two3"), self.fake("Two4")
+        _, v = org.view(0, L.T_CREATE, b"Cup B".ljust(32, b"\0") + bytes((3, 3, 3, 2, 3)))
+        t2 = max(int(x[0]) for x in v["t"])
+        c.view(t2, L.T_SIGNUP)
+        d.view(t2, L.T_SIGNUP)
+        org.view(t2, L.T_START)
+        _, va = a.view(t1)
+        _, vc = c.view(t2)
+        self.assertEqual((va["mt"][:2], vc["mt"][:2]), ([str(t1), "running"], [str(t2), "running"]), "".join(self.lines[-10:]))
+        self.assertIn("stn", va, va)
+        self.assertIn("stn", vc, vc)
+        self.assertEqual(sorted((va["stn"][0], vc["stn"][0])), ["1", "2"])
+        self.assertEqual(sorted((x[0], x[1]) for x in vc["t"]), sorted([(str(t1), "running"), (str(t2), "running")]))
+
     def cut_by_disagreement(self, a, b, tid):
         h, g = self.to_playing(a, b, tid, 51)
         h.result(0x6001, g.ip, 0, (2, 0))

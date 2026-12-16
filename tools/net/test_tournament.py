@@ -51,6 +51,29 @@ def run(t, rnd):
         assert guard < 5000
 
 
+class ListedTest(unittest.TestCase):
+    def test_finished_leaves_the_list(self):
+        """(2026-12-16) a finished or cancelled tournament is in the games' list for 2 hours after its end, kept across a
+        restart of the lobby; the lobby itself keeps it 2 days"""
+        clock = [1000.0]
+        db = sqlite3.connect(":memory:")
+        st = T.Store(db, now=lambda: clock[0])
+        t = st.create("Cup", "org", None)
+        self.assertTrue(st.listed(t))
+        t.state = "done"
+        st.save(t)
+        clock[0] += T.LIST_DONE_FOR - 60
+        st.save(t)                                                  # (saved again later, the prizes: its end does not move)
+        self.assertTrue(st.listed(t))
+        clock[0] += 120
+        self.assertFalse(st.listed(t))
+        st2 = T.Store(db, now=lambda: clock[0])                    # (the lobby restarted)
+        self.assertIn(t.id, st2.all)
+        self.assertFalse(st2.listed(st2.all[t.id]))
+        clock[0] = 1000.0 + T.LIST_DONE_FOR - 30
+        self.assertTrue(st2.listed(st2.all[t.id]))
+
+
 class OwnerRulesTest(unittest.TestCase):
     """(2026-12-05, owner) best of 3, top 8 and the finals best of 5, 3 stocks, rated, only the game's 8 legal stages"""
     GAME_STAGES = {"battle_field", "end", "animal_village", "battle_field_s", "poke_stadium2", "poke_kalos", "animal_city", "trail_castle"}

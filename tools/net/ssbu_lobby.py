@@ -258,7 +258,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.13"
+LOBBY_VERSION = "3.14"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -1639,6 +1639,16 @@ class TourneyMixin:
                     lines.append("AM %d %d %d %d %d" % (ea, eb, t.find(m["winner"]), m["score"][0], m["score"][1]))
         return t_bytes("\n".join(lines) + "\n")
 
+    @staticmethod
+    def t_own(mine):
+        """the player's own tournament among the ones it is in (by id): the one running, else in check-in, else with its
+        sign-ups open (the next to start), else the last one finished"""
+        for st in ("running", "checkin", "signup"):
+            t = next((t for t in mine if t.state == st), None)
+            if t is not None:
+                return t
+        return next((t for t in reversed(mine) if t.state == "done"), None)
+
     def t_state(self, c):
         """the player's own view (TOURNEY_STATE text): the list, the tournament it looks at, its set and what it must do"""
         pid = self.t_pid(c)
@@ -1654,11 +1664,15 @@ class TourneyMixin:
                     out.append("wn %d %d %d %d" % wn)
         if c.t_err and time.monotonic() - c.t_err_at < T_ERR_FOR:     # (an error is shown a few seconds, then it is gone)
             out.append("err %s" % c.t_err)
-        ts = [t for t in self.t_list(c.part) if not t.is_ladder()]
+        # (2026-12-16, owner: "se queda mamado el torneo viejo ... deberia de poder gestionar varios torneos a la vez") a
+        # finished tournament is listed 2 hours (tournament.py LIST_DONE_FOR), after the ones going on; and the player's
+        # own tournament is one going on before a finished one (t_own): the finished test tournament (id 12) was shown
+        # as the owner's in place of the Weekly (id 10) he was signed up for
+        ts = [t for t in self.t_list(c.part) if not t.is_ladder() and self.tourneys.listed(t)]
         mine = [t for t in ts if pid and t.find(pid) >= 0]
         focus = self.tourneys.get(c.t_focus) if self.tourneys is not None and c.t_focus else None
         if focus not in ts:
-            focus = mine[-1] if mine else None
+            focus = self.t_own(mine)
         # (2026-12-13, owner: "cuando acepto una Money match me manda a la match de el torneo y no puedo jugar") the game
         # shows its set and sends its strikes / ready only for the tournament looked at (net_relay.c: own_id != focus hides
         # "me"), and a ladder-kind set (Ranked queue, moneymatch) is in no list: the focus stayed on the last tournament
@@ -1666,8 +1680,10 @@ class TourneyMixin:
         lm = self.lq_ladder_match(c) if self.tourneys is not None else None
         if lm is not None:
             focus = lm
-        shown = (mine + [t for t in reversed(ts) if t not in mine])[:T_LIST]
-        for t in sorted(shown, key=lambda t: t.id):
+        over = ("done", "cancelled")
+        shown = ([t for t in mine if t.state not in over] + [t for t in reversed(ts) if t not in mine and t.state not in over]
+                 + [t for t in reversed(ts) if t.state in over])[:T_LIST]
+        for t in sorted(shown, key=lambda t: (t.state in over, t.id)):      # (the ones going on first)
             out.append("t %d %s %d %d %d %s" % (t.id, t.state, len(t.entrants), 1 if pid and t.find(pid) >= 0 else 0,
                                                  1 if pid == t.organizer else 0, t.name))
         # (2026-12-12) "ar <id> <seconds left (-1 not started)> <end, epoch s> <me: 0 not in it, 1 in, 2 paused> <my points>
@@ -1701,8 +1717,7 @@ class TourneyMixin:
                     out.append("rv %d %d %d %s vs %s: %s" % (t.id, sid, inrev, t.side_name(sid, 0), t.side_name(sid, 1), text))
         # (2026-11-02) the player's own tournament (its set, check-in, place), whatever tournament the list shows:
         # "mt <id> <state> <checked in 0/1> <name>" then the "me" lines of it
-        own = self.lq_ladder_match(c) or next((t for t in mine if t.state == "running"), None) or next((t for t in mine if t.state == "checkin"), None) \
-            or next((t for t in reversed(mine) if t.state == "done"), None) or next((t for t in mine if t.state == "signup"), None)
+        own = self.lq_ladder_match(c) or self.t_own(mine)
         # (2026-11-03) the ladder: "lq <in the queue 0/1> <seconds waited> <players waiting> <rating> <wins> <losses> <place>",
         # "lk" (the own tournament is a ladder match), "lr <match id> <won 0/1> <mine> <theirs> <rating before> <after> <opponent>"
         if self.ladder is not None and pid:
