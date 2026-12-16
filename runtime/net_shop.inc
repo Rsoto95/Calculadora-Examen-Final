@@ -655,3 +655,14 @@ void net_skin_failed(uint32_t id) {
     sk_rmtree(d);
     net_shop_op(NET_SH_REPORT, id, "no cargo");
 }
+/* (2026-12-16, lobby 3.12) the page of the room's YouTube TV (tools/net/tv.py /tv/p/<key>), on the same web base */
+int net_tv_url(const char *key, const char *mine, char *out, int n) {
+    char host[256]; int port, secure;
+    if (!key || !key[0] || !net_online()) return 0;
+    for (const char *k = key; *k; k++) if (!((*k >= '0' && *k <= '9') || (*k >= 'a' && *k <= 'f'))) return 0;
+    sk_web(host, sizeof host, &port, &secure);
+    if (!host[0]) return 0;
+    if (mine) for (const char *k = mine; *k; k++) if (!((*k >= '0' && *k <= '9') || (*k >= 'a' && *k <= 'f'))) { mine = NULL; break; }
+    snprintf(out, (size_t)n, "%s://%s:%d/tv/p/%s%s%s", secure ? "https" : "http", host, port, key, mine && mine[0] ? "/" : "", mine && mine[0] ? mine : "");
+    return 1;
+}

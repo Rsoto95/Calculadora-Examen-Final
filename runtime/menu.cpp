@@ -3243,6 +3243,9 @@ static int g_hm_full;                                   /* (2026-12-14) the map 
 static int g_lr_open;
 static int g_tv_open;                                   /* (2026-12-15) the stream on the whole screen (tv_screen.inc) */
 static int g_jk_open;                                   /* (2026-12-15) the jukebox (juke_screen.inc) */
+static int g_yt_open;                                   /* (2026-12-16) seated at the YouTube TV (yt_screen.inc) */
+static int yt_keys(uint64_t down);
+static void yt_close(const char *why);
 static int g_cl_open;                                   /* (2026-12-15) the Coliseo's screen (coli_screen.inc) */
 static int jk_keys(uint64_t down);                      /* (juke_screen.inc) */
 static int ac_tick(const NetHall *h, uint64_t b, uint64_t down);      /* (2026-12-15) arcade_screen.inc */
@@ -3326,6 +3329,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         }
     }
     if (!g_hall_open && g_jk_open && g_ct_on && g_ct_mode) ct_stop("the room's screen closed (the Rocola's search)");
+    if (!g_hall_open && g_yt_open) yt_close("the room's screen closed");      /* (2026-12-16) the TV: stood up, its browser window closed */
     if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_jk_open = 0; g_cl_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
@@ -3335,6 +3339,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     if (InterlockedExchange(&g_chat_fail, 0)) hs_toast("Typing is not possible here: use the quick messages (right stick)", IM_COL32(255, 120, 90, 255));
     if (g_ct_on) {                                       /* typing: the controller's B cancels; nothing else until it ends */
         if (h.from) ct_stop("a challenge came");
+        else if (g_ct_mode && g_yt_open) { yt_keys(down); return; }      /* (2026-12-16) the TV's search: its own, as the Rocola's */
         else if (g_ct_mode && g_jk_open) { jk_keys(down); return; }      /* (2026-12-15, owner: "no podes teclear ahi ... las teclas te salen en el chat") the Rocola's search: its own */
         else { if (down & BIT(B_B)) ct_stop("B"); return; }
     }
@@ -3816,6 +3821,7 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 #include "hall_map.inc"
 #include "tv_screen.inc"                               /* (2026-12-15) the stage's giant screen and the stream on the whole screen */
 #include "juke_screen.inc"                             /* (2026-12-15) the Ranked Room's jukebox */
+#include "yt_screen.inc"                               /* (2026-12-16) the Ranked Room's YouTube TV */
 #include "coli_screen.inc"                             /* (2026-12-15) Smash Town's Coliseo: one big moneymatch at a time */
 #include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
 static void draw_hall_screen(void) {
@@ -3834,6 +3840,7 @@ static void draw_hall_screen(void) {
     hs_background(dl, W, H);
     hs_events(&h);
     jk_frame(&h);                                        /* (2026-12-15) the jukebox: the song of now (juke.c) */
+    yt_frame(&h);                                        /* (2026-12-16) the YouTube TV: the lobby's state, the browser window */
     cl_frame(&h);                                        /* (2026-12-15) the Coliseo: the lobby's state */
     char t[160], cut[160];
     /* the header: a dark band, the red title tab (Smash's), the room's code and counts on the right */
@@ -4528,6 +4535,7 @@ static void draw_hall_screen(void) {
     lr_draw(dl, f, F, W, H, h);                          /* (2026-12-15) the Ranking screen, over everything */
     tv_draw(dl, f, F, W, H);                             /* (2026-12-15) the stream on the whole screen */
     jk_draw(dl, f, F, W, H);                             /* (2026-12-15) the jukebox */
+    yt_draw(dl, f, F, W, H);                             /* (2026-12-16) the YouTube TV */
     if (!h.from) cl_draw(dl, f, F, W, H);                /* (2026-12-15) the Coliseo's screen */
     hs_toast_draw(dl, f, W, H);
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
@@ -5805,6 +5813,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     if (!g_open) InterlockedExchange(&g_text_want, 0);      /* the window thread turns SDL's text input off (g_ct_on keeps it on) */
 #endif
     NetLadder score_ld;
+    yt_guard();                                         /* (2026-12-16) the TV's browser window never outlives its screen */
     jk_spec_frame(); MFS("juke_spec");                  /* (2026-12-15) a spectator hears the Rocola (before the overlay's frame is skipped) */
 #ifdef _WIN32
     /* (2026-12-06, Chino) the full-screen pages draw by themselves: the Tournament screen was skipped here (a black screen) for

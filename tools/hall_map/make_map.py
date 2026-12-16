@@ -11,7 +11,7 @@ Run this once to make the first map; after that the map can be changed in Tiled 
 without touching code. Layers: floor (under everything), below (furniture under the players), above (what hides a player
 standing behind it: the top of tall things), solid (any tile = nobody walks there; its own red tile). Objects ("spots"):
 station (number; its TV, where the station's number and state are drawn), seat (station, side 1 / 2), bench (station:
-the station's line and watchers), place (name: shop, ranking, tourney, replays, mirror), entry (where a player comes in).
+the station's line and watchers), place (name: shop, ranking, tourney, replays, youtube, mirror), entry (where a player comes in).
 
     python tools/hall_map/make_map.py            -> tools/hall_map/hall_map.tmj (+ hall_map_solid.png)
 """
@@ -203,7 +203,8 @@ def ranked_room():
     obj("place", 45.2, 12.6, name="tourney")             # (A here, or walking into the doorway: the Tournament Room)
     obj("door", W - 1, 11, to=1, w=1, h=3, dir=2)        # (the doorway; arriving through it: walking left, into the room)
 
-    # ---- the replays (bottom left): big screens on a black stand, two long black sofas facing them, on a grey rug
+    # ---- the YouTube TV (bottom left; until 2026-12-16 the replays): big screens on a black stand, two long black sofas
+    # facing them, on a grey rug. A here: sit down and watch (yt_screen.inc)
     rug(2, 22, 15, 29, 12, 16)
     desk(4, 23, 6)
     for k in (0, 2, 4):
@@ -211,7 +212,12 @@ def ranked_room():
     for y in (25.4, 27.6):
         for i, k in enumerate((4, 5, 5, 5, 5, 6)):
             prop("basement", k, 4 + i, y, dark=1, flip=1, solid=(4 + i, int(y) + 1, 4 + i, int(y) + 1))
-    obj("place", 7.0, 25.0, name="replays")
+    obj("place", 7.0, 25.0, name="youtube")
+    # (2026-12-16, owner: "los replays que vayan en otro lado asi como un monitor mas pequeno") the replays: one screen on a
+    # small desk of its own, right of the TV's sofas
+    desk(12, 23, 2)
+    prop("basement", 164, 12, 21.7, hi=12, screen=1, z=100)
+    obj("place", 13.0, 25.0, name="replays")
 
     # ---- the arcade corner (bottom right), the mirror by the door, plants
     rug(36, 19, 46, 29, 8, 16)

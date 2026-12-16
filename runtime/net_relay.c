@@ -2907,6 +2907,86 @@ static void juke_state_rx(const uint8_t *p, int n) {   /* version, flags, votes,
     g_juke = j; g_juke_at = ms_now();
     ReleaseSRWLockExclusive(&g_juke_lock);
 }
+/* ---- (2026-12-16, lobby 3.12) the Ranked Room's YouTube TV: TV (op, arg, video id, length, title) to the lobby; TV_STATE
+ * (text lines) from it (tools/net/tv.py): the room's state, or the results of this game's search ("sr" first) */
+#define T_TV 64
+#define T_TV_STATE 65
+static SRWLOCK g_tv_lock = SRWLOCK_INIT;
+static NetTv g_tvs; static uint64_t g_tvs_at;
+static NetTvFound g_tvf;
+void net_tv_op(int op, int arg, const char *vid, uint32_t secs, const char *title) {
+    if (!net_online() || !g_joined) return;
+    uint8_t p[4 + 8 + 1 + 4 + 12 + 4 + 60]; memset(p, 0, sizeof p);
+    hdr(p, T_TV); s64(p + 4, g_cookie); p[12] = (uint8_t)op; s32(p + 13, (uint32_t)arg);
+    if (vid) strncpy((char *)p + 17, vid, 11);
+    s32(p + 29, secs);
+    if (title) strncpy((char *)p + 33, title, 59);
+    tx(p, sizeof p, &g_lobby);
+    if (op != NET_TV_LOOK) say("tv: to the lobby: op %d, arg %d, %s (%s)", op, arg, vid ? vid : "", title ? title : "");
+}
+int net_tv_state(NetTv *out) {
+    AcquireSRWLockShared(&g_tv_lock);
+    int ok = g_tvs_at && ms_now() - g_tvs_at < 15000;
+    if (ok) *out = g_tvs;
+    ReleaseSRWLockShared(&g_tv_lock);
+    return ok;
+}
+int net_tv_found(NetTvFound *out) {
+    AcquireSRWLockShared(&g_tv_lock);
+    *out = g_tvf;
+    ReleaseSRWLockShared(&g_tv_lock);
+    return out->n;
+}
+static void tv_field(char *out, size_t n, char **at) {  /* the next tab-separated field of a line */
+    char *t = *at ? strchr(*at, '\t') : NULL;
+    if (t) *t = 0;
+    snprintf(out, n, "%s", *at ? *at : "");
+    *at = t ? t + 1 : NULL;
+}
+static void tv_row(NetTvRow *r, char *line, int with_secs) {      /* <video id>[\t<length s>]\t<who>\t<title> */
+    char num[16], *at = line;
+    tv_field(r->vid, sizeof r->vid, &at);
+    if (with_secs) { tv_field(num, sizeof num, &at); r->s = (uint32_t)strtoul(num, NULL, 10); }
+    tv_field(r->who, sizeof r->who, &at); tv_field(r->title, sizeof r->title, &at);
+}
+static void tv_state_rx(const uint8_t *p, int n) {     /* (client thread) */
+    static char text[1300];
+    if (n <= 0) return;
+    if (n > (int)sizeof text - 1) n = (int)sizeof text - 1;
+    memcpy(text, p, (size_t)n); text[n] = 0;
+    if (!strncmp(text, "sr ", 3)) {                     /* this game's search came back */
+        NetTvFound f; memset(&f, 0, sizeof f);
+        for (char *line = text; line && *line; ) {
+            char *e = strchr(line, '\n'); if (e) *e = 0;
+            int used = 0;
+            if (sscanf(line, "sr %d %n", &f.n, &used) >= 1 && used > 0) snprintf(f.text, sizeof f.text, "%s", line + used);
+            else if (!strncmp(line, "r ", 2) && f.nrows < (int)(sizeof f.rows / sizeof f.rows[0])) tv_row(&f.rows[f.nrows++], line + 2, 1);
+            line = e ? e + 1 : NULL;
+        }
+        AcquireSRWLockExclusive(&g_tv_lock); g_tvf = f; ReleaseSRWLockExclusive(&g_tv_lock);
+        say("tv: %d results for \"%s\"", f.nrows, f.text);
+        return;
+    }
+    NetTv t; memset(&t, 0, sizeof t);
+    for (char *line = text; line && *line; ) {
+        char *e = strchr(line, '\n'); if (e) *e = 0;
+        int a[10] = {0}, used = 0; unsigned el = 0, len = 0;
+        if (sscanf(line, "st %d %d %u %u %d %d %d %d %d %d %15s %15s", &a[0], &a[1], &el, &len, &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], t.key, t.mine) >= 11) {
+            t.playing = a[0]; t.paused = a[1]; t.elapsed_ms = el; t.len_ms = len; t.seated = a[2]; t.votes = a[3]; t.need = a[4];
+            t.voted = a[5] & 1; t.admin = (a[5] >> 1) & 1; t.mine_now = (a[5] >> 2) & 1; t.seated_me = (a[5] >> 3) & 1; t.my_place = a[6]; t.qlen = a[7];
+        }
+        else if (!strncmp(line, "now ", 4)) tv_row(&t.now, line + 4, 0);
+        else if (!strncmp(line, "q ", 2) && t.nrows < (int)(sizeof t.rows / sizeof t.rows[0])) tv_row(&t.rows[t.nrows++], line + 2, 1);
+        else if (!strncmp(line, "w ", 2)) { char *q = line + 2; while (*q && t.nseats < (int)(sizeof t.seats / sizeof t.seats[0])) { char *end; unsigned long ip = strtoul(q, &end, 16); if (end == q) break; t.seats[t.nseats++] = (uint32_t)ip; q = end; } }
+        else if (sscanf(line, "ms %d %n", &a[0], &used) >= 1 && used > 0) { t.msg_n = a[0]; snprintf(t.msg, sizeof t.msg, "%s", line + used); }
+        line = e ? e + 1 : NULL;
+    }
+    if (!t.key[0]) return;
+    t.rx_s = juke_now_s();
+    AcquireSRWLockExclusive(&g_tv_lock);
+    g_tvs = t; g_tvs_at = ms_now();
+    ReleaseSRWLockExclusive(&g_tv_lock);
+}
 /* ---- (2026-12-15, lobby 3.10) the Coliseo of Smash Town: COLI (op, ft, arg, coins) to the lobby; COLI_STATE (text lines)
  * from it, to every game on the lobby. A new countdown (the notice number changed) is announced to this player with a
  * pop-up: at once, or when its fight is over (owner: "a los que estan en partida le cae cuando salga de partida"). */
@@ -4529,6 +4609,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_JUKE_STATE:                              /* (lobby 3.9) the jukebox */
             if (g_joined) juke_state_rx(buf + 4, n - 4);
+            break;
+        case T_TV_STATE:                                /* (lobby 3.12) the YouTube TV */
+            if (g_joined) tv_state_rx(buf + 4, n - 4);
             break;
         case T_COLI_STATE:                              /* (lobby 3.10) the Coliseo */
             if (g_joined) coli_state_rx(buf + 4, n - 4);

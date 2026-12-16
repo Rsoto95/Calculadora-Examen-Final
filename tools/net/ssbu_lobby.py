@@ -232,6 +232,12 @@ try:                         # (2026-12-15) juke.py, the same way: the Ranked Ro
     _spec.loader.exec_module(juke_mod)
 except (ImportError, OSError):
     juke_mod = None
+try:                         # (2026-12-16) tv.py, the same way: the Ranked Room's YouTube TV
+    _spec = importlib.util.spec_from_file_location("tv", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tv.py"))
+    tv_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(tv_mod)
+except (ImportError, OSError):
+    tv_mod = None
 try:                         # (2026-12-15) coliseo.py, the same way: the Coliseo of Smash Town
     _spec = importlib.util.spec_from_file_location("coliseo", os.path.join(os.path.dirname(os.path.abspath(__file__)), "coliseo.py"))
     coliseo_mod = importlib.util.module_from_spec(_spec)
@@ -252,7 +258,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.11"
+LOBBY_VERSION = "3.12"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -334,6 +340,12 @@ JUKE, JUKE_STATE = 60, 61
 # o si no pierde el set"). The walkers' look byte (HALL_POS) has a second room bit: 0x40 (0x08 | 0x40: 0 Ranked Room,
 # 0x08 Tournament Room, 0x40 Smash Town, 0x48 the Coliseo).
 COLI, COLI_STATE = 62, 63
+# 3.12 (2026-12-16, owner: "el tele que dice replays ... un tele para ver youtube ... que si se pausa se pause para todos"):
+# the Ranked Room's YouTube TV. TV game -> lobby and TV_STATE lobby -> the room's games with the map: see tv.py. The video
+# comes from YouTube's own player in each game's browser window (the page GET /tv/p/<key>, its clock GET /tv/s/<key>).
+# Also 3.12 (owner: "un boton ... para escuchar las canciones de la rocola mientras estas jugando en pelea"): JUKE op 6 /
+# 7: this game hears the Rocola in its fights (on / off), so a song does not wait while such a player fights.
+TV, TV_STATE = 64, 65
 COLI_GONE_FOR = float(os.environ.get("SSBU_COLI_GONE_FOR", "480"))
 COLI_WAIT_FOR = float(os.environ.get("SSBU_COLI_WAIT_FOR", "480"))     # s after the countdown a fighter away / in a fight is waited for
 COLI_EVERY, COLI_LAST_FOR = 5.0, 120.0
@@ -542,6 +554,7 @@ class Client:
         self.walk = None          # 3.6: its walker on the Ranked Room's map (x, y, look, avatar, code), None = not on it
         self.walk_at = 0.0        # 3.6: when its last HALL_POS was taken
         self.walk_ok = False      # 3.6: its game sent HALL_POS (it has the map)
+        self.juke_fight = False   # 3.12: it hears the Rocola in its fights (JUKE op 6 / 7)
         self.walk_view = False    # 3.6: ... and shows the map now (its last look was not 0xFF): it is sent HALL_WALK
         self.hall_chara = 0       # 2.8: its fighter in the hall (CRC-32 of "ui_chara_<name>", HALL op 1's argument; 0 none)
         self.hall_back = True     # 2.3: its game is back in the hall after its last match (HALL op 14); the station's next match waits for it
@@ -615,6 +628,7 @@ class Hall:
         self.walk_dirty = set()   # 3.6: members whose walker changed since the last HALL_WALK
         self.arc = {}             # 3.8: machine -> {"state", "p1", "p2", "hash", "title", "file", "session"} (a free machine is absent)
         self.juke = None          # 3.9: its jukebox (juke.Juke), made when someone with the map is in it
+        self.tv = None            # 3.12: its YouTube TV (tv.Tv), made when someone uses it
         self.arc_at = 0.0
         self.walk_full_at = 0.0
 
@@ -2428,6 +2442,7 @@ class Lobby(TourneyMixin):
         self.media_dir = ""           # (2026-12-08) pictures the game fetches at launch (main: --media-dir)
         self.juke_lib = None          # 3.9: the jukebox's club songs (juke.Library; main: --juke-dir)
         self.juke_games = juke_mod.load_game_songs() if juke_mod is not None else {}
+        self.tv_search = tv_mod.Searcher(log=self.say) if tv_mod is not None else None      # 3.12: the YouTube TV's searches
         self.icons_dir = ""           # (2026-11-03) the tournament pages' fighter icons (main: --icons-dir)
         self.tourney_admins = {x.lower() for x in tourney_admins} if tourney_admins else None   # (None: any account may organize)
         self.tourney_admin_ids = set()                # (2026-12-05) their account ids: resolve_tadmins
@@ -2700,6 +2715,8 @@ class Lobby(TourneyMixin):
             self.on_arc(c, p, now)                      # 3.8
         elif kind == JUKE and self.halls_on and len(p) >= 82 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_juke(c, p, now)                     # 3.9
+        elif kind == TV and self.halls_on and len(p) >= 93 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_tv(c, p, now)                       # 3.12
         elif kind == COLI and len(p) >= 20 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_coli(c, p, now)                     # 3.10
         elif kind == ARC_IN and self.halls_on and 16 <= len(p) <= 12 + 96 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
@@ -3342,6 +3359,7 @@ class Lobby(TourneyMixin):
                 self.close_room(r, "no advertisement for %d s" % ROOM_TIMEOUT)
         self.t_sweep(now)
         self.coli_sweep(now)                             # 3.10
+        self.tv_results()                                # 3.12
         self.lq_sweep(now)
         self.hall_sweep(now)
         if self.ladder is not None:                  # (2026-12-01) games whose second report never came: left, or disputed
@@ -4023,6 +4041,9 @@ class Lobby(TourneyMixin):
                 x.hall_to = None
         c.hall_to = None
         h.members.remove(c)
+        c.juke_fight = False
+        if h.tv is not None:                            # 3.12: off the TV's seats and queue
+            h.tv.drop_member(c, now)
         h.walk_dirty.discard(c)                         # 3.6: the games draw members only: it is gone from their maps
         c.walk, c.walk_ok, c.walk_view = None, False, False
         c.hall = None
@@ -4197,7 +4218,8 @@ class Lobby(TourneyMixin):
     def juke_present(self, h):
         """the members who hear it: not playing a match, not in the Tournament Room"""
         playing = {x for st in h.stations.values() if st.playing for x in st.players}
-        return [x for x in h.members if x.walk_ok and x not in playing and not (x.walk is not None and x.walk[2] & 0x48)]      # (3.10: nor in Smash Town / the Coliseo)
+        return [x for x in h.members if x.walk_ok and (x not in playing or x.juke_fight)      # (3.12: or it hears the Rocola in its fights)
+                and not (x.walk is not None and x.walk[2] & 0x48)]      # (3.10: nor in Smash Town / the Coliseo)
 
     def juke_admin(self, c):
         return c.ladder_id is not None and self.tourney_admins is not None and self.is_tadmin(c.ladder_id)
@@ -4209,6 +4231,11 @@ class Lobby(TourneyMixin):
         j = self.juke_of(h)
         op, kind, sid = struct.unpack_from(">BBQ", p, 12)
         title = p[22:82].split(b"\0")[0].decode("utf-8", "replace")
+        if op in (6, 7):                                # 3.12: the Rocola in this game's fights, on / off
+            if c.juke_fight != (op == 6):
+                c.juke_fight = op == 6
+                self.say("hall %s: jukebox: %s hears it in fights: %s" % (h.code, c.name, "on" if c.juke_fight else "off"))
+            return
         present = self.juke_present(h)
         if op == 1:
             why = j.queue_song(c, shown_name(c), kind, sid, title, now)
@@ -4279,6 +4306,89 @@ class Lobby(TourneyMixin):
                 j.drop_member(r["who"])
         if j.tick(present, now):
             self.juke_send(h, now)
+
+    # ---- 3.12 (2026-12-16): the Ranked Room's YouTube TV (tv.py)
+    def tv_members(self, h):
+        """the members who may sit at the TV: with the map, not playing a match, in the Ranked Room itself"""
+        playing = {x for st in h.stations.values() if st.playing for x in st.players}
+        return {x for x in h.members if x.walk_ok and x not in playing and not (x.walk is not None and x.walk[2] & 0x48)}
+
+    def on_tv(self, c, p, now):
+        h = c.hall
+        if h is None or tv_mod is None:
+            return
+        op, arg, vid, secs, title = tv_mod.unpack(p[12:])
+        if h.tv is None:
+            if op in (2, 3, 5, 6, 8):                   # (nothing to do on a TV nobody used yet)
+                return
+            h.tv = tv_mod.Tv()
+        t = h.tv
+        admin = self.juke_admin(c)
+        if op == 1:
+            why = t.queue_video(c, shown_name(c), vid, secs, title, now)
+            if why:
+                t.tell(c, {"too fast": "Wait a moment before another video", "that is not a YouTube video": "That is not a YouTube video or link"}.get(why, why))
+            self.say("hall %s: tv: %s asks for %s%s" % (h.code, c.name, vid or title[:40], " (%s)" % why if why else ""))
+        elif op == 2:
+            if t.unqueue(c):
+                self.say("hall %s: tv: %s took its video out of the queue" % (h.code, c.name))
+        elif op == 3:
+            r = t.vote(c, admin, now)
+            if r:
+                self.say("hall %s: tv: %s %s" % (h.code, c.name, "skipped the video" if r == "skipped" else "votes to skip"))
+        elif op == 5:
+            if t.pause(c, admin, arg != 0, now):
+                self.say("hall %s: tv: %s %s" % (h.code, c.name, "paused the video" if arg else "lets the video go on"))
+        elif op == 6:
+            t.move(c, admin, arg, now)
+        elif op == 7:
+            if c in self.tv_members(h):
+                t.sit(c, now)
+        elif op == 8:
+            t.stand(c, now)
+        elif op == 10:                                  # (its own volume: only its page is told)
+            t.set_vol(self.tv_mine(c, t), arg)
+            return
+        elif op == 9 and self.tv_search is not None:
+            why = self.tv_search.ask(c, title, now)
+            if why:
+                t.tell(c, {"too fast": "Wait a moment before another search", "type at least 2 letters": "Type at least 2 letters"}.get(why, why))
+            else:
+                self.say("hall %s: tv: %s searches \"%s\"" % (h.code, c.name, title[:50]))
+        if op != 4:
+            t.dirty = True
+        self.tv_send(h, now, only=None if op != 4 else c)
+
+    def tv_mine(self, c, t):
+        """this game's own word on the room's TV (its page's address ends with it)"""
+        return hashlib.sha256(("%s:%d" % (t.key, c.cookie)).encode()).hexdigest()[:10]
+
+    def tv_send(self, h, now, only=None):
+        t = h.tv
+        if t is None:
+            return
+        for x in ([only] if only is not None else h.members):
+            if x.walk_ok:
+                self.send(hdr(TV_STATE) + t.state_for(x, self.juke_admin(x), now, self.tv_mine(x, t)), x.at)
+
+    def tv_sweep(self, h, now):
+        t = h.tv
+        if t is None or tv_mod is None:
+            return
+        for r in list(t.queue):                         # (a player who left the room: its video goes too)
+            if r["who"] not in h.members:
+                t.drop_member(r["who"], now)
+        if t.tick(self.tv_members(h), now):
+            self.tv_send(h, now)
+
+    def tv_results(self):
+        """the searches that came back: each to the game that asked, when it is still here"""
+        if self.tv_search is None:
+            return
+        for who, n, text, rows in self.tv_search.done():
+            if who.hall is not None and who.walk_ok:
+                self.send(hdr(TV_STATE) + tv_mod.results_text(n, text, rows), who.at)
+                self.say("hall %s: tv: %d results for %s's \"%s\"" % (who.hall.code, len(rows), who.name, text[:50]))
 
     def on_arc_in(self, c, p):
         h = c.hall
@@ -4613,6 +4723,7 @@ class Lobby(TourneyMixin):
             if h.members and (gone or now - h.arc_at > ARC_EVERY):
                 self.arc_send(h, now)
             self.juke_sweep(h, now)                      # 3.9
+            self.tv_sweep(h, now)                        # 3.12
             if h.members and (h.roster_dirty or now - h.roster_at > 10.0) and now - h.roster_at >= 1.0:
                 self.hall_roster_send(h, now)            # 2.5: the whole hall with ranks (changes at most once a second; every 10 s anyway)
             for st in list(h.stations.values()):       # 2.5: both ready for HALL_GO_AFTER s: the games are told, the pair is made
@@ -6658,6 +6769,10 @@ def start_status_server(lobby, bind, port, started):
                         return 404, b"not here (yet)", "text/plain"
             if path == "/shop.json" and getattr(lobby, "shop", None) is not None:
                 return 200, json.dumps(shop_week_json(lobby.shop_dir, ld.path)).encode(), "application/json"
+            if path.startswith("/tv/") and tv_mod is not None:          # 3.12: the YouTube TV's page and its clock
+                got = tv_mod.web(path)
+                if got is not None:
+                    return got
             if path == "/juke.tsv" and lobby.juke_lib is not None:      # 3.9: the jukebox's club songs
                 return 200, lobby.juke_lib.tsv(), "text/plain; charset=utf-8"
             if path.startswith("/juke/") and path.endswith(".mp3") and lobby.juke_lib is not None and path[6:-4].isdigit():
