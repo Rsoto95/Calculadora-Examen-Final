@@ -509,7 +509,7 @@ static void jk_fight_toggle(void) {                     /* (2026-12-16) "Rocola 
 static int jk_keys(uint64_t down) {                     /* its keys while open (1 = taken) */
     if (!g_jk_open) {
         int jb = 0; for (int i = 0; i < 20; i++) if (nnpad_kb_vk(i) == 'J') jb = 1;
-        if (!jb && !g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_J, false) && !(g_hm_view == 1 && g_hm_room != 0)) { jk_open("J"); return 1; }
+        if (!jb && !hs_covered() && !g_menu_kb_typing() && ImGui::IsKeyPressed(ImGuiKey_J, false) && !(g_hm_view == 1 && g_hm_room != 0)) { jk_open("J"); return 1; }
         return 0;
     }
     if (g_jk_searching && g_ct_on && g_ct_mode && ImGui::GetTime() < g_jk_clear_until) { AcquireSRWLockExclusive(&g_ct_lock); if (g_ct_len == 1 && (g_ct_buf[0] == L'x' || g_ct_buf[0] == L'X')) { g_ct_len = 0; g_ct_buf[0] = 0; } ReleaseSRWLockExclusive(&g_ct_lock); }

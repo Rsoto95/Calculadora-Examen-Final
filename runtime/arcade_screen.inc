@@ -100,7 +100,7 @@ static int ac_tick(const NetHall *h, uint64_t b, uint64_t down) {
     ArcStatus st; arc_status(&st);
     if (arc_running() || st.on || st.ended) {
         /* playing: everything to the game; hold - (1 s), Home or Esc leaves */
-        int esc = ImGui::GetCurrentContext() && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        int esc = ImGui::GetCurrentContext() && !hs_covered() && ImGui::IsKeyPressed(ImGuiKey_Escape, false);      /* (2026-12-16: F1 over the rooms: Esc is F1's) */
         if (b & BIT(B_MINUS)) { if (g_ac_minus_t0 == 0) g_ac_minus_t0 = ImGui::GetTime(); } else g_ac_minus_t0 = 0;
         /* (2026-12-16, owner: "no me puedo salir del emulador") a GameCube controller has no - and no Home: Z + Start held 1 s (ZR + +) */
         static double zs_t0;

@@ -168,6 +168,12 @@ static void yw_place_(void) {
             return;
         }
     }
+    {   /* (2026-12-16) F1 over the rooms: the video's window would cover F1 (it is over the game's window): hidden until
+         * F1 closes; the player stays seated and the video goes on */
+        static int hid;
+        if (hs_covered()) { if (!hid) { hid = 1; ShowWindow(g_yw_hwnd, SW_HIDE); printf("menu: tv: the browser window hidden (F1 is open)%c", 10); fflush(stdout); } return; }
+        if (hid) { hid = 0; ShowWindow(g_yw_hwnd, SW_SHOWNOACTIVATE); printf("menu: tv: the browser window shown again (F1 closed)%c", 10); fflush(stdout); }
+    }
     if (!g_yw_styled) {                                 /* its frame off, no taskbar button, never the active window; the game's window owns it */
         LONG_PTR st = GetWindowLongPtrW(g_yw_hwnd, GWL_STYLE), ex = GetWindowLongPtrW(g_yw_hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(g_yw_hwnd, GWL_STYLE, (st & ~(LONG_PTR)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) | WS_POPUP);
