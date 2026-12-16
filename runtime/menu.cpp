@@ -132,6 +132,21 @@ extern "C" int menu_hall_screen_open(void) { return g_enabled > 0 && g_hall_open
  * F1 opens OVER the rooms' screen: the screen stays open (the player stays seated, heard and seen), drawn behind F1's
  * window, and takes no button, key or click until F1 closes. */
 static int hs_covered(void) { return g_open && g_hall_open; }
+/* (2026-12-16, owner: "si quiero lo mismo" for the Tournament and Replays screens) a screen under F1 is drawn with the
+ * mouse taken away (its place, its buttons, its wheel are F1's): mouse_off before its drawing, mouse_back after. */
+struct MouseOff { ImVec2 mp; float wh, whh; bool dn[5], ck[5], rl[5], dc[5]; };
+static void mouse_off(MouseOff *m) {
+    ImGuiIO &io = ImGui::GetIO();
+    m->mp = io.MousePos; m->wh = io.MouseWheel; m->whh = io.MouseWheelH;
+    for (int i = 0; i < 5; i++) { m->dn[i] = io.MouseDown[i]; m->ck[i] = io.MouseClicked[i]; m->rl[i] = io.MouseReleased[i]; m->dc[i] = io.MouseDoubleClicked[i];
+                                  io.MouseDown[i] = io.MouseClicked[i] = io.MouseReleased[i] = io.MouseDoubleClicked[i] = false; }
+    io.MousePos = ImVec2(-100000.0f, -100000.0f); io.MouseWheel = 0.0f; io.MouseWheelH = 0.0f;
+}
+static void mouse_back(const MouseOff *m) {
+    ImGuiIO &io = ImGui::GetIO();
+    io.MousePos = m->mp; io.MouseWheel = m->wh; io.MouseWheelH = m->whh;
+    for (int i = 0; i < 5; i++) { io.MouseDown[i] = m->dn[i]; io.MouseClicked[i] = m->ck[i]; io.MouseReleased[i] = m->rl[i]; io.MouseDoubleClicked[i] = m->dc[i]; }
+}
 /* (2026-12-08, lobby 3.4, owner: "a chat in the Ranked Room") T (keyboard) asks to write a message; the right stick opens
  * the quick messages (hall_screen_tick) */
 static volatile LONG g_chat_type_req, g_chat_osk, g_chat_fail;

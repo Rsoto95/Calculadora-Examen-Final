@@ -222,7 +222,7 @@ static void ss_draw_grid(ImDrawList *dl, ImFont *f, float W, float H, const NetS
     }
 }
 static void draw_shop_screen(void) {
-    ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = ImGui::GetForegroundDrawList(); ImFont *f = ImGui::GetFont();
+    ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = g_open ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList(); ImFont *f = ImGui::GetFont();      /* (2026-12-16) behind F1's window */
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), amber = IM_COL32(255, 205, 60, 255), gold = IM_COL32(255, 191, 64, 255),
                 green = IM_COL32(110, 230, 140, 255), panel = IM_COL32(30, 28, 62, 235), edge = IM_COL32(110, 96, 200, 255), sel_fill = IM_COL32(120, 70, 215, 255);

@@ -353,7 +353,13 @@ static int replay_screen_tick(uint64_t b, uint64_t down) {
         return 1;
     }
     if (!g_rs_open) return 0;
-    if (g_open) { rs_show(0, "F1 opened"); return 0; }
+    {   /* (2026-12-16, owner) F1 opens OVER the Replays / Shop screen (it stays open behind F1): none of its keys while F1
+         * is open, and after F1 closes not until every button is up */
+        static int cov_was, cov_wait;
+        if (g_open) { if (!cov_was) { cov_was = 1; printf("menu: replays screen: F1 opened over it (it stays, without keys)%c", 10); fflush(stdout); } return 1; }
+        if (cov_was) { cov_was = 0; cov_wait = 1; printf("menu: replays screen: F1 closed: its keys again%c", 10); fflush(stdout); }
+        if (cov_wait) { if (b == 0) cov_wait = 0; b = 0; down = 0; }
+    }
     if (g_ss_tab && !g_rs_q_busy) return shop_screen_tick(b, down);      /* (2026-12-10) the SHOP / LOCKER tabs */
     LONG qd = InterlockedExchange(&g_rs_q_done, 0);
     if (qd == 1) {
@@ -584,11 +590,16 @@ static void draw_replay_filters(ImDrawList *dl, ImFont *f, float W, float H) {
     else if (g_rf_row == RF_CLEAR) hs_button(dl, f, bs, &bx, by, "A", "Clear all");
     hs_button(dl, f, bs, &bx, by, "B", "Done: show the replays");
 }
+static void draw_replay_screen_(void);
 static void draw_replay_screen(void) {
+    if (!(g_open && g_rs_open)) { draw_replay_screen_(); return; }
+    MouseOff m; mouse_off(&m); draw_replay_screen_(); mouse_back(&m);      /* (2026-12-16) under F1: without the mouse */
+}
+static void draw_replay_screen_(void) {
     draw_replay_bar();
     if (!g_rs_open) return;
     if (g_ss_tab) { draw_shop_screen(); return; }      /* (2026-12-10) */
-    ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = ImGui::GetForegroundDrawList(); ImFont *f = ImGui::GetFont();
+    ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = g_open ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList(); ImFont *f = ImGui::GetFont();      /* (2026-12-16) behind F1's window */
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), amber = IM_COL32(255, 205, 60, 255), gold = IM_COL32(255, 191, 64, 255),
                 panel = IM_COL32(30, 28, 62, 235), edge = IM_COL32(110, 96, 200, 255), sel_fill = IM_COL32(120, 70, 215, 255);
