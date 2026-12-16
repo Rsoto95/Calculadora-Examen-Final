@@ -1421,7 +1421,7 @@ static void draw_watch_note(void) {
     NetTourney &t = g_ts;
     if (!t.known || !t.w_tid || t.set >= 0 || g_t_open || g_open || g_rs_open || g_room_open || rpl_play_active()) return;
     if (rbg_score_slot() >= 0 || (dm_fight_on() && nnro_fighter_modules() > 0) || net_tourney_in_match()) return;
-    if (g_jk_open || g_lr_open || g_tv_open || g_cl_open || g_ac_open || g_hs_pick_open || g_hs_stage_open) return;
+    if (g_jk_open || g_lr_open || g_tv_open || g_cl_open || g_yt_open || g_ac_open || g_hs_pick_open || g_hs_stage_open) return;
     if (!g_hall_open && !match_start_on_main_menu()) return;
     char st[300], tx[420], fit[420];
     int code = net_tourney_watch_status(st, sizeof st);

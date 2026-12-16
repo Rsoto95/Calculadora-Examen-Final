@@ -4541,7 +4541,7 @@ static void draw_hall_screen(void) {
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
         double age = ImGui::GetTime() - opened; if (age < 0.25) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, (int)(255 * (1 - age / 0.25)))); }
     /* ---- the buttons: on a dark bar at the bottom */
-    const int own_keys_ = g_jk_open || g_lr_open || g_tv_open || g_cl_open;      /* (2026-12-15) the Rocola / Ranking / stream screens show their own keys: the room's are not drawn over them */
+    const int own_keys_ = g_jk_open || g_lr_open || g_tv_open || g_cl_open || g_yt_open;      /* (2026-12-15) the Rocola / Ranking / stream screens (2026-12-16: the YouTube TV) show their own keys: the room's are not drawn over them */
     if (!g_hs_pick_open && !g_hs_stage_open && !own_keys_) dl->AddRectFilledMultiColor(ImVec2(0, H * 0.918f), ImVec2(W, H), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
     float bx = x0, by = H * 0.955f, bs = H * 0.026f;
     if (g_hs_pick_open || g_hs_stage_open || own_keys_) by = -H;    /* (the grids show their own keys) */

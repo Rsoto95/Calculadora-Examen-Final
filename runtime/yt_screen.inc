@@ -122,9 +122,44 @@ static void yw_open(const char *url) {
     g_yw_mode = 2;
     printf("menu: tv: the page opens in the player's own browser: %s\n", url); fflush(stdout);
 }
+#ifdef _WIN32
+/* (2026-12-16, the owner's first run: only "Opening the video..." showed) two things kept the window from showing:
+ * - graphics.ini "window = fullscreen" makes the game's window TOPMOST (display.c): the browser's window, put at HWND_TOP,
+ *   stayed behind it. It is topmost exactly while the game's window is, and over it;
+ * - the game's process is not DPI aware and the browser is: on a screen scaled by Windows (125 %...) the two count pixels
+ *   differently. The placing runs as a per-monitor DPI aware thread: real pixels on both sides. */
+static void *yw_dpi(void *to) {
+    typedef void *(WINAPI *fn_t)(void *);
+    static fn_t fn; static int looked;
+    if (!looked) { looked = 1; HMODULE u = GetModuleHandleA("user32.dll"); if (u) fn = (fn_t)(void *)GetProcAddress(u, "SetThreadDpiAwarenessContext"); }
+    return fn && to ? fn(to) : NULL;
+}
+static void yw_zorder(void) {
+    static int said = -1;
+    const int top = (GetWindowLongPtrW(g_yw_game, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0, is_top = (GetWindowLongPtrW(g_yw_hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    int above = 0, k = 0;
+    for (HWND w = GetWindow(g_yw_game, GW_HWNDPREV); w && !above && k < 4000; w = GetWindow(w, GW_HWNDPREV), k++) above = w == g_yw_hwnd;
+    if (top == is_top && above) return;
+    if (top) SetWindowPos(g_yw_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    else {                                              /* (another app in front of the game: not over that app, just over the game's window) */
+        if (is_top) SetWindowPos(g_yw_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        HWND prev = GetWindow(g_yw_game, GW_HWNDPREV);
+        if (prev != g_yw_hwnd) SetWindowPos(g_yw_hwnd, prev ? prev : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    if (said != top) { said = top; printf("menu: tv: the browser window goes over the game's window (%s)%c", top ? "topmost, as the game's" : "not topmost", 10); fflush(stdout); }
+}
+static void yw_place_(void);
+#endif
 static void yw_place(void) {                            /* every frame the screen is drawn: the window over the picture's place */
 #ifdef _WIN32
     if (g_yw_mode != 1) return;
+    void *was = yw_dpi((void *)(LONG_PTR)-4 /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */);
+    yw_place_();
+    yw_dpi(was);
+#endif
+}
+#ifdef _WIN32
+static void yw_place_(void) {
     if (!g_yw_hwnd || !IsWindow(g_yw_hwnd)) {
         g_yw_hwnd = NULL; g_yw_styled = 0; g_yw_m_ok = 0;
         EnumWindows(yw_enum_tv, (LPARAM)&g_yw_hwnd);
@@ -163,9 +198,11 @@ static void yw_place(void) {                            /* every frame the scree
         SetWindowPos(g_yw_hwnd, HWND_TOP, r.left - m[0], r.top - m[1], w + m[0] + m[2], hh + m[1] + m[3], SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         if (g_yw_m_ok) SetWindowRgn(g_yw_hwnd, CreateRectRgn(m[0], m[1], m[0] + w, m[1] + hh), TRUE);
         g_yw_at = r;
+        printf("menu: tv: the browser window at %ld,%ld %dx%d (screen pixels)%c", (long)r.left, (long)r.top, w, hh, 10); fflush(stdout);
     }
-#endif
+    yw_zorder();
 }
+#endif
 
 /* ---------------------------------------------------------------- the screen */
 static int yt_seat_ip(uint32_t ip) {                    /* (the map) that player is seated at the TV */
