@@ -3836,8 +3836,26 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 #include "voice_screen.inc"                            /* (2026-12-16) the voice chat */
 #include "coli_screen.inc"                             /* (2026-12-15) Smash Town's Coliseo: one big moneymatch at a time */
 #include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
+/* (2026-12-16, owner: "cuando me abre esta ventana si te fijas me saca de las rooms y me regresa al main menu eso esta
+ * mal"; his choice: "la sala detras, oscurecida") the Tournament and the Replays / Shop screens close the rooms' screen
+ * and were drawn, see-through, over the game's main menu. A player in the rooms (g_hall_stay) has the room behind them
+ * instead: its map as a picture (no key, no click: g_hall_bg), under those screens' own dark veil; the list view (no
+ * map) gets a plain dark screen. Never while a fight, a replay or the game off its main menu is what there is to see. */
+static void draw_hall_backdrop(void) {
+    if (!(g_t_open || g_rs_open) || !g_hall_stay || !net_hall_member()) return;
+    if (rbg_score_slot() >= 0 || rpl_play_active() || !match_start_on_main_menu()) return;
+    if (g_chat_osk && osk_active()) return;
+    NetHall h; net_hall_get(&h);
+    if (!(h.known && h.status == NET_HALL_IN)) return;
+    ImGuiIO &io = ImGui::GetIO();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *f = g_font_game ? g_font_game : ImGui::GetFont(), *F = g_font_game_big ? g_font_game_big : f;
+    const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(14, 12, 24, 255));
+    if (g_hm_view == 1 && hm_ready()) { g_hall_bg = 1; draw_hall_map(dl, f, F, h, ImVec2(0, 0), ImVec2(W, H), H); g_hall_bg = 0; }
+}
 static void draw_hall_screen(void) {
-    if (!g_hall_open) return;
+    if (!g_hall_open) { draw_hall_backdrop(); return; }
     if (g_chat_osk && osk_active()) return;              /* (2026-12-09) the on-screen keyboard is drawn under it: it shows alone */
     NetHall h; net_hall_get(&h);
     if (!(h.known && h.status == NET_HALL_IN)) return;
