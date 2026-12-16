@@ -690,6 +690,52 @@ class ClockTest(unittest.TestCase):
         t.override(sid, None)                         # (the organizer can undo it)
         self.assertIn(t.view[sid]["state"], ("ready", "playing"))
 
+    def test_idle_dq(self):
+        """(2026-12-16, owner: "hay que dar dq si no tocan control ni nada en 8 mins mientras pickean stage y escogen jugador")"""
+        now = self.clock()
+        t = T.Tournament(1, "T", "org", {"turn_for": 0}, salt=1, now=now)
+        self.assertEqual(t.rules["idle_dq"], 480)
+        for i in range(4):
+            t.sign_up("p%d" % i, "P%d" % i, None)
+        t.start()
+        sid = next(i for i, v in enumerate(t.view) if v["state"] == "ready")
+        a, b = t.view[sid]["p"]
+        self.stages(t, sid)
+        t.acted(sid, a); t.ready(sid, a, 0xc100000000000001)
+        t.acted(sid, b); t.seen_at_setup(sid, b)       # (b came, then does nothing: no no-show, the idle clock)
+        self.assertEqual([k for k, _ in t.idle_left(sid)], [1])
+        self.t_now[0] += 300
+        self.assertEqual(t.sweep(), [])
+        self.t_now[0] += 80
+        done = t.sweep()                               # (the warning, 100 s before)
+        self.assertTrue(done and "warned" in done[0][1], done)
+        self.assertFalse(t.entrants[b]["dq"])
+        self.t_now[0] += 101
+        done = t.sweep()
+        self.assertTrue(any("DQ" in w for _, w in done), done)
+        self.assertTrue(t.entrants[b]["dq"])
+        self.assertEqual(t.view[sid]["winner"], a)
+
+    def test_idle_step_resets(self):
+        """a step of the player itself starts its 8 min again; a ladder match has no idle DQ"""
+        now = self.clock()
+        t = T.Tournament(1, "T", "org", {"turn_for": 0}, salt=1, now=now)
+        for i in range(2):
+            t.sign_up("p%d" % i, "P%d" % i, None)
+        t.start()
+        sid = next(i for i, v in enumerate(t.view) if v["state"] == "ready")
+        a, b = t.view[sid]["p"]
+        self.stages(t, sid)
+        t.seen_at_setup(sid, a); t.seen_at_setup(sid, b)
+        self.t_now[0] += 400
+        t.acted(sid, a); t.acted(sid, b)
+        self.t_now[0] += 400
+        t.sweep()
+        self.assertFalse(t.entrants[a]["dq"] or t.entrants[b]["dq"])
+        self.t_now[0] += 100
+        t.sweep()
+        self.assertTrue(t.entrants[a]["dq"] != t.entrants[b]["dq"])      # (both idle: only one, the longer idle, is out)
+
     def test_noshow_first_set_longer(self):
         """(2026-12-05, owner) 15 min to show up for a player's first set, 5 for the next ones; the countdown"""
         now = self.clock()

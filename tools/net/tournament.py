@@ -86,6 +86,9 @@ RULES = {"bo": 3, "bo_top8": 5, "bo_finals": 5,      # (2026-12-05, owner: best 
          "noshow_first": 900,   # s: (2026-12-05, owner: 15 min for the first match, then 5) the same for a player's first set
          "start_at": 0,         # (2026-12-05) epoch s: the lobby starts it by itself then (0: the organizer starts it)
          "turn_for": 60,        # s: a stage strike / ban / pick not made by then is made by the lobby (the first stage left)
+         "idle_dq": 480,        # s: (2026-12-16, owner: "hay que dar dq si no tocan control ni nada en 8 mins mientras pickean stage y
+                                #    escogen jugador") a bracket's set waits on a player (its stage step, its fighter) this long with
+                                #    no step of its own: that player is disqualified (a warning in the set's log 2 min before; 0: never)
          "dc_back": 300,        # s: (2026-12-05) a player whose game lost the connection mid-game and is not back by then: that game is the other's
          "cut_for": 300,        # s: (2026-12-06, owner: 5 min) a game cut (disconnection, desync, a player left): the players choose
                                 #    Play again / Dispute, the organizer or a mod decides a dispute; nobody by then: the lobby (cut_rule)
@@ -718,7 +721,7 @@ class Tournament:
             bans = min(self.rules["bans"], len(pool) - 1)
             p = {"game": n, "phase": "ban" if bans else "pick", "pool": pool, "struck": [], "counts": [], "step": 0,
                  "turn": w if bans else 1 - w, "left": bans, "stage": None, "last_winner": w}
-        p.update({"ready": [None, None], "seq": 0, "turn_at": self.now()})
+        p.update({"ready": [None, None], "seq": 0, "turn_at": self.now(), "idle_from": self.now(), "act": [0, 0]})
         self.procs[key] = p
         return p
 
@@ -737,6 +740,69 @@ class Tournament:
 
     def touch(self, sid):
         self.progress_at[str(sid)] = self.now()
+
+    # ---- (2026-12-16, owner: "hay que dar dq si no tocan control ni nada en 8 mins mientras pickean stage y escogen jugador
+    # ahorita me atraso la bracket alguien por eso") a bracket's set waits on a player who does nothing: rules["idle_dq"] s
+    # after its last step (or the start of the wait) it is disqualified. Only a step of the player itself counts (acted:
+    # any set-up op from its game), not the clock's automatic stage steps; never during a fight, a review, a cut game's
+    # choice or a disconnection's wait (their own clocks), nor while the no-show clock runs (a player never seen yet)
+    def acted(self, sid, entrant):
+        p = self.proc(sid)
+        if p is not None:
+            try:
+                p.setdefault("act", [0, 0])[self.side_of(sid, entrant)] = self.now()
+            except Error:
+                pass
+
+    def idle_left(self, sid):
+        """[(side, seconds left)] of the players set sid waits on now (a stage step, a fighter); [] none"""
+        lim = self.rules.get("idle_dq", RULES["idle_dq"]) or 0
+        if not lim or self.is_ladder() or self.is_arena() or self.state != "running":
+            return []
+        v = self.view[sid]
+        if v["state"] not in ("ready", "playing") or None in v["p"] or BYE in v["p"]:
+            return []
+        p = self.procs.get(str(sid))
+        if p is None or p.get("dc_wait") or p.get("review"):
+            return []
+        ph = p.get("phase")
+        if ph in ("strike", "ban", "pick"):
+            sides = [p["turn"]]
+        elif ph == "chars":
+            sides = [k for k in (0, 1) if p["ready"][k] is None]
+        else:
+            return []
+        if self.noshow_left(sid) is not None:
+            return []
+        since = p.setdefault("idle_from", self.now())
+        act = p.setdefault("act", [0, 0])
+        return [(k, max(0, int(lim - (self.now() - max(since, act[k]))))) for k in sides]
+
+    def idle_sweep(self, sid):
+        """the warning 2 min before, the DQ at 0 (the one idle longer when both are); [(sid, what)]"""
+        out = []
+        p = self.procs.get(str(sid))
+        left = self.idle_left(sid)
+        if not left:
+            return out
+        warned = p.setdefault("idle_warned", [False, False])
+        for k, s in left:
+            if 0 < s <= 120 and not warned[k]:
+                warned[k] = True
+                self.set_log(sid, "%s: no step in a long time: %d s to choose (stage / fighter) or DQ" % (self.side_name(sid, k), s))
+                self.changed()
+                out.append((sid, "%s warned: DQ in %d s if idle" % (self.side_name(sid, k), s)))
+        zero = [k for k, s in left if s == 0]
+        if not zero:
+            return out
+        act = p.get("act", [0, 0])
+        k = zero[0] if len(zero) == 1 else min(zero, key=lambda x: act[x])
+        name = self.side_name(sid, k)
+        mins = (self.rules.get("idle_dq", RULES["idle_dq"]) or 0) // 60
+        self.set_log(sid, "%s did nothing for %d min (stage / fighter): disqualified" % (name, mins))
+        self.dq(self.view[sid]["p"][k])
+        out.append((sid, "%s idle for %d min: DQ" % (name, mins)))
+        return out
 
     def stalled(self, sid):
         v = self.view[sid]
@@ -779,6 +845,8 @@ class Tournament:
         p = self.proc(sid)
         if p is None or p["phase"] not in ("strike", "ban", "pick"):
             raise Error("no stage to choose now")
+        if not auto:
+            p["idle_from"] = self.now()                 # (2026-12-16) the next wait starts now (idle_left)
         if p["turn"] != side:
             raise Error("it is the other player's turn")
         if stage not in p["pool"] or stage in p["struck"]:
@@ -833,6 +901,11 @@ class Tournament:
                 if what:
                     out.append((i, what))
                 continue
+            idle = self.idle_sweep(i)                    # (2026-12-16) a player who does nothing for 8 min: DQ
+            if idle:
+                out += idle
+                if self.view[i]["state"] not in ("ready", "playing"):
+                    continue
             if self.turn_left(i) == 0:
                 rest = [x for x in p["pool"] if x not in p["struck"]]
                 if rest:

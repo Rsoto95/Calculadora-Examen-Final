@@ -1242,6 +1242,7 @@ class TourneyMixin:
             t, e, sid = a
             t.seen_at_setup(sid, e)                      # (2026-12-10) any step of the set-up (a strike too) says this player is here: no no-show
             t.touch(sid)                                 # (2026-12-12) ... and that the set moves (stalled)
+            t.acted(sid, e)                              # (2026-12-16) ... and that this player is not idle (idle_dq)
             if op == T_STAGE:
                 sid2, n = struct.unpack_from(">HB", args, 0)
                 if sid2 != sid:
