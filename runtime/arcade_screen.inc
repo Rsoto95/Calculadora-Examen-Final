@@ -102,7 +102,11 @@ static int ac_tick(const NetHall *h, uint64_t b, uint64_t down) {
         /* playing: everything to the game; hold - (1 s), Home or Esc leaves */
         int esc = ImGui::GetCurrentContext() && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         if (b & BIT(B_MINUS)) { if (g_ac_minus_t0 == 0) g_ac_minus_t0 = ImGui::GetTime(); } else g_ac_minus_t0 = 0;
-        int quit = esc || (down & BIT(B_HOME)) || (g_ac_minus_t0 > 0 && ImGui::GetTime() - g_ac_minus_t0 > 1.0);
+        /* (2026-12-16, owner: "no me puedo salir del emulador") a GameCube controller has no - and no Home: Z + Start held 1 s (ZR + +) */
+        static double zs_t0;
+        if ((b & (BIT(B_ZR) | BIT(B_PLUS))) == (BIT(B_ZR) | BIT(B_PLUS))) { if (zs_t0 == 0) zs_t0 = ImGui::GetTime(); } else zs_t0 = 0;
+        int quit = esc || (down & BIT(B_HOME)) || (g_ac_minus_t0 > 0 && ImGui::GetTime() - g_ac_minus_t0 > 1.0) || (zs_t0 > 0 && ImGui::GetTime() - zs_t0 > 1.0);
+        if (quit) zs_t0 = 0;
         if (st.ended) {                                 /* (it ended by itself: its message, then any of A / B / + closes) */
             if (!g_ac_end_shown) { g_ac_end_shown = 1; g_ac_end_t = ImGui::GetTime(); snprintf(g_ac_end_msg, sizeof g_ac_end_msg, "%s", st.msg[0] ? st.msg : "The game ended"); }
             if (quit || ((down & (BIT(B_A) | BIT(B_B) | BIT(B_PLUS))) && ImGui::GetTime() - g_ac_end_t > 0.8)) { ac_leave("closed after it ended"); g_ac_open = 0; }
@@ -184,8 +188,14 @@ static void ac_draw_game(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H,
         dl->AddText(f, ts * 0.85f, ImVec2(W * 0.98f - hs_w(f, ts * 0.85f, t), H * 0.017f), st.desyncs ? IM_COL32(255, 110, 100, 255) : dim, t);
     }
     float bx = W * 0.02f, by = H * 0.975f, bs = H * 0.022f;
-    hs_button(dl, f, bs, &bx, by, "+", "Start"); hs_button(dl, f, bs, &bx, by, "-", "Coin (hold: leave)");
-    dl->AddText(f, bs, ImVec2(bx, by - bs * 0.5f), dim, "Esc / Home: leave");
+    hs_button(dl, f, bs, &bx, by, "+", "Start"); hs_button(dl, f, bs, &bx, by, "-", "Coin");
+    {   /* (2026-12-16, owner: how to leave must be clear) a red pill, always there */
+        const char *lt = cl_es() ? "SALIR: manten - 1 s, Home o Esc   (GameCube: Z + Start 1 s)" : "LEAVE: hold - 1 s, Home or Esc   (GameCube: Z + Start 1 s)";
+        float lw = hs_w(f, bs, lt) + bs * 1.6f;
+        ImVec2 p0(W * 0.98f - lw, by - bs * 0.9f), p1(W * 0.98f, by + bs * 0.9f);
+        dl->AddRectFilled(p0, p1, IM_COL32(64, 14, 24, 228), bs * 0.8f); dl->AddRect(p0, p1, IM_COL32(255, 125, 125, 225), bs * 0.8f, 0, H * 0.002f);
+        dl->AddText(f, bs, ImVec2(p0.x + bs * 0.8f, by - bs * 0.5f), IM_COL32(255, 236, 236, 255), lt);
+    }
     if ((!st.on || st.ended) && (st.msg[0] || g_ac_end_shown)) {
         const char *m = g_ac_end_shown ? g_ac_end_msg : st.msg; float ms = H * 0.032f;
         char ln[4][120]; int nl = 0;                    /* (2026-12-15: a message of up to 4 lines, split at '\n') */
