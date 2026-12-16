@@ -2908,7 +2908,16 @@ static int hall_line_place(const NetHall *h) {           /* this player's place 
     for (int k = 0, n = 0; k < st->nq; k++) { if (st->wmask >> k & 1) continue; n++; if (st->q[k] == h->me) return n; }
     return 0;
 }
+/* (2026-12-16, owner: "nada te tiene que llevar al main menu si estas en el ranked room, tournament o cualquier otro mapa en
+ * el juego: para salirse de ahi tenes que cerrarlo manualmente y tiene que estar claro como salirse") g_hall_stay: this
+ * player is in the rooms (their screen was opened) until it closes them ITSELF: F3 / Capture ("asked": hidden, still in
+ * the room) or - / B and its question (out of the room). Every other close (F1, the Replays / Tournament screens, a
+ * match, a watched game, a moneymatch) is a visit: hall_screen_tick opens the rooms again once the bare main menu is
+ * back. g_hall_go_t: when the screen closed to go to a fight (the rooms are not put back over its start). */
+static int g_hall_stay;
+static ULONGLONG g_hall_go_t;
 static void hall_screen_show(int on, const char *why) {
+    if (on) g_hall_stay = 1; else if (!strcmp(why, "asked")) g_hall_stay = 0;
     if (on == (g_hall_open != 0)) return;
     InterlockedExchange(&g_hall_open, on ? 1 : 0);
     InterlockedExchange(&g_guard, 1);                    /* (closing: nothing reaches the game until every button is up) */
@@ -3277,17 +3286,17 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     }
     was_in = in; from_seen = in ? h.from : 0; was_wait = wait; was_pilot = pilot;
     if (toggle) { if (g_hall_open) hall_screen_show(0, "asked"); else if (in && !g_open && !fight) { if (!(tt_in_now() && hm_troom_go("F3: back to the tournament"))) hall_screen_show(1, "asked"); down = 0; } else if (!in) InterlockedIncrement(&g_tt_toggle); }      /* (2026-12-16, owner: "si apretas f3 cuando regresas no te regresa al torneo si no al main menu": in a tournament, the Tournament Room) */      /* (2026-12-05: not in the Ranked Room: F3 is the Tournament screen's) */
-    if (g_hall_open && (!in || g_open || fight)) hall_screen_show(0, !in ? "not in a hall any more" : fight ? "an online fight began" : "F1 opened");
-    if (g_hall_open && in && h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1 && (!h.sp_known || h.sp_both)) hall_screen_show(0, "both players ready: off to the match");      /* (2026-12-04, owner) */
+    if (g_hall_open && (!in || g_open || fight)) { if (in && fight) g_hall_go_t = GetTickCount64(); hall_screen_show(0, !in ? "not in a hall any more" : fight ? "an online fight began" : "F1 opened"); }
+    if (g_hall_open && in && h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1 && (!h.sp_known || h.sp_both)) { g_hall_go_t = GetTickCount64(); hall_screen_show(0, "both players ready: off to the match"); }      /* (2026-12-04, owner) */
     {   /* (2026-12-05, a friend's test: "the controller did not work and the room screen did not go away") the screen took the
          * pads while the match loaded (it closed only at the match start, after the countdown): it closes once this game's
          * handshake has agreed and the match is loading */
         static int was_wait_hs;
-        if (g_hall_open && in && was_wait_hs && !wait && h.state == NET_HP_PLAYING) hall_screen_show(0, "the match is loading");
+        if (g_hall_open && in && was_wait_hs && !wait && h.state == NET_HP_PLAYING) { g_hall_go_t = GetTickCount64(); hall_screen_show(0, "the match is loading"); }
         was_wait_hs = wait;
     }
     {   static uint32_t closed_for;                     /* (lobby 2.2) in a station's line: its match starts: off to watch it (once per match) */
-        if (g_hall_open && in && h.state == NET_HP_QUEUED && h.sp_watch && closed_for != h.sp_gid) { closed_for = h.sp_gid; hall_screen_show(0, "the station's match starts: off to watch it"); } }
+        if (g_hall_open && in && h.state == NET_HP_QUEUED && h.sp_watch && closed_for != h.sp_gid) { closed_for = h.sp_gid; g_hall_go_t = GetTickCount64(); hall_screen_show(0, "the station's match starts: off to watch it"); } }
     LONG chat_req = InterlockedExchange(&g_chat_type_req, 0);      /* (2026-12-08) T: write a message */
     if (InterlockedExchange(&g_ct_send, 0)) {           /* (2026-12-09) the line typed in the chat box: Enter */
         char u[512]; ct_text(u, sizeof u);
@@ -3300,6 +3309,21 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             printf("menu: hall screen: the moneymatch against %s starts (BO%d, %d SotoCoins each)\n", net_hall_name(&h, h.mm_rival), h.mm_bo, h.mm_coins); fflush(stdout);
         }
         mm_was = h.mm_known ? h.mm_rival : 0; }
+    {   /* (2026-12-16, owner: nothing takes a player in the rooms to the main menu) the rooms' screen is closed, this player
+         * never closed it itself, and the bare main menu is all there is (no fight, no match being started, nothing of the
+         * game driving itself): the rooms again. The main menu must have been up for 1 s (a set's own screen, the Replays
+         * screen after a replay and the walk to a tournament station open first: their ticks act at once); F1 and the
+         * other screens only cover it (closing one shows the rooms on the next frame). */
+        static ULONGLONG bare_t0, seen_t; ULONGLONG now = GetTickCount64();
+        int go_soon = h.state == NET_HP_PLAYING || (h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1);
+        int bare = in && g_hall_stay && !g_hall_open && !fight && !wait && !pilot && !go_soon && !net_tourney_in_match() && match_start_on_main_menu() && now - g_hall_go_t >= 12000;
+        if (!bare || now - seen_t > 500) bare_t0 = bare ? now : 0;
+        seen_t = now;
+        if (bare && now - bare_t0 >= 1000 && !g_open && !g_t_open && !g_room_open) {
+            bare_t0 = 0;
+            hall_screen_show(1, "the main menu was all that was left: back to the rooms (they close only when the player closes them)");
+        }
+    }
     if (!g_hall_open && g_jk_open && g_ct_on && g_ct_mode) ct_stop("the room's screen closed (the Rocola's search)");
     if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_jk_open = 0; g_cl_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
@@ -4370,12 +4394,16 @@ static void draw_hall_screen(void) {
         hs_slant(dl, p0, p1, H * 0.035f, IM_COL32(70, 20, 28, 252), IM_COL32(30, 8, 12, 252));
         hs_slant(dl, p0, ImVec2(p1.x, p0.y + H * 0.008f), H * 0.001f, accent[0], accent[0]);
         hs_slant_edge(dl, p0, p1, H * 0.035f, hs_alpha(accent[0], 0.7f + 0.3f * hs_pulse(4)), H * 0.005f);
-        const char *q = "Are you sure you want to leave the Ranked Room?";
+        const char *q = cl_es() ? "Salir de las salas y volver al menu principal?" : "Leave the rooms and go back to the main menu?";
         float qs = H * 0.032f; hs_fit(cut, sizeof cut, f, qs, (p1.x - p0.x) * 0.9f, q);
         hs_text(dl, f, qs, ImVec2((W - hs_w(f, qs, cut)) * 0.5f, p0.y + H * 0.035f), gold, cut);
-        const char *t2 = h.state == NET_HP_QUEUED ? "You lose your place in line, and your station." : h.state != NET_HP_FREE ? "You leave your station too." : "You can come back with the room's code.";
-        float ts2 = H * 0.024f; dl->AddText(f, ts2, ImVec2((W - hs_w(f, ts2, t2)) * 0.5f, p0.y + H * 0.095f), white, t2);
-        float bx2 = W * 0.36f, by2 = p1.y - H * 0.055f; hs_button(dl, f, H * 0.026f, &bx2, by2, "A", "Yes, leave"); hs_button(dl, f, H * 0.026f, &bx2, by2, "B", "No, stay");
+        const char *t2 = h.state == NET_HP_QUEUED ? (cl_es() ? "Pierdes tu lugar en la fila y tu estacion." : "You lose your place in line, and your station.")
+                       : h.state != NET_HP_FREE ? (cl_es() ? "Tambien dejas tu estacion." : "You leave your station too.")
+                       : (cl_es() ? "Para volver: el boton Ranked Room del menu principal." : "To come back: the main menu's Ranked Room button.");
+        float ts2 = H * 0.024f; dl->AddText(f, ts2, ImVec2((W - hs_w(f, ts2, t2)) * 0.5f, p0.y + H * 0.085f), white, t2);
+        {   const char *t3 = cl_es() ? "Nada mas te saca de las salas. (F3 en el teclado solo las oculta: sigues dentro.)" : "Nothing else takes you out of the rooms. (F3 on the keyboard only hides them: you stay inside.)";
+            float ts3 = H * 0.02f; dl->AddText(f, ts3, ImVec2((W - hs_w(f, ts3, t3)) * 0.5f, p0.y + H * 0.125f), IM_COL32(190, 195, 215, 255), t3); }
+        float bx2 = W * 0.33f, by2 = p1.y - H * 0.055f; hs_button(dl, f, H * 0.026f, &bx2, by2, "A", cl_es() ? "Si, salir" : "Yes, leave"); hs_button(dl, f, H * 0.026f, &bx2, by2, "B", cl_es() ? "No, me quedo" : "No, stay");
     }
     if (g_hs_ask_unqueue && !h.from) {                   /* ---- leave the line? over everything */
         ImVec2 p0(W * 0.25f, H * 0.36f), p1(W * 0.75f, H * 0.62f);
@@ -4521,7 +4549,7 @@ static void draw_hall_screen(void) {
         int wt_ = h.state == NET_HP_QUEUED && hall_watcher(&h, h.me);
         if (map_ && g_hm_tsit) hs_button(dl, f, bs, &bx, by, "B", "Stand up");      /* (2026-12-14) the Tournament Room */
         else if (map_ && g_hm_room != 0 && h.state == NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "B", g_hm_room == HM_COLI ? "Out to Smash Town" : "Back to the Ranked Room");
-        else hs_button(dl, f, bs, &bx, by, "B", h.state == NET_HP_FREE ? "Leave the room" : wt_ ? "Stop watching" : h.state == NET_HP_QUEUED ? "Leave the line" : h.ready_me == 1 ? "Cancel the start" : "Stand up");
+        else hs_button(dl, f, bs, &bx, by, "B", h.state == NET_HP_FREE ? (cl_es() ? "Salir" : "Exit") : wt_ ? "Stop watching" : h.state == NET_HP_QUEUED ? "Leave the line" : h.ready_me == 1 ? "Cancel the start" : "Stand up");
         if (h.state == NET_HP_QUEUED) hs_button(dl, f, bs, &bx, by, "Y", wt_ ? "Stop watching" : "Leave the line"); else if (h.state != NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "Y", "Stand up");
         else hs_button(dl, f, bs, &bx, by, "Y", "Replays");      /* (2026-12-05) */
         hs_button(dl, f, bs, &bx, by, "X", "Fighter");

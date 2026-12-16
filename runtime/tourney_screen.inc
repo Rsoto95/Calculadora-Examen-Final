@@ -379,6 +379,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         if (net_tourney_watch_start()) {
             g_tt_watch_room = room;
             if (g_t_open) tourney_screen_show(0, "the watched set's game starts: off to watch it");
+            g_hall_go_t = GetTickCount64();
             if (g_hall_open) hall_screen_show(0, "the watched set's game starts: off to watch it");
             return;
         }

@@ -91,6 +91,7 @@ static int hm_next_room(int from, int to) {
 static void cl_open(int tab, const char *why);          /* coli_screen.inc: the Coliseo's screen (0: the fight / the pool, 1: set up a fight) */
 static int cl_keys(uint64_t down);
 static int cl_fight_on(void);                           /* a Coliseo fight is announced or being played */
+static int cl_es(void);                                 /* (coli_screen.inc) the game is in Spanish */
 static void cl_ring_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, int ctex, int cw, int ch);
 static int cl_fighter(uint32_t ip);                     /* this player fights in the Coliseo's set now (drawn in the ring) */
 /* the Character Generator's pieces (hall_map.map "part" lines: kind, style, colour, its strip in hall_parts.rgba) */
@@ -1209,6 +1210,19 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     dl->AddRect(v0, v1, k_frame[room], H * 0.01f, 0, H * 0.003f);
     {   const char *rn = k_hm_title[room]; float rs = H * 0.022f;
         hs_pill(dl, f, rs, v0.x + hs_w(f, rs, rn) * 0.5f + rs * 1.2f, v0.y + rs * 1.3f, rn, IM_COL32(15, 12, 30, 215), k_name[room], 1); }
+    {   /* (2026-12-16, owner: "para salirse de ahi tenes que cerrarlo manualmente y tiene que estar claro como salirse") how
+         * to leave, always on the map under the room's name: - (a GameCube's Z), or a click; the question comes first */
+        char et[120];
+        if (g_menu_kb) snprintf(et, sizeof et, cl_es() ? "%s   SALIR al menu principal" : "%s   EXIT to the main menu", hs_kb_label("-"));
+        else snprintf(et, sizeof et, "%s", cl_es() ? "-   SALIR al menu principal   (GameCube: Z)" : "-   EXIT to the main menu   (GameCube: Z)");
+        float es = H * 0.019f, ew = hs_w(f, es, et) + es * 1.6f;
+        ImVec2 e0(v0.x + es * 0.7f, v0.y + H * 0.022f * 2.55f), e1(e0.x + ew, e0.y + es * 1.75f);
+        ImVec2 mp = ImGui::GetIO().MousePos; int over = mp.x >= e0.x && mp.x <= e1.x && mp.y >= e0.y && mp.y <= e1.y;
+        dl->AddRectFilled(e0, e1, over ? IM_COL32(205, 50, 62, 245) : IM_COL32(64, 14, 24, 228), es * 0.8f);
+        dl->AddRect(e0, e1, IM_COL32(255, 125, 125, 225), es * 0.8f, 0, H * 0.002f);
+        dl->AddText(f, es, ImVec2(e0.x + es * 0.8f, (e0.y + e1.y) * 0.5f - es * 0.5f), IM_COL32(255, 236, 236, 255), et);
+        if (over && ImGui::IsMouseClicked(0) && !h.from && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) { g_hs_ask_leave = 1; printf("menu: hall map: the EXIT button clicked: the question%c", 10); fflush(stdout); }
+    }
     {   float bs = H * 0.024f, y = v1.y - H * 0.03f;
         char what[120];
         if (h.from) what[0] = 0;
