@@ -392,7 +392,7 @@ static void hm_enter_room(int room, float x, float y, const char *why) {
     if (room == 1 && ImGui::GetCurrentContext()) {
         const NetTourney *t = hm_tour();
         if (!t->focus && t->own_id) net_tourney_look(t->own_id);      /* (the stations' sets: of this player's tournament) */
-        hs_toast(hm_tflow() ? "TOURNAMENT ROOM: your set's station is the gold one" : "TOURNAMENT ROOM: the board signs you up; your set gives you a station", IM_COL32(255, 196, 60, 255));
+        hs_toast(hm_tflow() ? "TOURNAMENT ROOM: your set's station is the gold one" : "TOURNAMENT ROOM: the BRACKET TV shows the bracket (and signs you up); your set gives you a station", IM_COL32(255, 196, 60, 255));
     }
 }
 /* through a door to room `to`: out of this one now, into the other one in 0.3 s (hm_door_step) */
@@ -1220,7 +1220,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         else if (room != HM_COLI && cl_fight_on()) snprintf(what, sizeof what, "%s", "A MONEYMATCH at the COLISEO: press Y to walk there");
         else if (room == HM_TOWN) snprintf(what, sizeof what, "%s", "Smash Town: walk to the COLISEO or back into the SMASH HOUSE (B)");
         else if (room == HM_COLI) snprintf(what, sizeof what, "%s", "Coliseo: the desk sets up a moneymatch, the ring shows the fight (B: out)");
-        else snprintf(what, sizeof what, "%s", room ? "Walk to a station, the board or the door (B: back)" : "Walk to a stool, a bench, a player or a place");
+        else snprintf(what, sizeof what, "%s", room == 1 ? "Walk to a station, the BRACKET TV or the door (B: back)" : room ? "Walk to a station, the board or the door (B: back)" : "Walk to a stool, a bench, a player or a place");
         if (what[0]) {
             int a_ = g_hm_near.kind != HM_NONE;
             float w = hs_w(f, bs, what) + (a_ ? bs * 3.2f : bs * 1.2f);
