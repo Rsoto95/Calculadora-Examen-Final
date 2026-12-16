@@ -123,8 +123,34 @@ static NetTourney g_hm_t; static ULONGLONG g_hm_t_at;
 static double g_hm_door_t, g_hm_fade_in_t, g_hm_walk_in_until; static int g_hm_door_to = -1, g_hm_walk_in_dir;
 /* (g_hm_full, the map on the whole screen: menu.cpp beside g_hm_view) */   /* the tournament as the map last read it (big: static) */
 static struct { int kind, station, side, place; uint32_t ip; char label[96]; } g_hm_near;      /* what A does now */
-static struct { uint32_t ip; float x, y; int look, av; uint32_t code; double t; } g_hm_show[NET_HALL_MEMBERS];      /* the others, smoothed */
+static struct { uint32_t ip; float x, y; int look, av; uint32_t code; double t; int emo; double emo_t; } g_hm_show[NET_HALL_MEMBERS];      /* the others, smoothed (emo: its emote, since emo_t) */
 static int g_hm_nshow;
+/* (2026-12-16, owner: "no puedo ponerle animaciones a los characters como bailes y eso? ... dale con las tres") EMOTES: hold X
+ * (tap X: the fighter list, as before) or E opens the wheel; 1..7 on a keyboard do one at once. The walker's avatar byte
+ * carries it in its top 3 bits (the lobby passes the byte as it is; an older game shows the premade look av % 20 for the
+ * seconds of an emote). The punch, the gift and the phone are the pack's (hall_pemo / hall_cemo.rgba, baked by
+ * tools/hall_map/bake.py), the dance is made of the walk (turning, hopping), the bubbles are hall_bubbles.rgba. Walking
+ * ends an emote; the gift puts a gift bubble over the nearest player. */
+enum { HM_EMO_NONE, HM_EMO_DANCE, HM_EMO_GIFT, HM_EMO_PUNCH, HM_EMO_PHONE, HM_EMO_HEART, HM_EMO_WOW, HM_EMO_SLEEP, HM_EMOS };
+static const char *const k_hm_emo_name[HM_EMOS] = {"", "Dance", "Gift", "Punch", "Phone", "Heart", "Wow!", "Sleep"};
+static const float k_hm_emo_secs[HM_EMOS] = {0, 6.0f, 3.2f, 2.5f, 7.0f, 3.0f, 2.5f, 0};      /* 0: until it walks */
+static int g_hm_emo, g_hm_emo_wheel, g_hm_emo_sel = HM_EMO_DANCE, g_hm_xheld, g_hm_x_tap, g_hm_sent_emo;
+static double g_hm_emo_t, g_hm_xdown_t;
+static int hm_x_tap_take(void) { int t = g_hm_x_tap; g_hm_x_tap = 0; return t; }
+static void hm_emote(int k, const char *why) {
+    if (k <= 0 || k >= HM_EMOS) return;
+    g_hm_emo = k; g_hm_emo_t = ImGui::GetTime(); g_hm_emo_wheel = 0;
+    printf("menu: hall map: emote %s (%s)\n", k_hm_emo_name[k], why); fflush(stdout);
+}
+/* (2026-12-16) CHRISTMAS: Dec 1 to Jan 6 (the PC's date; SSBU_HALL_XMAS=1 / 0 forces it): the rooms' Christmas pictures
+ * (<room>_xlo / _xhi: trees, gifts, wreaths), snow in Smash Town */
+static int hm_xmas(void) {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("SSBU_HALL_XMAS"); env = e && e[0] ? e[0] == '1' : -1; }
+    if (env >= 0) return env;
+    time_t t = time(NULL); struct tm *lt = localtime(&t);
+    return lt && ((lt->tm_mon == 11) || (lt->tm_mon == 0 && lt->tm_mday <= 6));
+}
 static uint32_t g_hm_chat_from;                         /* chat lines above this number are shown as bubbles */
 static struct { uint32_t seq; double t; char name[33]; char text[256]; } g_hm_bub[12];
 /* (2026-12-15, owner: "los mensajes cuando uno habla salen cortados si es muy largo encima del avatar no deberia de salir
@@ -371,10 +397,13 @@ static void hm_send(const NetHall *h, int force) {     /* this player's walker, 
     ULONGLONG now = GetTickCount64();
     int look = (g_hm_dir & 3) | (g_hm_walking ? 4 : 0) | hm_room_bits(g_hm_room) | (g_hm_tsit ? 16 : 0), x = (int)g_hm_x, y = (int)g_hm_y;
     if (g_hm_tsit && hm_tour()->ready_me > 0) look |= 32;      /* (2026-12-15, lobby 3.7) seated and ready (pressed +): READY over it */
-    int changed = x != g_hm_sent_x || y != g_hm_sent_y || look != g_hm_sent_look || g_hm_avatar != g_hm_sent_av || g_hm_code != g_hm_sent_code;
+    if (g_hm_emo && k_hm_emo_secs[g_hm_emo] > 0 && ImGui::GetTime() - g_hm_emo_t > k_hm_emo_secs[g_hm_emo]) g_hm_emo = 0;      /* (2026-12-16) the emote is over */
+    if (g_hm_tsit || g_hm_walking) g_hm_emo = 0;
+    int emo = g_hm_emo & 7;
+    int changed = x != g_hm_sent_x || y != g_hm_sent_y || look != g_hm_sent_look || g_hm_avatar != g_hm_sent_av || g_hm_code != g_hm_sent_code || emo != g_hm_sent_emo;
     if (!force && !(changed && now - g_hm_sent_t >= 125) && now - g_hm_sent_t < 1000) return;
-    net_hall_walk_send(x, y, look, g_hm_avatar < 0 ? 0 : g_hm_avatar, g_hm_code);
-    g_hm_sent_t = now; g_hm_sent_x = x; g_hm_sent_y = y; g_hm_sent_look = look; g_hm_sent_av = g_hm_avatar; g_hm_sent_code = g_hm_code;
+    net_hall_walk_send(x, y, look, (g_hm_avatar < 0 ? 0 : g_hm_avatar & 31) | emo << 5, g_hm_code);
+    g_hm_sent_t = now; g_hm_sent_x = x; g_hm_sent_y = y; g_hm_sent_look = look; g_hm_sent_av = g_hm_avatar; g_hm_sent_code = g_hm_code; g_hm_sent_emo = emo;
 }
 static void hm_off_map(void) {                          /* off the others' maps (the list is shown) */
     if (g_hm_sent_look != 0xFF) { net_hall_walk_send(0, 0, 0xFF, 0, 0); g_hm_sent_look = 0xFF; }
@@ -662,6 +691,29 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
     if ((down & BIT(B_Y)) && !sitting && g_hm_room != HM_COLI && cl_fight_on() && hm_room_can(HM_TOWN) && hm_room_can(HM_COLI)) {
         g_hm_auto_want = -1; hs_toast("Walking to the COLISEO (a direction or B: walk yourself)", IM_COL32(255, 196, 60, 255)); return used | BIT(B_Y);
     }
+    /* (2026-12-16) the emotes: hold X (tap X: the fighter list, as before), E: the wheel; 1..7: one at once */
+    if (!sitting) {
+        double tnow = ImGui::GetTime();
+        int kb = !g_menu_kb_typing();
+        if (down & BIT(B_X)) { g_hm_xheld = 1; g_hm_xdown_t = tnow; }
+        if (g_hm_xheld && (b & BIT(B_X)) && !g_hm_emo_wheel && tnow - g_hm_xdown_t >= 0.35) { g_hm_emo_wheel = 2; if (g_hm_emo_sel <= 0) g_hm_emo_sel = HM_EMO_DANCE; }
+        if (g_hm_xheld && !(b & BIT(B_X))) {
+            g_hm_xheld = 0;
+            if (g_hm_emo_wheel == 2) hm_emote(g_hm_emo_sel, "X let go");
+            else if (!g_hm_emo_wheel) g_hm_x_tap = 1;  /* (a tap: the hall screen's fighter list) */
+        }
+        if (kb && ImGui::IsKeyPressed(ImGuiKey_E, false)) { g_hm_emo_wheel = g_hm_emo_wheel ? 0 : 1; if (g_hm_emo_sel <= 0) g_hm_emo_sel = HM_EMO_DANCE; }
+        for (int k = 1; k < HM_EMOS && kb; k++) if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + k - 1), false)) hm_emote(k, "key");
+        used |= BIT(B_X);
+        if (g_hm_emo_wheel) {
+            if (down & BIT(B_LEFT)) g_hm_emo_sel = g_hm_emo_sel <= 1 ? HM_EMOS - 1 : g_hm_emo_sel - 1;
+            if (down & BIT(B_RIGHT)) g_hm_emo_sel = g_hm_emo_sel >= HM_EMOS - 1 ? 1 : g_hm_emo_sel + 1;
+            if (down & BIT(B_A)) hm_emote(g_hm_emo_sel, "A");
+            else if (down & BIT(B_B)) g_hm_emo_wheel = 0;
+            hm_send(h, 0);
+            return used | (down & (BIT(B_A) | BIT(B_B) | BIT(B_Y) | BIT(B_LEFT) | BIT(B_RIGHT) | BIT(B_UP) | BIT(B_DOWN)));
+        }
+    } else { g_hm_emo_wheel = 0; g_hm_xheld = 0; }
     if (!sitting) {
         float dx = 0, dy = 0;
         if (b & BIT(B_LEFT)) dx -= 1;
@@ -850,8 +902,55 @@ static void hm_sprite(ImDrawList *dl, int tex, int tw, int th, int av, int dir, 
     float v0 = (float)(av * 64 + (walk ? 32 : 0)) / th, v1 = v0 + (float)rows / th;
     dl->AddImage((ImTextureID)(intptr_t)tex, p0, p1, ImVec2(u0, v0), ImVec2(u1, v1), tint);
 }
+struct HmEnt { float x, y; int av, dir, walk, sit, rdy, emo; uint32_t ip, code, chara; double emo_t; };      /* (2026-12-15) rdy: READY over it; chara: its fighter's stock icon */
+/* (2026-12-16) an emote's frame: the dance from the walk (turning every third of a second, hopping), the punch / the gift /
+ * the phone from hall_pemo (pieces) or hall_cemo (premade looks), all looking down; the others: standing, looking down */
+static void hm_emo_draw(ImDrawList *dl, int tex, int tw, int th, const struct HmEnt &e, ImVec2 feet, float z, double now) {
+    double t = now - e.emo_t; if (t < 0) t = 0;
+    if (e.emo == HM_EMO_DANCE) {
+        static const int turn[4] = {3, 0, 1, 2};
+        ImVec2 f2(feet.x, feet.y - 3.0f * z * fabsf(sinf((float)t * 9.42f)));
+        hm_sprite(dl, tex, tw, th, e.av, turn[(int)(t * 3) % 4], 1, (int)(t * 12) % 6, f2, z, 32, IM_COL32(255, 255, 255, 255), e.code);
+        return;
+    }
+    int col = -1;
+    if (e.emo == HM_EMO_PUNCH) col = (int)(t * 12) % 6;
+    else if (e.emo == HM_EMO_GIFT) { int k = (int)(t * 6); col = 6 + (k > 9 ? 9 : k); }
+    else if (e.emo == HM_EMO_PHONE) { int k = (int)(t * 6); col = 16 + (k < 3 ? k : 3 + (k - 3) % 6); }
+    if (col >= 0) {
+        int pc = (e.code >> 31) && g_hp.n > 0;
+        int ew = 0, eh = 0, et = hall_art(ART_OURS, pc ? "hall_pemo" : "hall_cemo", &ew, &eh);
+        if (et && ew > 0 && eh > 0 && (!pc || (g_hp_tex.w == ew && g_hp_tex.h == eh))) {
+            ImVec2 p0(feet.x - 8 * z, feet.y - 31 * z), p1(p0.x + 16 * z, p0.y + 32 * z);
+            if (pc) {
+                int sel[HP_KINDS] = {(int)(e.code & 15), (int)(e.code >> 4 & 7), (int)(e.code >> 7 & 255), (int)(e.code >> 15 & 255), (int)(e.code >> 23 & 255) - 1};
+                for (int k = 0; k < HP_KINDS; k++) {
+                    if (sel[k] < 0 || sel[k] >= g_hp.nk[k]) continue;
+                    int s = g_hp.k[k][sel[k]].strip;
+                    float x = (float)((s % g_hp.row) * g_hp.sw + col * 16), y = (float)((s / g_hp.row) * g_hp.sh);
+                    dl->AddImage((ImTextureID)(intptr_t)et, p0, p1, ImVec2(x / ew, y / eh), ImVec2((x + 16) / ew, (y + 32) / eh));
+                }
+            } else {
+                float x = (float)(col * 16), y = (float)(e.av * 32);
+                dl->AddImage((ImTextureID)(intptr_t)et, p0, p1, ImVec2(x / ew, y / eh), ImVec2((x + 16) / ew, (y + 32) / eh));
+            }
+            return;
+        }
+    }
+    hm_sprite(dl, tex, tw, th, e.av, 3, 0, 0, feet, z, 32, IM_COL32(255, 255, 255, 255), e.code);
+}
+/* a bubble over the head at feet: 0 heart, 1 notes, 2 !, 3 Z, 4 a gift (hall_bubbles.rgba: 16 x 32, 2 frames each) */
+static void hm_bubble(ImDrawList *dl, int k, ImVec2 feet, float z, double t) {
+    int bw = 0, bh = 0, bt = hall_art(ART_OURS, "hall_bubbles", &bw, &bh);
+    if (!bt || bw < 16 * 2 * (k + 1) || bh < 32 || t < 0) return;
+    float pop = t < 0.15 ? (float)(t / 0.15) : 1.0f, bob = 1.2f * z * sinf((float)t * 4.0f);
+    int f = (int)(t * 3) % 2;
+    float w = 16 * z * pop, hh = 32 * z * pop;
+    ImVec2 p0(feet.x + 2 * z - w * 0.5f + 6 * z, feet.y - 31 * z - hh + 10 * z + bob);
+    float u = (float)((k * 2 + f) * 16) / bw;
+    dl->AddImage((ImTextureID)(intptr_t)bt, p0, ImVec2(p0.x + w, p0.y + hh), ImVec2(u, 0), ImVec2(u + 16.0f / bw, 32.0f / bh));
+}
 static void hm_parts_tex(void) { g_hp_tex.tex = g_hp.n > 0 ? hall_art(ART_OURS, "hall_parts", &g_hp_tex.w, &g_hp_tex.h) : 0; }
-struct HmEnt { float x, y; int av, dir, walk, sit, rdy; uint32_t ip, code, chara; };      /* (2026-12-15) rdy: READY over it; chara: its fighter's stock icon */
 static void hm_draw_intro(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H);
 static void hm_draw_picker(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, int ctex, int cw, int ch);
 /* the map in the rectangle v0..v1 of the hall's screen */
@@ -861,7 +960,14 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     const int room = g_hm_room;
     char id_lo[24], id_hi[24]; snprintf(id_lo, sizeof id_lo, "%s_lo", k_hm_base[room]); snprintf(id_hi, sizeof id_hi, "%s_hi", k_hm_base[room]);
     int lw = 0, lh = 0, hw = 0, hh = 0, cw = 0, ch = 0;
-    int lo = hall_art(ART_OURS, id_lo, &lw, &lh), hi = hall_art(ART_OURS, id_hi, &hw, &hh), ct = hall_art(ART_OURS, "hall_chars", &cw, &ch);
+    int lo = 0, hi = 0;
+    if (hm_xmas()) {                                    /* (2026-12-16) Christmas: its own pictures when the server has them (else the room's) */
+        char xl[24], xh[24]; snprintf(xl, sizeof xl, "%s_xlo", k_hm_base[room]); snprintf(xh, sizeof xh, "%s_xhi", k_hm_base[room]);
+        int xlw = 0, xlh = 0, xhw = 0, xhh = 0, a = hall_art(ART_OURS, xl, &xlw, &xlh), b2 = hall_art(ART_OURS, xh, &xhw, &xhh);
+        if (a && b2) { lo = a; hi = b2; lw = xlw; lh = xlh; hw = xhw; hh = xhh; }
+    }
+    if (!lo) { lo = hall_art(ART_OURS, id_lo, &lw, &lh); hi = hall_art(ART_OURS, id_hi, &hw, &hh); }
+    int ct = hall_art(ART_OURS, "hall_chars", &cw, &ch);
     hm_parts_tex();
     dl->AddRectFilled(v0, v1, IM_COL32(24, 20, 38, 255), H * 0.01f);
     if (!lo || !ct) {
@@ -905,6 +1011,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             float dx = tx - g_hm_show[at].x, dy = ty - g_hm_show[at].y, d = sqrtf(dx * dx + dy * dy), step = (110.0f + d * 4.0f) * dt;
             if (d > 80.0f || d <= step) { g_hm_show[at].x = tx; g_hm_show[at].y = ty; } else { g_hm_show[at].x += dx / d * step; g_hm_show[at].y += dy / d * step; }
             g_hm_show[at].look = wk[i].look; g_hm_show[at].av = wk[i].avatar; g_hm_show[at].code = wk[i].code; g_hm_show[at].t = now;
+            { int em = (wk[i].avatar >> 5) & 7; if (em != g_hm_show[at].emo) { g_hm_show[at].emo = em; g_hm_show[at].emo_t = now; } }      /* (2026-12-16) */
         }
         for (int j = 0; j < g_hm_nshow; ) if (now - g_hm_show[j].t > 1.0) g_hm_show[j] = g_hm_show[--g_hm_nshow]; else j++;      /* (no longer walking here) */
     }
@@ -931,9 +1038,10 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         if (!placed && room == 0 && (m->state == NET_HP_QUEUED) && h.sp_known && m->ip == h.me && h.sp_station >= 1 && h.sp_station <= HM_STATIONS && g_hm.st[h.sp_station].on) {
             const auto &ms = g_hm.st[h.sp_station]; e.x = (float)ms.bx1 + 10; e.y = (float)ms.by + 22; e.dir = 1; placed = 1;      /* (past the 6 the line lists) */
         }
-        if (!placed && m->ip == h.me) { e.x = g_hm_x; e.y = g_hm_y; e.dir = g_hm_tsit ? 1 : g_hm_dir; e.walk = g_hm_walking; e.sit = g_hm_tsit != 0; placed = 1; if (g_hm_tsit && hm_tour()->ready_me > 0) e.rdy = 1; }
+        if (!placed && m->ip == h.me) { e.x = g_hm_x; e.y = g_hm_y; e.dir = g_hm_tsit ? 1 : g_hm_dir; e.walk = g_hm_walking; e.sit = g_hm_tsit != 0; placed = 1; if (g_hm_tsit && hm_tour()->ready_me > 0) e.rdy = 1; e.emo = g_hm_emo; e.emo_t = g_hm_emo_t; }
         if (!placed) for (int j = 0; j < g_hm_nshow; j++) if (g_hm_show[j].ip == m->ip) {
-            e.x = g_hm_show[j].x; e.y = g_hm_show[j].y; e.dir = g_hm_show[j].look & 3; e.walk = (g_hm_show[j].look & 4) != 0; e.av = g_hm_show[j].av; e.code = g_hm_show[j].code;
+            e.x = g_hm_show[j].x; e.y = g_hm_show[j].y; e.dir = g_hm_show[j].look & 3; e.walk = (g_hm_show[j].look & 4) != 0; e.av = g_hm_show[j].av & 31; e.code = g_hm_show[j].code;
+            e.emo = e.walk ? 0 : g_hm_show[j].emo; e.emo_t = g_hm_show[j].emo_t;
             if (g_hm_show[j].look & 16) { e.sit = 1; e.dir = 1; e.walk = 0; if (g_hm_show[j].look & 32) e.rdy = 1; }
             placed = 1; }
         if (room == HM_COLI && cl_fighter(m->ip)) continue;      /* (the Coliseo's two fighters during their set: in the ring, cl_ring_draw) */
@@ -1004,10 +1112,33 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         ImVec2 feet = S(e.x, e.y);
         if (!e.sit) dl->AddCircleFilled(ImVec2(feet.x, feet.y - z), 5 * z, IM_COL32(0, 0, 0, 60), 12);      /* (its shadow) */
         if (e.sit) hm_sprite(dl, ct, cw, ch, e.av, 1, 0, 0, ImVec2(feet.x, feet.y + 7 * z), z, 23, IM_COL32(255, 255, 255, 255), e.code);      /* (seated: the top 23 px, its bottom on the seat) */
+        else if (e.emo) hm_emo_draw(dl, ct, cw, ch, e, feet, z, now);
         else hm_sprite(dl, ct, cw, ch, e.av, e.dir, e.walk, e.walk ? fr_walk : fr_idle, feet, z, 32, IM_COL32(255, 255, 255, 255), e.code);
+    }
+    for (int ei = 0; ei < nents; ei++) {                /* (2026-12-16) the emotes' bubbles, over everyone; a gift: over the nearest player too */
+        const HmEnt &e = ents[ei];
+        if (e.sit || !e.emo) continue;
+        double t = now - e.emo_t;
+        static const int bub[HM_EMOS] = {-1, 1, -1, -1, -1, 0, 2, 3};
+        if (bub[e.emo] >= 0) hm_bubble(dl, bub[e.emo], S(e.x, e.y - (e.emo == HM_EMO_DANCE ? 3.0f * fabsf(sinf((float)t * 9.42f)) : 0)), z, t);
+        if (e.emo == HM_EMO_GIFT && t > 1.4) {
+            int to = -1; float bd = 56.0f;
+            for (int k = 0; k < nents; k++) if (k != ei) { float d = sqrtf((ents[k].x - e.x) * (ents[k].x - e.x) + (ents[k].y - e.y) * (ents[k].y - e.y)); if (d < bd) { bd = d; to = k; } }
+            if (to >= 0) hm_bubble(dl, 4, S(ents[to].x, ents[to].y + (ents[to].sit ? 7.0f : 0)), z, t - 1.4);
+            else hm_bubble(dl, 4, S(e.x, e.y), z, t - 1.4);
+        }
     }
     if (room == HM_COLI) cl_ring_draw(dl, f, F, o, z, H, ct, cw, ch);      /* (2026-12-15) the fighters in the ring, the board over it */
     if (hi) dl->AddImage((ImTextureID)(intptr_t)hi, o, ImVec2(o.x + mw, o.y + mh));
+    if (hm_xmas() && room == HM_TOWN) {                 /* (2026-12-16) Christmas: snow falling on Smash Town */
+        for (int i = 0; i < 140; i++) {
+            float sp = 10.0f + (float)(i % 7) * 3.0f, x0 = (float)((i * 7919) % 997) / 997.0f * (float)lw;
+            float y = fmodf((float)((i * 4513) % 991) / 991.0f * (float)lh + (float)now * sp, (float)lh);
+            float x = x0 + 6.0f * sinf((float)now * 0.9f + (float)i);
+            float r = (i % 3 == 0 ? 1.1f : 0.7f) * z;
+            dl->AddCircleFilled(S(x, y), r, IM_COL32(255, 255, 255, i % 3 == 0 ? 230 : 170), 6);
+        }
+    }
     if (room == 1) hm_stage_draw(dl, f, F, o, z, H, meX, meY, 0);      /* (the beams, EN VIVO, the VS and the score: over them) */
     /* the places' names */
     {   float ax = 0; int an = 0, ay = 0;               /* (2026-12-15) the arcade machines: one name under all of them */
@@ -1164,6 +1295,20 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddText(F, ss, ImVec2(p.x - yw + ss * 0.5f, p.y - ss * 0.55f - bob), IM_COL32(40, 20, 0, 255), ys);
         dl->AddTriangleFilled(ImVec2(p.x, p.y - ss * 0.5f - bob), ImVec2(p.x, p.y + ss * 0.5f - bob), ImVec2(p.x + ss * 0.6f, p.y - bob), IM_COL32(255, 196, 60, 245));
     }
+    if (g_hm_emo_wheel) {                               /* (2026-12-16) the emotes' wheel: a row of 7 over the bottom of the map */
+        float s = H * 0.024f, cwid = s * 5.6f, tot = cwid * (HM_EMOS - 1), x0 = (v0.x + v1.x - tot) * 0.5f, y0 = v1.y - H * 0.16f;
+        dl->AddRectFilled(ImVec2(x0 - s, y0 - s * 2.2f), ImVec2(x0 + tot + s, y0 + s * 3.4f), IM_COL32(12, 10, 28, 230), s);
+        dl->AddRect(ImVec2(x0 - s, y0 - s * 2.2f), ImVec2(x0 + tot + s, y0 + s * 3.4f), IM_COL32(255, 191, 64, 220), s, 0, H * 0.002f);
+        const char *tt = g_hm_emo_wheel == 2 ? "EMOTES: left / right, let go of X" : "EMOTES: left / right, A (or the keys 1-7)  -  B: close";
+        dl->AddText(f, s * 0.8f, ImVec2((v0.x + v1.x - hs_w(f, s * 0.8f, tt)) * 0.5f, y0 - s * 1.8f), IM_COL32(255, 220, 140, 255), tt);
+        for (int k = 1; k < HM_EMOS; k++) {
+            int on = k == g_hm_emo_sel; ImVec2 a(x0 + cwid * (k - 1) + s * 0.2f, y0), b2(x0 + cwid * k - s * 0.2f, y0 + s * 2.6f);
+            dl->AddRectFilled(a, b2, on ? IM_COL32(120, 70, 215, 255) : IM_COL32(40, 44, 90, 235), s * 0.5f);
+            if (on) dl->AddRect(a, b2, IM_COL32(255, 255, 255, 255), s * 0.5f, 0, H * 0.003f);
+            char lb[24]; snprintf(lb, sizeof lb, "%d %s", k, k_hm_emo_name[k]);
+            dl->AddText(f, s * 0.85f, ImVec2((a.x + b2.x - hs_w(f, s * 0.85f, lb)) * 0.5f, (a.y + b2.y) * 0.5f - s * 0.45f), on ? IM_COL32(255, 255, 255, 255) : IM_COL32(200, 205, 230, 255), lb);
+        }
+    }
     {   float fa = hm_fade(); if (fa > 0) dl->AddRectFilled(v0, v1, IM_COL32(8, 6, 18, (int)(255 * fa))); }
     dl->PopClipRect();
     /* (2026-12-14, owner: "the map needs a full screen button") its button, top right: a click, ZL or the keyboard's F */
@@ -1236,7 +1381,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         else if (room != HM_COLI && cl_fight_on()) snprintf(what, sizeof what, "%s", "A MONEYMATCH at the COLISEO: press Y to walk there");
         else if (room == HM_TOWN) snprintf(what, sizeof what, "%s", "Smash Town: walk to the COLISEO or back into the SMASH HOUSE (B)");
         else if (room == HM_COLI) snprintf(what, sizeof what, "%s", "Coliseo: the desk sets up a moneymatch, the ring shows the fight (B: out)");
-        else snprintf(what, sizeof what, "%s", room == 1 ? "Walk to a station, the BRACKET TV or the door (B: back)" : room ? "Walk to a station, the board or the door (B: back)" : "Walk to a stool, a bench, a player or a place");
+        else snprintf(what, sizeof what, "%s", room == 1 ? "Walk to a station, the BRACKET TV or the door (B: back)  -  hold X: emotes" : room ? "Walk to a station, the board or the door (B: back)  -  hold X: emotes" : "Walk to a stool, a bench, a player or a place  -  hold X (or E): emotes");
         if (what[0]) {
             int a_ = g_hm_near.kind != HM_NONE;
             float w = hs_w(f, bs, what) + (a_ ? bs * 3.2f : bs * 1.2f);

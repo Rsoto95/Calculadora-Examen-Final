@@ -3254,6 +3254,7 @@ static int g_hm_av_open, g_hm_av_at, g_hm_intro;       /* the look picker (the m
 static int hm_ready(void);
 static void hm_set_view(int map, const char *why);
 static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can);
+static int hm_x_tap_take(void);                          /* (2026-12-16) X tapped on the map (held: the emotes) */
 static int hm_popup_keys(const NetHall *h, uint64_t down);
 static int hm_a_not_play(void);                         /* the map is on and A there is not to sit / queue / challenge */
 static int hm_troom_go(const char *why);               /* (2026-12-16) hall_map.inc: the Tournament Room on the map */
@@ -3494,7 +3495,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     else if ((down & BIT(B_Y)) && h.state != NET_HP_FREE) { net_hall_op(NET_HALL_STAND, 0, ""); printf("menu: hall screen: stood up\n"); fflush(stdout); }
     if (down & BIT(B_R)) hall_stage_list();              /* the stage list, at the stage chosen now */
     if (down & BIT(B_L)) hall_ctl_list();                /* the controls list */
-    if (down & BIT(B_X)) {                               /* the fighter list, at the fighter chosen now */
+    if ((down & BIT(B_X)) || (g_hm_view == 1 && hm_x_tap_take())) {      /* the fighter list, at the fighter chosen now (2026-12-16: on the map, X tapped; held: the emotes) */
         const char *id = net_hall_pick();
         g_hs_pick_open = 1;
         for (int i = 0; id[0] && i < HALL_FIGHTERS; i++) if (!strcmp(k_hall_fighters[i].id, id)) g_hs_pick_at = i;

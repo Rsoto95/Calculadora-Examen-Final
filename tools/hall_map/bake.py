@@ -495,6 +495,30 @@ ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "replays", 
          ("hall_colis.tmj", "hall_colis", ("colidesk", "ring", "town"), 0))                             # (2026-12-15) the Coliseo
 
 
+# ---- (2026-12-16, owner: "decora el lugar ... dale con las tres") Christmas: each room's lo / hi baked a second time as
+# <prefix>_xlo / <prefix>_xhi (packed, RLE1) with the pack's Christmas pieces (15_Christmas_Singles); the game draws them
+# instead between Dec 1 and Jan 6 (runtime/hall_map.inc hm_xmas). The same solid tiles: every piece stands on a solid
+# tile (a plant's, a wall), or is flat on the wall. The plants become lit trees with gifts at their feet.
+XMAS_THEME = "15_Christmas_Singles"
+XMAS_TREES = (2, 4, 7, 12, 14, 19)                  # (32 x 48, like the plants they stand in for)
+XMAS_GIFTS = (24, 25, 26, 27, 29)                   # (16 x 16)
+XMAS = {                                            # prefix -> [(piece, x, y, hi rows: the top drawn over the players)]
+    "hall_map": [(60, 94, 12, 0), (61, 174, 12, 0), (60, 254, 12, 0), (61, 334, 12, 0),          # wreaths on the wall between the TVs
+                 (69, 334, 448, 32), (75, 418, 448, 32),                                     # nutcrackers beside the door
+                 (56, 584, 12, 0), (54, 600, 12, 0), (56, 616, 12, 0)],                         # stockings by the shop
+    "hall_tmap": [(60, 120, 50, 0), (61, 160, 50, 0), (60, 460, 50, 0), (61, 500, 50, 0)],   # wreaths on the pink wall
+    "hall_town": [(59, 168, 84, 0),                                                          # a wreath over the Smash House's door
+                  (63, 120, 290, 0), (63, 568, 290, 0),                                      # ... and over the shops
+                  (69, 482, 128, 32), (73, 530, 128, 32)],                                   # nutcrackers at the Coliseo's door
+}
+
+
+def xmas_piece(art_root, n):
+    folder = os.path.join(art_root, "mi/1_Interiors/16x16/Theme_Sorter_Singles", XMAS_THEME)
+    first = sorted(f for f in os.listdir(folder) if f.endswith("_1.png"))[0]
+    return Image.open(os.path.join(folder, first[:-5] + str(n) + ".png")).convert("RGBA")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--art", default=None, help="the folder holding mi/ (the pack); default: as the .tmj says")
@@ -514,6 +538,8 @@ def main():
         if a.preview:
             pv = a.preview if not k else a.preview[:-4] + ("_tourney.png", "_town.png", "_coliseo.png")[k - 1]
         if bake_room(a, os.path.join(HERE, tmj), prefix, need, chars, part_lines if not k else [], pv, stations):
+            return 1
+        if prefix in XMAS and bake_room(a, os.path.join(HERE, tmj), prefix, need, chars, [], pv and pv[:-4] + "_xmas.png", stations, xmas=True):
             return 1
     return 0
 
@@ -560,6 +586,110 @@ def rle_file(path, im):
         f.write(b"".join(out))
 
 
+# ---- (2026-12-16, owner: "animaciones a los characters como bailes ... dale con las tres") the emotes: each piece's (and
+# each premade character's) frames of three of the pack's animations, all looking down, in a strip like hall_parts' (28
+# frames of 16 x 32): the punch (6), the gift (10), the phone (12). hall_pemo.rgba (the pieces, hall_parts' layout) and
+# hall_cemo.rgba (the premade characters, a row each); the game draws them while a walker shows an emote (its avatar byte's
+# top 3 bits). The dance is made in the game from the walk; hall_bubbles.rgba: the bubbles over the head (16 x 32, 2 frames
+# each: heart, notes, !, Z, a gift; the pack's UI_thinking_emotes)
+EMO_FRAMES = ((14, 18, 6), (10, 30, 10), (6, 0, 12))     # (sheet row, first column, frames): punch, gift, phone
+
+
+def emo_strip(sh):
+    strip = Image.new("RGBA", (PART_W, PART_H), (0, 0, 0, 0))
+    at = 0
+    for row, c0, n in EMO_FRAMES:
+        strip.paste(sh.crop((c0 * 16, row * 32, (c0 + n) * 16, row * 32 + 32)), (at * 16, 0))
+        at += n
+    return strip
+
+
+def bubbles(art_root, out):
+    ui = Image.open(os.path.join(art_root, "mi/4_User_Interface_Elements/UI_thinking_emotes_animation_16x16.png")).convert("RGBA")
+    tail = ui.crop((5 * 16, 48, 6 * 16, 64))             # (the heart's sample: its dots under the bubble)
+    gift = xmas_piece(art_root, 24)
+    frames = []
+    for f in range(2):
+        frames.append(ui.crop(((4 + f) * 16, 32, (5 + f) * 16, 64)))      # heart (with its own dots)
+        for cx, cy in ((6, 7), (0, 4), (6, 5)):                           # notes, !, Z
+            im = Image.new("RGBA", (16, 32), (0, 0, 0, 0))
+            im.paste(ui.crop(((cx + f) * 16, cy * 16, (cx + f + 1) * 16, (cy + 1) * 16)), (0, 0))
+            im.alpha_composite(tail, (0, 16))
+            frames.append(im)
+        im = Image.new("RGBA", (16, 32), (0, 0, 0, 0))                    # a gift in an empty bubble
+        im.paste(ui.crop(((6 + f) * 16, 64, (7 + f) * 16, 80)), (0, 0))
+        bb = gift.getbbox()
+        g = gift.crop(bb)
+        if g.size[0] > 10:
+            g = g.resize((10, max(1, g.size[1] * 10 // g.size[0])), Image.NEAREST)
+        im.alpha_composite(g, ((16 - g.size[0]) // 2, (16 - g.size[1]) // 2 - f))
+        im.alpha_composite(tail, (0, 16))
+        frames.append(im)
+    n = len(frames) // 2                                  # (2 frames of each: heart 0, notes 1, ! 2, Z 3, gift 4)
+    atlas = Image.new("RGBA", (16 * 2 * n, 32), (0, 0, 0, 0))
+    for f in range(2):
+        for k in range(n):
+            atlas.paste(frames[f * n + k], ((k * 2 + f) * 16, 0))
+    rle_file(os.path.join(out, "hall_bubbles.rgba"), atlas)
+
+
+def hat_paint(sh, kind):
+    """(2026-12-16) a Christmas hat from a pack piece's sheet: "santa" (the party cone: red, a white trim and pompom), "elf"
+    (the party cone in green), "xbeanie" (the beanie in red with a white band)"""
+    import colorsys
+    sh = sh.copy()
+    px = sh.load()
+    W, H = sh.size
+    def hsv(p):
+        return colorsys.rgb_to_hsv(p[0] / 255, p[1] / 255, p[2] / 255)
+    def outline(p):
+        h, s, v = hsv(p)
+        return v < 0.36 and s < 0.45
+    for y in range(H):
+        for x in range(W):
+            p = px[x, y]
+            if not p[3] or outline(p):
+                continue
+            h, s, v = hsv(p)
+            hd = h * 360
+            red = (hd < 25 or hd > 330) and s > 0.35
+            if kind == "santa":
+                if 200 <= hd <= 300:                       # (the tip: a white pompom)
+                    w = 255 if v > 0.6 else 205
+                    px[x, y] = (w, w, min(255, w + 8), p[3])
+                elif 35 <= hd <= 75:                       # (the dots: the cone's red)
+                    px[x, y] = (205, 40, 38, p[3])
+            elif kind == "elf":
+                if red or 35 <= hd <= 75:
+                    r, g, b = colorsys.hsv_to_rgb(0.34, 0.68, v)
+                    px[x, y] = (int(r * 255), int(g * 255), int(b * 255), p[3])
+                elif 200 <= hd <= 300:
+                    px[x, y] = (220, 40, 40, p[3]) if v > 0.6 else (160, 30, 34, p[3])
+            elif kind == "xbeanie":
+                r, g, b = colorsys.hsv_to_rgb(0.0, 0.78, min(1.0, v * 1.45))
+                px[x, y] = (int(r * 255), int(g * 255), int(b * 255), p[3])
+    # the white trim: in each 16 x 32 frame, the lowest 2 coloured rows of every column (not the outline) for the Santa hat
+    # and the beanie (its band)
+    if kind in ("santa", "xbeanie"):
+        for fy in range(0, H, 32):
+            for fx in range(0, W, 16):
+                for x in range(fx, fx + 16):
+                    ys = [y for y in range(fy, fy + 32) if px[x, y][3] and not outline(px[x, y])]
+                    if not ys:
+                        continue
+                    lo = max(ys)
+                    band = 3 if kind == "xbeanie" else 2
+                    for k, y in enumerate(range(lo, lo - band, -1)):
+                        if y in ys:
+                            w = 236 if k else 206
+                            px[x, y] = (w, w, min(255, w + 10), px[x, y][3])
+    return sh
+
+
+HATS = (("acc", 20, 1, "Accessory_19_Party_Cone_01.png", "santa"), ("acc", 20, 2, "Accessory_11_Beanie_01.png", "xbeanie"),
+        ("acc", 21, 1, "Accessory_19_Party_Cone_01.png", "elf"))
+
+
 def parts(art_root, out):
     import re
     root = os.path.join(art_root, CG)
@@ -573,24 +703,37 @@ def parts(art_root, out):
                 rows.append((int(m.group(1)), int(m.group(2) or 1), os.path.join(d, fn)))
         rows.sort()
         found += [(kind, st, co, path) for st, co, path in rows]
+    # (2026-12-16) the Christmas hats after the pack's accessories (a saved character keeps its pieces: they only add)
+    found += [(kind, st, co, (os.path.join(root, "Accessories", "16x16", fn), paint)) for kind, st, co, fn, paint in HATS]
     n = len(found)
     atlas = Image.new("RGBA", (PART_ROW * PART_W, ((n + PART_ROW - 1) // PART_ROW) * PART_H), (0, 0, 0, 0))
+    emo = Image.new("RGBA", atlas.size, (0, 0, 0, 0))
     lines = ["parts %d %d %d %d" % (n, PART_W, PART_H, PART_ROW)]
     for i, (kind, st, co, path) in enumerate(found):
-        sh = Image.open(path).convert("RGBA")
+        if isinstance(path, tuple):
+            sh = hat_paint(Image.open(path[0]).convert("RGBA"), path[1])
+        else:
+            sh = Image.open(path).convert("RGBA")
         strip = Image.new("RGBA", (PART_W, PART_H), (0, 0, 0, 0))
         for d in range(4):
             strip.paste(sh.crop((d * 96, 32, d * 96 + 16, 64)), (d * 16, 0))      # (the idle pose's first frame)
         strip.paste(sh.crop((0, 64, 384, 96)), (64, 0))                            # (the walk)
         atlas.paste(strip, ((i % PART_ROW) * PART_W, (i // PART_ROW) * PART_H))
+        emo.paste(emo_strip(sh), ((i % PART_ROW) * PART_W, (i // PART_ROW) * PART_H))
         lines.append("part %s %d %d %d" % (kind, st, co, i))
     rle_file(os.path.join(out, "hall_parts.rgba"), atlas)
+    rle_file(os.path.join(out, "hall_pemo.rgba"), emo)
+    cemo = Image.new("RGBA", (PART_W, CHARS * PART_H), (0, 0, 0, 0))
+    for c in range(CHARS):
+        cemo.paste(emo_strip(Image.open(os.path.join(art_root, CHAR_DIR % (c + 1))).convert("RGBA")), (0, c * PART_H))
+    rle_file(os.path.join(out, "hall_cemo.rgba"), cemo)
+    bubbles(art_root, out)
     print("parts: %d pieces (%s), %dx%d px, %d KB" % (n, ", ".join("%d %s" % (sum(1 for f in found if f[0] == k), k) for k, _, _ in PART_KINDS),
                                                   atlas.size[0], atlas.size[1], os.path.getsize(os.path.join(out, "hall_parts.rgba")) // 1024))
     return lines
 
 
-def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS):
+def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS, xmas=False):
     with open(mapfile, encoding="utf-8") as f:
         doc = json.load(f)
     W, H, TS = doc["width"], doc["height"], doc["tilewidth"]
@@ -655,8 +798,21 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS
                         im = screen_on(im, int(o["x"] // 16) + int(o["y"] // 16))
                     if pp.get("flip"):
                         im = im.transpose(Image.FLIP_TOP_BOTTOM)
-                    plist.append((o["y"] + im.size[1] + int(pp.get("z", 0)), int(round(o["x"])), int(round(o["y"])), im, int(pp.get("hi", 0))))
-    for _, x, y, im, hrows in sorted(plist, key=lambda t: t[0]):
+                    if xmas and pp["theme"] == "22_Museum_Singles" and pp["n"] in (196, 197):    # (a plant: a lit tree, gifts at its feet)
+                        k = len([1 for q in plist if q[5] == "tree"])
+                        im = xmas_piece(art_root, XMAS_TREES[k % len(XMAS_TREES)])
+                        ox, oy = int(round(o["x"])), int(round(o["y"]))
+                        plist.append((oy + im.size[1], ox, oy, im, int(pp.get("hi", 0)), "tree"))
+                        for j, gx in enumerate((-2, 18)):
+                            g = xmas_piece(art_root, XMAS_GIFTS[(k + j * 2) % len(XMAS_GIFTS)])
+                            plist.append((oy + im.size[1] + 1, ox + gx, oy + im.size[1] - 16, g, 0, "gift"))
+                        continue
+                    plist.append((o["y"] + im.size[1] + int(pp.get("z", 0)), int(round(o["x"])), int(round(o["y"])), im, int(pp.get("hi", 0)), ""))
+    if xmas:
+        for n, x, y, hrows in XMAS.get(prefix, []):
+            im = xmas_piece(art_root, n)
+            plist.append((y + im.size[1] if hrows else -1, x, y, im, hrows, "x"))
+    for _, x, y, im, hrows, _k in sorted(plist, key=lambda t: t[0]):
         if hrows > 0:
             hi.alpha_composite(im.crop((0, 0, im.size[0], min(hrows, im.size[1]))), (x, y))
             if hrows < im.size[1]:
@@ -763,6 +919,13 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS
         for b in bad:
             print("MAP ERROR:", b)
         return 1
+    if xmas:                                     # (the Christmas copy: only its two pictures, packed; the .map is the room's own)
+        rle_file(os.path.join(a.out, prefix + "_xlo.rgba"), lo)
+        rle_file(os.path.join(a.out, prefix + "_xhi.rgba"), hi)
+        print("baked %s/%s Christmas: %d KB" % (a.out, prefix, (os.path.getsize(os.path.join(a.out, prefix + "_xlo.rgba")) + os.path.getsize(os.path.join(a.out, prefix + "_xhi.rgba"))) // 1024))
+        if preview:
+            pv = lo.copy(); pv.alpha_composite(hi); pv.save(preview)
+        return 0
     rgba_file(os.path.join(a.out, prefix + "_lo.rgba"), lo)
     rgba_file(os.path.join(a.out, prefix + "_hi.rgba"), hi)
     lines = ["hallmap 1", "size %d %d %d" % (W, H, TS), "chars %d" % CHARS]
