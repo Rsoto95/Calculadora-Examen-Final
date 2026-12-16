@@ -309,6 +309,15 @@ static void tt_ctl_for_fighter(const char *fighter) {   /* the fighter's remembe
 
 /* ---------------------------------------------------------------- the keys */
 static void tourney_screen_tick(uint64_t b, uint64_t down) {
+    {   /* (2026-12-16, owner) F1 opens OVER the Tournament screen (it stays open behind F1): nothing of the pad reaches it,
+         * and after F1 closes not until every button is up */
+        static int cov_was, cov_wait; int cov = g_open && g_t_open;
+        if (cov && !cov_was) { printf("menu: tournament screen: F1 opened over it (it stays, without keys)%c", 10); fflush(stdout); }
+        if (!cov && cov_was) { cov_wait = 1; printf("menu: tournament screen: F1 closed: its keys again%c", 10); fflush(stdout); }
+        cov_was = cov;
+        if (cov) { b = 0; down = 0; }
+        else if (cov_wait) { if (b == 0) cov_wait = 0; b = 0; down = 0; }
+    }
     static int peek_n;
     if (g_t_open) net_tourney_get(&g_ts); else if ((++peek_n % 15) == 0) net_tourney_peek(&g_ts);
     NetTourney &t = g_ts;
@@ -367,7 +376,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             fflush(stdout);
         }
     }
-    if (g_t_open && (g_open || fight || g_hall_open)) tourney_screen_show(0, g_open ? "F1 opened" : fight ? "a fight began" : "the Ranked Room opened");
+    if (g_t_open && (fight || g_hall_open)) tourney_screen_show(0, fight ? "a fight began" : "the Ranked Room opened");      /* (2026-12-16: F1 no longer closes it) */
     /* (2026-12-15) the rooms' screen is over the main menu too: a watcher walking in the rooms is ready, and its game goes
      * to the watched fight from there (before: only with the rooms closed, so A at a station of the Tournament Room never
      * went to the fight and the set's players waited their minute) */
@@ -812,11 +821,16 @@ static void tt_fighter_card(ImDrawList *dl, ImFont *f, ImFont *F, int idx, ImVec
     dl->AddText(f, fs, ImVec2(a.x + k * 1.2f, n0.y + (b.y - n0.y) * 0.08f), IM_COL32(255, 255, 255, 255), cut);
     dl->AddText(f, fs * 0.8f, ImVec2(a.x + k * 1.2f, n0.y + (b.y - n0.y) * 0.5f), ready ? IM_COL32(96, 220, 120, 255) : IM_COL32(180, 185, 210, 255), label);
 }
+static void draw_tourney_screen_(void);
 static void draw_tourney_screen(void) {
+    if (!(g_open && g_t_open)) { draw_tourney_screen_(); return; }
+    MouseOff m; mouse_off(&m); draw_tourney_screen_(); mouse_back(&m);      /* (2026-12-16) under F1: without the mouse */
+}
+static void draw_tourney_screen_(void) {
     if (!g_t_open) return;
     NetTourney &t = g_ts;
     ImGuiIO &io = ImGui::GetIO();
-    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImDrawList *dl = g_open ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();      /* (2026-12-16) behind F1's window */
     ImFont *f = g_font_game ? g_font_game : ImGui::GetFont(), *F = g_font_game_big ? g_font_game_big : f;
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(165, 170, 195, 255), gold = IM_COL32(255, 196, 60, 255), green = IM_COL32(96, 220, 120, 255),

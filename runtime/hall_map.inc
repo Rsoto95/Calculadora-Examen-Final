@@ -731,6 +731,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
             if (g_hm_emo_wheel == 2) hm_emote(g_hm_emo_sel, "X let go");
             else if (!g_hm_emo_wheel) g_hm_x_tap = 1;  /* (a tap: the hall screen's fighter list) */
         }
+        if (hs_covered()) kb = 0;                       /* (2026-12-16) F1 over the rooms: its keys are F1's */
         if (kb && ImGui::IsKeyPressed(ImGuiKey_E, false)) { g_hm_emo_wheel = g_hm_emo_wheel ? 0 : 1; if (g_hm_emo_sel <= 0) g_hm_emo_sel = HM_EMO_DANCE; }
         for (int k = 1; k < HM_EMOS && kb; k++) if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + k - 1), false)) hm_emote(k, "key");
         used |= BIT(B_X);
@@ -1023,7 +1024,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         z = zz;
         ImGuiIO &io_ = ImGui::GetIO(); ImVec2 mp_ = io_.MousePos;      /* the wheel over the map */
         if (io_.MouseWheel != 0.0f && !g_hall_bg && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
-        if (!g_menu_kb_typing() && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
+        if (!hs_covered() && !g_menu_kb_typing() && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
             if (ImGui::IsKeyPressed(ImGuiKey_Equal, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, true)) hm_zoom_step(1, "+");
             if (ImGui::IsKeyPressed(ImGuiKey_Minus, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, true)) hm_zoom_step(-1, "-");
         }

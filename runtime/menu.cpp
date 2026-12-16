@@ -128,6 +128,25 @@ extern "C" void menu_guide_open(int g);
 static void set_open(int on);
 extern "C" int menu_input_blocked(void) { return g_enabled > 0 && (g_open || g_guard || g_hall_open || g_room_open || g_t_open || g_rs_open || guide_on()); }
 extern "C" int menu_hall_screen_open(void) { return g_enabled > 0 && g_hall_open; }
+/* (2026-12-16, owner: "f1 te saca de las rooms y te devuelve al main menu: no te deberia de sacar, te deberia de dejar ahi")
+ * F1 opens OVER the rooms' screen: the screen stays open (the player stays seated, heard and seen), drawn behind F1's
+ * window, and takes no button, key or click until F1 closes. */
+static int hs_covered(void) { return g_open && g_hall_open; }
+/* (2026-12-16, owner: "si quiero lo mismo" for the Tournament and Replays screens) a screen under F1 is drawn with the
+ * mouse taken away (its place, its buttons, its wheel are F1's): mouse_off before its drawing, mouse_back after. */
+struct MouseOff { ImVec2 mp; float wh, whh; bool dn[5], ck[5], rl[5], dc[5]; };
+static void mouse_off(MouseOff *m) {
+    ImGuiIO &io = ImGui::GetIO();
+    m->mp = io.MousePos; m->wh = io.MouseWheel; m->whh = io.MouseWheelH;
+    for (int i = 0; i < 5; i++) { m->dn[i] = io.MouseDown[i]; m->ck[i] = io.MouseClicked[i]; m->rl[i] = io.MouseReleased[i]; m->dc[i] = io.MouseDoubleClicked[i];
+                                  io.MouseDown[i] = io.MouseClicked[i] = io.MouseReleased[i] = io.MouseDoubleClicked[i] = false; }
+    io.MousePos = ImVec2(-100000.0f, -100000.0f); io.MouseWheel = 0.0f; io.MouseWheelH = 0.0f;
+}
+static void mouse_back(const MouseOff *m) {
+    ImGuiIO &io = ImGui::GetIO();
+    io.MousePos = m->mp; io.MouseWheel = m->wh; io.MouseWheelH = m->whh;
+    for (int i = 0; i < 5; i++) { io.MouseDown[i] = m->dn[i]; io.MouseClicked[i] = m->ck[i]; io.MouseReleased[i] = m->rl[i]; io.MouseDoubleClicked[i] = m->dc[i]; }
+}
 /* (2026-12-08, lobby 3.4, owner: "a chat in the Ranked Room") T (keyboard) asks to write a message; the right stick opens
  * the quick messages (hall_screen_tick) */
 static volatile LONG g_chat_type_req, g_chat_osk, g_chat_fail;
@@ -2922,7 +2941,8 @@ static int hall_line_place(const NetHall *h) {           /* this player's place 
 /* (2026-12-16, owner: "nada te tiene que llevar al main menu si estas en el ranked room, tournament o cualquier otro mapa en
  * el juego: para salirse de ahi tenes que cerrarlo manualmente y tiene que estar claro como salirse") g_hall_stay: this
  * player is in the rooms (their screen was opened) until it closes them ITSELF: F3 / Capture ("asked": hidden, still in
- * the room) or - / B and its question (out of the room). Every other close (F1, the Replays / Tournament screens, a
+ * the room) or - / B and its question (out of the room). F1 does not close it (2026-12-16: hs_covered, it opens over
+ * the rooms). Every other close (the Replays / Tournament screens, a
  * match, a watched game, a moneymatch) is a visit: hall_screen_tick opens the rooms again once the bare main menu is
  * back. g_hall_go_t: when the screen closed to go to a fight (the rooms are not put back over its start). */
 static int g_hall_stay;
@@ -3275,6 +3295,15 @@ static int hm_troom_go(const char *why);               /* (2026-12-16) hall_map.
 static int tt_in_now(void);                             /* (2026-12-16) tourney_screen.inc: this player is in a tournament */
 static int g_menu_kb_typing(void) { return ImGui::GetIO().WantTextInput; }
 static void hall_screen_tick(uint64_t b, uint64_t down) {
+    {   /* (2026-12-16) F1 over the rooms: nothing of the pad reaches them; after F1 closes, not until every button is up
+         * (the B that closed F1 is not the rooms' B) */
+        static int cov_was, cov_wait; int cov = hs_covered();
+        if (cov && !cov_was) { if (g_ct_on) ct_stop("F1 opened"); printf("menu: hall screen: F1 opened over it (it stays, without keys)%c", 10); fflush(stdout); }
+        if (!cov && cov_was) { cov_wait = 1; printf("menu: hall screen: F1 closed: its keys again%c", 10); fflush(stdout); }
+        cov_was = cov;
+        if (cov) { b = 0; down = 0; }
+        else if (cov_wait) { if (b == 0) cov_wait = 0; b = 0; down = 0; }
+    }
     if (shop_intro_tick(down)) return;
     NetHall h; net_hall_get(&h);
     if (g_hall_open && ac_tick(&h, b, down)) return;     /* (2026-12-15) an arcade machine: its panel or its game takes every key */
@@ -3301,7 +3330,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     }
     was_in = in; from_seen = in ? h.from : 0; was_wait = wait; was_pilot = pilot;
     if (toggle) { if (g_hall_open) hall_screen_show(0, "asked"); else if (in && !g_open && !fight) { if (!(tt_in_now() && hm_troom_go("F3: back to the tournament"))) hall_screen_show(1, "asked"); down = 0; } else if (!in) InterlockedIncrement(&g_tt_toggle); }      /* (2026-12-16, owner: "si apretas f3 cuando regresas no te regresa al torneo si no al main menu": in a tournament, the Tournament Room) */      /* (2026-12-05: not in the Ranked Room: F3 is the Tournament screen's) */
-    if (g_hall_open && (!in || g_open || fight)) { if (in && fight) g_hall_go_t = GetTickCount64(); hall_screen_show(0, !in ? "not in a hall any more" : fight ? "an online fight began" : "F1 opened"); }
+    if (g_hall_open && (!in || fight)) { if (in && fight) g_hall_go_t = GetTickCount64(); hall_screen_show(0, !in ? "not in a hall any more" : "an online fight began"); }      /* (2026-12-16: F1 no longer closes it: hs_covered) */
     if (g_hall_open && in && h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1 && (!h.sp_known || h.sp_both)) { g_hall_go_t = GetTickCount64(); hall_screen_show(0, "both players ready: off to the match"); }      /* (2026-12-04, owner) */
     {   /* (2026-12-05, a friend's test: "the controller did not work and the room screen did not go away") the screen took the
          * pads while the match loaded (it closed only at the match start, after the countdown): it closes once this game's
@@ -3849,19 +3878,34 @@ static void draw_hall_backdrop(void) {
     NetHall h; net_hall_get(&h);
     if (!(h.known && h.status == NET_HALL_IN)) return;
     ImGuiIO &io = ImGui::GetIO();
-    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImDrawList *dl = g_open ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();      /* (F1 over the Tournament / Replays screen: they are drawn behind its window, and so is this) */
     ImFont *f = g_font_game ? g_font_game : ImGui::GetFont(), *F = g_font_game_big ? g_font_game_big : f;
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(14, 12, 24, 255));
     if (g_hm_view == 1 && hm_ready()) { g_hall_bg = 1; draw_hall_map(dl, f, F, h, ImVec2(0, 0), ImVec2(W, H), H); g_hall_bg = 0; }
 }
+static void draw_hall_screen_(void);
 static void draw_hall_screen(void) {
+    if (!hs_covered()) { draw_hall_screen_(); return; }
+    /* (2026-12-16) F1 over the rooms: drawn behind F1's window, and the mouse is not there for it (its clicks, its
+     * wheel and its place are F1's) */
+    ImGuiIO &io = ImGui::GetIO();
+    const ImVec2 mp = io.MousePos; const float wh = io.MouseWheel, whh = io.MouseWheelH;
+    bool dn[5], ck[5], rl[5], dc[5];
+    for (int i = 0; i < 5; i++) { dn[i] = io.MouseDown[i]; ck[i] = io.MouseClicked[i]; rl[i] = io.MouseReleased[i]; dc[i] = io.MouseDoubleClicked[i];
+                                  io.MouseDown[i] = io.MouseClicked[i] = io.MouseReleased[i] = io.MouseDoubleClicked[i] = false; }
+    io.MousePos = ImVec2(-100000.0f, -100000.0f); io.MouseWheel = 0.0f; io.MouseWheelH = 0.0f;
+    draw_hall_screen_();
+    io.MousePos = mp; io.MouseWheel = wh; io.MouseWheelH = whh;
+    for (int i = 0; i < 5; i++) { io.MouseDown[i] = dn[i]; io.MouseClicked[i] = ck[i]; io.MouseReleased[i] = rl[i]; io.MouseDoubleClicked[i] = dc[i]; }
+}
+static void draw_hall_screen_(void) {
     if (!g_hall_open) { draw_hall_backdrop(); return; }
     if (g_chat_osk && osk_active()) return;              /* (2026-12-09) the on-screen keyboard is drawn under it: it shows alone */
     NetHall h; net_hall_get(&h);
     if (!(h.known && h.status == NET_HALL_IN)) return;
     ImGuiIO &io = ImGui::GetIO();
-    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImDrawList *dl = hs_covered() ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();      /* (2026-12-16) behind F1's window */
     ImFont *f = g_font_game ? g_font_game : ImGui::GetFont(), *F = g_font_game_big ? g_font_game_big : f;      /* (2026-12-04) the game's font */
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), gold = IM_COL32(255, 191, 64, 255), green = IM_COL32(96, 220, 120, 255),
