@@ -5840,7 +5840,9 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
         case EV_CHAR: io.AddInputCharacter((unsigned int)e.a); break;      /* a code point (SDL's text is UTF-8) */
 #endif
         case EV_KEY:
-            if (e.a == VK_ESCAPE && e.b && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(NULL, ImGuiPopupFlags_AnyPopupId)) { menu_request_toggle(); break; }
+            /* (2026-12-16, owner: "no funcionaba escape" in an arcade machine) only F1's own Esc: in the rooms (the loop runs
+             * for them since 12-15) Esc opened F1 over the arcade game and never reached it as a key */
+            if (e.a == VK_ESCAPE && e.b && g_open && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(NULL, ImGuiPopupFlags_AnyPopupId)) { menu_request_toggle(); break; }
             if (e.a == VK_CONTROL) io.AddKeyEvent(ImGuiMod_Ctrl, e.b != 0);
             if (e.a == VK_SHIFT) io.AddKeyEvent(ImGuiMod_Shift, e.b != 0);
             if (e.a == VK_MENU) io.AddKeyEvent(ImGuiMod_Alt, e.b != 0);
