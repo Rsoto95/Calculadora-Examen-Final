@@ -3563,8 +3563,8 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     if (now.w_tid && (old.w_tid != now.w_tid || old.w_set != now.w_set)) {      /* (lobby 2.7) watching a set now: the steps */
         say("tournament: watching set %d of tournament %d (%s; seat %d)", now.w_set, now.w_tid, now.w_names, now.w_seat);
         if (now.w_on && net_tourney_late_on()) snprintf(m, sizeof m, "You are watching %s.\nTheir game %d is already on: your game joins it now and plays it fast\nuntil it reaches them (a few seconds behind, as in the Ranked Room).\nTo stop: hold B, or Tournament > Bracket > the set > Y.", now.w_names, now.w_game);
-        else if (now.w_on) snprintf(m, sizeof m, "You are watching %s.\nTheir game %d is already on: you watch from their next game.\nStay on the main menu (or in the Tournament screen): your game goes to the fight by itself.\nTo stop: Tournament > Bracket > the set > Y.", now.w_names, now.w_game);
-        else snprintf(m, sizeof m, "You are watching %s.\nWhen their next game starts your game goes to the fight by itself.\nStay on the main menu (or in the Tournament screen).\nTo stop: Tournament > Bracket > the set > Y.", now.w_names);
+        else if (now.w_on) snprintf(m, sizeof m, "You are watching %s.\nTheir game %d is already on: you watch from their next game.\nStay in the rooms (or on the main menu): your game goes to the fight by itself\nand comes back to the rooms after it.\nTo stop: Tournament > Bracket > the set > Y.", now.w_names, now.w_game);
+        else snprintf(m, sizeof m, "You are watching %s.\nWhen their next game starts your game goes to the fight by itself\nand comes back after it. Stay in the rooms (or on the main menu).\nTo stop: Tournament > Bracket > the set > Y.", now.w_names);
         menu_popup("Tournament", m);
     }
     if (old.w_tid && !now.w_tid && old.known) {

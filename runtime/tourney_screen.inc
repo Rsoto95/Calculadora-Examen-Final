@@ -49,6 +49,7 @@ static float g_tb_cx, g_tb_cy, g_tb_zoom = 1.0f; static int g_tb_cam_ok, g_tb_fr
 static volatile LONG g_tt_req, g_tt_create_busy, g_tt_create_done;      /* (g_tt_toggle: menu.cpp, F3 / Capture) */
 static char g_tt_create_name[40];
 static int g_tt_seen_set = -2, g_tt_seen_game = -1, g_tt_after_game;
+static int g_tt_watch_room;                             /* (2026-12-15) the watched game was gone to from the rooms: back to them after it */
 /* (2026-12-11, Lenzzz) a new rival straight after a set: a gold line on the set's screen for 15 s from when it is first seen */
 static int g_tt_new_set = -1, g_tt_last_set = -2; static ULONGLONG g_tt_new_until; static char g_tt_prev_opp[33], g_tt_last_opp[33];
 static char g_tt_toast[160]; static double g_tt_toast_t;
@@ -293,8 +294,12 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         if (was_match && !im) g_tt_after_game = 1;
         was_match = im;
     }
+    if (g_tt_after_game && g_tt_watch_room && g_hall_open) g_tt_after_game = g_tt_watch_room = 0;      /* (the rooms opened again by themselves) */
     if (!g_t_open && !g_open && !g_hall_open && !fight && t.known && !rbn_hs_waiting() && !net_tourney_in_match() && match_start_on_main_menu()) {
-        if (g_tt_after_game && (tt_in(&t) || t.w_tid)) { g_tt_after_game = 0; tourney_screen_show(1, "a tournament game is over: back on the main menu"); }
+        /* (2026-12-15, owner: "cuando inicia la view te manda a main menu y no te deja en las rooms, deberias aparecer en las
+         * rooms") a game WATCHED from the rooms: the rooms again after it (where this player stood), not the Tournament screen */
+        if (g_tt_after_game && g_tt_watch_room && t.set < 0 && net_hall_member()) { g_tt_after_game = 0; g_tt_watch_room = 0; hall_screen_show(1, "the watched game is over: back to the rooms"); }
+        else if (g_tt_after_game && (tt_in(&t) || t.w_tid)) { g_tt_after_game = 0; g_tt_watch_room = 0; tourney_screen_show(1, "a tournament game is over: back on the main menu"); }
         else if (t.set >= 0 && (t.set != g_tt_seen_set || t.game != g_tt_seen_game)) {
             if (hm_tflow() && g_hm_tsit != hm_tflow() && hm_go_station("the main menu")) {}      /* (2026-12-14) the Tournament Room: walk to the set's station and sit (once; then as before) */
             else tourney_screen_show(1, "this player's set (or its next game) is ready");
@@ -327,9 +332,20 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         }
     }
     if (g_t_open && (g_open || fight || g_hall_open)) tourney_screen_show(0, g_open ? "F1 opened" : fight ? "a fight began" : "the Ranked Room opened");
-    if (t.w_tid && t.set < 0) net_tourney_watch_ready(!fight && !g_open && !g_hall_open && !rbn_hs_waiting() && !net_tourney_in_match() && !nnhid_pilot_on() && match_start_on_main_menu());   /* (lobby 2.9) */
-    if (t.w_tid && (t.w_go || t.w_on) && t.set < 0 && !fight && !g_open && !g_hall_open && !rbn_hs_waiting() && !net_tourney_in_match() && match_start_on_main_menu()) {      /* (lobby 2.7) the watched set's game starts: off to watch it */
-        if (net_tourney_watch_start()) { if (g_t_open) tourney_screen_show(0, "the watched set's game starts: off to watch it"); return; }
+    /* (2026-12-15) the rooms' screen is over the main menu too: a watcher walking in the rooms is ready, and its game goes
+     * to the watched fight from there (before: only with the rooms closed, so A at a station of the Tournament Room never
+     * went to the fight and the set's players waited their minute) */
+    int room_busy = 0;                                  /* (at a Ranked Room station or in its line, or on an arcade: not taken away from it) */
+    if (t.w_tid && net_hall_member()) { NetHall hh; net_hall_get(&hh); room_busy = (hh.known && hh.state != NET_HP_FREE) || g_ac_open; }
+    if (t.w_tid && t.set < 0) net_tourney_watch_ready(!fight && !g_open && !room_busy && !rbn_hs_waiting() && !net_tourney_in_match() && !nnhid_pilot_on() && match_start_on_main_menu());   /* (lobby 2.9) */
+    if (t.w_tid && (t.w_go || t.w_on) && t.set < 0 && !fight && !g_open && !room_busy && !rbn_hs_waiting() && !net_tourney_in_match() && match_start_on_main_menu()) {      /* (lobby 2.7) the watched set's game starts: off to watch it */
+        int room = g_hall_open || net_hall_member();
+        if (net_tourney_watch_start()) {
+            g_tt_watch_room = room;
+            if (g_t_open) tourney_screen_show(0, "the watched set's game starts: off to watch it");
+            if (g_hall_open) hall_screen_show(0, "the watched set's game starts: off to watch it");
+            return;
+        }
     }
     if (t.known && t.set >= 0 && t.set != g_tt_last_set) {
         if (g_tt_last_set >= 0) { g_tt_new_set = t.set; g_tt_new_until = 0; snprintf(g_tt_prev_opp, sizeof g_tt_prev_opp, "%s", g_tt_last_opp); }
