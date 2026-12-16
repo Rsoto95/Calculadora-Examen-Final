@@ -648,6 +648,13 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
     {   static int troom_test = -1;                     /* (test only) SSBU_HALL_TROOM_TEST=1: straight into the Tournament Room, before its TV */
         if (troom_test < 0) { const char *e = getenv("SSBU_HALL_TROOM_TEST"); troom_test = e && e[0] == '1'; }
         if (troom_test == 1 && hm_troom_ready()) { troom_test = 0; hm_troom_go("test"); g_hm_full = 1; } }
+    {   /* TEST ONLY (2026-12-16): SSBU_HALL_EMO_TEST=1 does every emote in turn (4 s each); SSBU_HALL_ROOM_TEST=<room> walks into that room */
+        static int et = -1, rt = -2; static double ent;
+        if (et < 0) { const char *e = getenv("SSBU_HALL_EMO_TEST"); et = e && e[0] == '1' ? 1 : 0; }
+        if (rt == -2) { const char *e = getenv("SSBU_HALL_ROOM_TEST"); rt = e && e[0] ? atoi(e) : -1; }
+        if (rt >= 0 && hm_room_can(rt) && g_hm_x >= 0) { hm_enter_room(rt, -1, -1, "test"); g_hm_full = 1; rt = -1; }
+        if (et == 1 && g_hm_x >= 0 && ImGui::GetTime() - ent > 4.0) { static int k; ent = ImGui::GetTime(); hm_emote(k % (HM_EMOS - 1) + 1, "test"); k++; }
+    }
     hm_go_station("the set is ready");
     if (g_hm_tsit) { const NetTourney *t = hm_tour(); if (t->known && (t->set < 0 || t->station != g_hm_tsit)) hm_tstand("the set is over"); }
     int sitting = h->state != NET_HP_FREE || g_hm_tsit;
