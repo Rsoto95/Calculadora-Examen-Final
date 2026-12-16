@@ -613,6 +613,9 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
     if (g_hm_room && !hm_room_can(g_hm_room)) g_hm_room = 0, g_hm_x = -1;
     if (g_hm_x < 0) hm_place_free((float)g_hm.ex, (float)g_hm.ey);
     if (g_hm_room != 0 && h->state != NET_HP_FREE && h->state != NET_HP_PLAYING) hm_enter_room(0, -1, -1, "sat in the Ranked Room");      /* (the list sat it there) */
+    {   static int troom_test = -1;                     /* (test only) SSBU_HALL_TROOM_TEST=1: straight into the Tournament Room, before its TV */
+        if (troom_test < 0) { const char *e = getenv("SSBU_HALL_TROOM_TEST"); troom_test = e && e[0] == '1'; }
+        if (troom_test == 1 && hm_troom_ready()) { troom_test = 0; hm_troom_go("test"); g_hm_full = 1; } }
     hm_go_station("the set is ready");
     if (g_hm_tsit) { const NetTourney *t = hm_tour(); if (t->known && (t->set < 0 || t->station != g_hm_tsit)) hm_tstand("the set is over"); }
     int sitting = h->state != NET_HP_FREE || g_hm_tsit;
