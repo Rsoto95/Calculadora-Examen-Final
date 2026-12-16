@@ -486,7 +486,9 @@ static void hm_map_back(const char *why) {
 /* every frame (tourney_screen_tick): a seated player stays on the others' maps while its Tournament screen or its fight is
  * shown; its set over (or moved): up */
 static void hm_tsit_keep(void) {
-    if (!g_hm_tsit) return;
+    /* (2026-12-16, owner: "como los saca de el room no se quedan en el tele") the Tournament screen opened from the map (the
+     * BRACKET TV, the poster): this player stays where it stood on the others' maps, facing it, until it is back */
+    if (!g_hm_tsit) { if (g_tt_from_map && g_t_open && !g_hall_open && g_hm_view == 1 && g_hm_x >= 0) { g_hm_walking = 0; g_hm_dir = 1; hm_send(NULL, 0); } return; }
     const NetTourney *t = hm_tour();
     if (t->known && (t->set < 0 || t->station != g_hm_tsit)) { hm_tstand("the set is over"); if (!g_hall_open) hm_off_map(); return; }
     if (!g_hall_open) hm_send(NULL, 0);
