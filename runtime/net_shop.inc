@@ -11,7 +11,8 @@
  * it has (its own, the rival's once here), the fight is the same either way. */
 #define T_SHOP 52
 #define T_SHOP_STATE 53
-#define SH_PART_MOST 32
+#define SH_PART_MOST 160                                /* (2026-12-15: 3 skins of every fighter = ~273 lines, ~48 parts: 32 parts
+                                                         * was too few and the whole state was thrown away, "no carga la tienda") */
 static SRWLOCK g_sh_lock = SRWLOCK_INIT;
 static NetShop g_sh;                                    /* (g_sh_lock) */
 static NetShopNote g_sh_notes[8]; static int g_sh_nnotes;     /* (g_sh_lock) the lobby's "ivt" news not shown yet */
@@ -41,7 +42,7 @@ int net_shop_notes(NetShopNote *out, int max) {
 static volatile LONG64 g_sh_watch;                      /* when the Shop / Locker screen last asked */
 static uint16_t g_sh_seq; static int g_sh_req_op, g_sh_pending; static uint32_t g_sh_req_arg; static char g_sh_req_txt[40];      /* (g_sh_lock) */
 static uint64_t g_sh_tx;
-static uint32_t g_sh_asm_ver; static int g_sh_asm_n; static uint32_t g_sh_asm_have; static uint16_t g_sh_asm_seq;
+static uint32_t g_sh_asm_ver; static int g_sh_asm_n; static uint8_t g_sh_asm_got[SH_PART_MOST]; static int g_sh_asm_have; static uint16_t g_sh_asm_seq;
 static uint8_t g_sh_asm[SH_PART_MOST][1200]; static int g_sh_asm_len[SH_PART_MOST];
 
 /* ---- the web base of the lobby: SSBU_SHOP_URL (a test's lobby), the project's server over https, another one's :8080 */
@@ -638,13 +639,14 @@ static void shop_state(const uint8_t *p, int n) {       /* (client thread) a SHO
     if (n < 8) return;
     uint16_t seq = g16(p); int part = p[2], parts = p[3]; uint32_t ver = g32(p + 4);
     if (parts < 1 || parts > SH_PART_MOST || part >= parts || n - 8 > (int)sizeof g_sh_asm[0]) return;
-    if (ver != g_sh_asm_ver || parts != g_sh_asm_n) { g_sh_asm_ver = ver; g_sh_asm_n = parts; g_sh_asm_have = 0; g_sh_asm_seq = seq; }
-    memcpy(g_sh_asm[part], p + 8, (size_t)(n - 8)); g_sh_asm_len[part] = n - 8; g_sh_asm_have |= 1u << part;
-    if (g_sh_asm_have != (parts == 32 ? 0xffffffffu : (1u << parts) - 1)) return;
+    if (ver != g_sh_asm_ver || parts != g_sh_asm_n) { g_sh_asm_ver = ver; g_sh_asm_n = parts; g_sh_asm_have = 0; memset(g_sh_asm_got, 0, sizeof g_sh_asm_got); g_sh_asm_seq = seq; }
+    memcpy(g_sh_asm[part], p + 8, (size_t)(n - 8)); g_sh_asm_len[part] = n - 8;
+    if (!g_sh_asm_got[part]) { g_sh_asm_got[part] = 1; g_sh_asm_have++; }      /* (the parts counted: any number of them, not a 32-bit mask) */
+    if (g_sh_asm_have != parts) return;
     static char all[SH_PART_MOST * 1200 + 1]; int len = 0;
     for (int i = 0; i < parts; i++) { memcpy(all + len, g_sh_asm[i], (size_t)g_sh_asm_len[i]); len += g_sh_asm_len[i]; }
     all[len] = 0;
-    g_sh_asm_have = 0; g_sh_asm_ver = 0;
+    g_sh_asm_have = 0; memset(g_sh_asm_got, 0, sizeof g_sh_asm_got); g_sh_asm_ver = 0;
     shop_parse(g_sh_asm_seq, all);
 }
 /* (a skin that did not load: its folder is redone next time, and the server counts it: 3 players -> out of the shop) */
