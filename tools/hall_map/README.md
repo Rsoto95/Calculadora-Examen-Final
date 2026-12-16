@@ -3,7 +3,7 @@
 The walk view of the Ranked Room (ZL / M in the room): a pixel-art copy of the club's own room.
 
 - `make_map.py` writes `hall_map.tmj` (Tiled JSON): the floor/wall tiles, the props (whole objects from the pack's
-  `Theme_Sorter_Singles`), the solid tiles, the 15 stations, the places (shop, ranking, tourney, replays, mirror), the entry.
+  `Theme_Sorter_Singles`), the solid tiles, the 15 stations, the places (shop, ranking, tourney, replays, youtube, mirror), the entry.
 - `bake.py` turns it into the 4 files the game loads from beside its exe:
   `hall_map.map` (text), `hall_map_lo.rgba` (under the players), `hall_map_hi.rgba` (over them), `hall_chars.rgba` (the looks).
   It also draws the room's light (the LED strip green -> cyan -> purple). `--preview x.png` saves a picture.

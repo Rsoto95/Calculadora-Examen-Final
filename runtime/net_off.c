@@ -131,6 +131,10 @@ void net_juke_op(int op, int kind, uint64_t id, const char *title) { (void)op; (
 int net_juke_state(NetJuke *out) { (void)out; return 0; }
 void net_coli_op(int op, int ft, uint32_t arg, int coins) { (void)op; (void)ft; (void)arg; (void)coins; }
 int net_coli_state(NetColi *out) { (void)out; return 0; }
+void net_tv_op(int op, int arg, const char *vid, uint32_t secs, const char *title) { (void)op; (void)arg; (void)vid; (void)secs; (void)title; }
+int net_tv_state(NetTv *out) { (void)out; return 0; }
+int net_tv_found(NetTvFound *out) { out->n = 0; return 0; }
+int net_tv_url(const char *key, const char *mine, char *out, int n) { (void)key; (void)mine; (void)out; (void)n; return 0; }
 int net_arc_go_take(NetArcGo *out) { (void)out; return 0; }
 void net_arc_send_in(const uint8_t *body, int n) { (void)body; (void)n; }
 int net_media_get(const char *name, const char *out_path, volatile long *count, uint32_t most) { (void)name; (void)out_path; (void)count; (void)most; return -1; }

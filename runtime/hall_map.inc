@@ -38,6 +38,11 @@ static int g_jk_off;                                   /* (2026-12-15, owner: "u
 static float g_jk_vol = 0.5f;                           /* (2026-12-15) the jukebox's volume (juke_screen.inc; hall_map.txt jkvol=) */
 static int jk_keys(uint64_t down);
 static void jk_open(const char *why);
+static int g_jk_fight;                                 /* (2026-12-16, owner: "un boton que este apagado por default ... para escuchar las canciones de la rocola mientras estas jugando en pelea") the Rocola in this player's fights (hall_map.txt jkfight=) */
+static int g_yt_vol = 80;                              /* (2026-12-16) the YouTube TV's volume 0..100 (yt_screen.inc; hall_map.txt ytvol=) */
+static void yt_open(const NetHall *h, const char *why);      /* (2026-12-16) yt_screen.inc: the Ranked Room's YouTube TV */
+static int yt_seat_ip(uint32_t ip);
+static char g_yt_on_now[96];                           /* what the TV plays, for the map ("" nothing; yt_frame writes it) */
 static void ad_when(long long when, char *big, size_t nb, char *brief, size_t nbr, char *left, size_t nl);      /* (ad_banner.inc) */
 static void test_shot(const char *what);                                                                         /* (menu.cpp, tests) */
 /* (2026-12-15, owner: "zoom in y zoom out a las salas para que podas ver todo el panorama"; "para ver bien la pantalla tenes que
@@ -197,7 +202,7 @@ static void hm_config_save(void) {
     char p[MAX_PATH + 64]; hm_dir_file(p, sizeof p, "hall_map.txt", "..\\config\\");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off);
+    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\njkfight=%d\nytvol=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off, g_jk_fight, g_yt_vol);
     fclose(f);
 }
 static void hm_config_load(void) {
@@ -215,6 +220,8 @@ static void hm_config_load(void) {
         else if (!strncmp(line, "tvlights=", 9)) g_tv_lights = atoi(line + 9) != 0;
         else if (!strncmp(line, "jkvol=", 6)) { int v = atoi(line + 6); g_jk_vol = (v < 0 ? 0 : v > 100 ? 100 : v) / 100.0f; }
         else if (!strncmp(line, "jkoff=", 6)) g_jk_off = atoi(line + 6) != 0;
+        else if (!strncmp(line, "jkfight=", 8)) g_jk_fight = atoi(line + 8) != 0;
+        else if (!strncmp(line, "ytvol=", 6)) { int v = atoi(line + 6); g_yt_vol = v < 0 ? 0 : v > 100 ? 100 : v; }
         else if (!strncmp(line, "zoom=", 5)) { int v = atoi(line + 5); g_hm_zoom = v < 0 ? 0 : v > 6 ? 6 : v; }
     }
     fclose(f);
@@ -332,7 +339,8 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "ranking")) return "See the live RANKING";
     if (!strncmp(name, "arcade", 6)) return "Play at the ARCADE";
     if (!strcmp(name, "tourney")) return g_hmr[1].ok ? "Go to the TOURNAMENT ROOM" : "TOURNAMENTS";
-    if (!strcmp(name, "replays")) return "REPLAYS";
+    if (!strcmp(name, "replays")) return "Watch your REPLAYS";
+    if (!strcmp(name, "youtube")) return "Sit down and watch the TV (YouTube)";
     if (!strcmp(name, "mirror")) return "Make your character";
     if (!strcmp(name, "bracket")) return "Watch the BRACKET (and sign up)";
     if (!strcmp(name, "exit")) return "Back to the Ranked Room";
@@ -353,6 +361,7 @@ static const char *hm_place_title(const char *name) {
     if (!strncmp(name, "arcade", 6)) return "ARCADE";
     if (!strcmp(name, "tourney")) return g_hmr[1].ok ? "TOURNAMENT ROOM" : "TOURNAMENTS";
     if (!strcmp(name, "replays")) return "REPLAYS";
+    if (!strcmp(name, "youtube")) return "TV";
     if (!strcmp(name, "mirror")) return "MIRROR";
     if (!strcmp(name, "bracket")) return "BRACKET";
     if (!strcmp(name, "exit")) return "RANKED ROOM";
@@ -801,6 +810,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         else if (!strcmp(nm, "exit")) hm_door_go(0, "A at the door");
         else if (!strcmp(nm, "stage")) tv_screen_open("A in front of the stage");      /* (2026-12-15) tv_screen.inc */
         else if (!strcmp(nm, "jukebox")) jk_open("A at the jukebox");      /* (2026-12-15) juke_screen.inc */
+        else if (!strcmp(nm, "youtube")) yt_open(h, "A at the TV");      /* (2026-12-16) yt_screen.inc */
         else if (!strcmp(nm, "town")) {                 /* (2026-12-15) Smash Town: from the Smash House or from the Coliseo */
             if (h->state != NET_HP_FREE) hs_toast("Leave your station or line first (B), then Smash Town", IM_COL32(255, 200, 90, 255));
             else hm_door_go(HM_TOWN, "A at the door");
@@ -868,6 +878,7 @@ static void hm_cz_step(int row, int dir) {
 /* the look picker and the first-time explanation: their own keys (1 = taken) */
 static int hm_popup_keys(const NetHall *h, uint64_t down) {
     if (cl_keys(down)) return 1;                        /* (2026-12-15) the Coliseo's screen (coli_screen.inc) */
+    if (yt_keys(down)) return 1;                        /* (2026-12-16) the YouTube TV (yt_screen.inc) */
     if (jk_keys(down)) return 1;                        /* (2026-12-15) the jukebox (juke_screen.inc; J opens it) */
     if (lr_keys(h, down)) return 1;                     /* (2026-12-15) the Ranking screen */
     if (tv_keys(down)) return 1;                        /* (2026-12-15) the stream on the whole screen (tv_screen.inc) */
@@ -1161,6 +1172,10 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             if (room == 1 && !strcmp(nm_, "bracket")) hm_bracket_tv(dl, f, F, o, z, H, now, g_hm.pl[i].x, g_hm.pl[i].y);      /* (2026-12-16) */
             ImVec2 p = S((float)g_hm.pl[i].x, (float)g_hm.pl[i].y + 12);
             hs_pill(dl, f, s, p.x, p.y, hm_place_title(nm_), IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1);
+            if (room == 0 && !strcmp(nm_, "youtube") && g_yt_on_now[0]) {      /* (2026-12-16) what the TV plays, and how many watch it */
+                ImVec2 q = S((float)g_hm.pl[i].x, (float)g_hm.pl[i].y - 66);
+                hs_pill(dl, f, s * 0.75f, q.x, q.y, g_yt_on_now, IM_COL32(60, 8, 12, 225), IM_COL32(255, 235, 235, 255), 1);
+            }
         }
         if (an) { ImVec2 p = S(ax / an - 8, (float)ay + 12); hs_pill(dl, f, s, p.x, p.y, "ARCADE", IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1); }
     }
@@ -1258,8 +1273,9 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
                 else for (int k = 0; k < st->nq && k < 6; k++) if (st->q[k] == m->ip) watching = 1;
             }
             if (!fighting && !watching && ps && ps->playing && m->state == NET_HP_QUEUED) watching = 1;      /* (past the 6 the line lists) */
-            if (fighting || watching) {
-                const char *tt_ = fighting ? "FIGHTING" : "WATCHING"; float rs = ns * 0.95f, rw = hs_w(F, rs, tt_) + rs, ry = top - ns * 1.75f - rs * 0.65f;
+            const int tv_ = !fighting && !watching && yt_seat_ip(m->ip);      /* (2026-12-16) seated at the YouTube TV */
+            if (fighting || watching || tv_) {
+                const char *tt_ = fighting ? "FIGHTING" : tv_ ? "WATCHING TV" : "WATCHING"; float rs = ns * 0.95f, rw = hs_w(F, rs, tt_) + rs, ry = top - ns * 1.75f - rs * 0.65f;
                 ImU32 bg = fighting ? IM_COL32(210, 40, 55, 240) : IM_COL32(40, 110, 210, 235);
                 if (fighting) ry -= z * hs_pulse(3);
                 dl->AddRectFilled(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), bg, rs * 0.65f);

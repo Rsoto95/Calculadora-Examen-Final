@@ -396,6 +396,27 @@ typedef struct {
 } NetJuke;
 void net_juke_op(int op, int kind, uint64_t id, const char *title);
 int net_juke_state(NetJuke *out);   /* 1: the lobby's latest (at most 15 s old); 0: none (an older lobby, not in the room) */
+/* (2026-12-16, lobby 3.12) the Rocola in this game's fights, on / off: the song does not wait while this player fights */
+enum { NET_JUKE_FIGHT_ON = 6, NET_JUKE_FIGHT_OFF = 7 };
+/* (2026-12-16, lobby 3.12) the Ranked Room's YouTube TV (tools/net/tv.py): TV ops to the lobby, TV_STATE from it. The video
+ * is YouTube's own player in a browser window (tv_yt.cpp) on the page net_tv_url gives; the lobby keeps the room's clock. */
+enum { NET_TV_QUEUE = 1, NET_TV_UNQUEUE, NET_TV_SKIP, NET_TV_LOOK, NET_TV_PAUSE, NET_TV_MOVE, NET_TV_SIT, NET_TV_STAND, NET_TV_SEARCH, NET_TV_VOLUME };
+typedef struct { char vid[12]; uint32_t s; char who[32], title[128]; } NetTvRow;      /* who: who queued it (a search result: its channel) */
+typedef struct {
+    int playing, paused;            /* a video is on; someone paused it */
+    int voted, admin, mine_now, seated_me;      /* I voted to skip; I may pause / move / skip; it is my video; the lobby has me seated */
+    int seated, votes, need, my_place, qlen, nrows;
+    uint32_t elapsed_ms, len_ms; double rx_s;   /* rx_s: when it came (juke_now_s's clock); len_ms 0: not known yet */
+    char key[16], mine[16];         /* the room's TV and this game's own word: the page's address (net_tv_url) */
+    NetTvRow now, rows[6];
+    uint32_t seats[32]; int nseats; /* who is seated (their lobby addresses) */
+    int msg_n; char msg[104];       /* a message for this game, shown when msg_n changes */
+} NetTv;
+typedef struct { int n; char text[64]; int nrows; NetTvRow rows[8]; } NetTvFound;      /* n: counts this game's searches (0: none yet) */
+void net_tv_op(int op, int arg, const char *vid, uint32_t secs, const char *title);
+int net_tv_state(NetTv *out);       /* 1: the lobby's latest (at most 15 s old); 0: none (an older lobby, not in the room) */
+int net_tv_found(NetTvFound *out);  /* the last search's results; -> its n */
+int net_tv_url(const char *key, const char *mine, char *out, int n);      /* the page of the room's TV on the club's server; 0: no server */
 /* (2026-12-15, lobby 3.10) the Coliseo of Smash Town (tools/net/coliseo.py): ONE big moneymatch at a time, first to 3 / 5 /
  * 7 / 10, announced to the whole club; the public puts SotoCoins in a pool. COLI ops to the lobby, COLI_STATE from it (to
  * every game on the lobby, in a room or not). */

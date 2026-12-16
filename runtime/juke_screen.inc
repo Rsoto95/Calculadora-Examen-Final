@@ -402,11 +402,15 @@ extern "C" int rbn_spectating(void);                    /* (net_session.c) this 
    unless the player turned the Rocola off for itself */
 static void jk_spec_frame(void) {
     if (GetTickCount64() - g_jk_frame_t < 200) return;      /* (the room's screen is up: jk_frame does it) */
-    if (g_jk_off || !dm_fight_on() || !rbn_spectating() || !net_hall_member()) return;
+    /* (2026-12-16, owner: "un boton que este apagado por default ... si la gente lo enciende las canciones de la rocola se
+       escuchan dentro de la pelea no solo el espectador") with "Rocola in my fights" on, this player's own fights too. Only
+       the sound already mixed: nothing of the fight itself */
+    if (g_jk_off || !dm_fight_on() || !(rbn_spectating() || g_jk_fight) || !net_hall_member()) return;
     static int said;
+    if (g_jk_fight) { static ULONGLONG told; if (GetTickCount64() - told > 15000) { told = GetTickCount64(); net_juke_op(NET_JUKE_FIGHT_ON, 0, 0, ""); } }      /* (the lobby keeps the song going for it) */
     if (!net_juke_state(&g_jk) || !g_jk.playing) return;
     g_jk_known = 1;
-    if (!said) { said = 1; printf("menu: jukebox: plays while this game watches a fight%c", 10); fflush(stdout); }
+    if (!said) { said = 1; printf("menu: jukebox: plays while this game %s a fight%c", rbn_spectating() ? "watches" : "plays", 10); fflush(stdout); }
     juke_frame(1, g_jk.now.kind, g_jk.now.id, g_jk.rx_s - g_jk.elapsed_ms / 1000.0, g_jk_vol);
 }
 static void jk_frame(const NetHall *h) {
@@ -429,7 +433,8 @@ static void jk_frame(const NetHall *h) {
     int kind = -1; uint64_t id = 0; double start = 0;
     if (g_jk_known && g_jk.playing) { kind = g_jk.now.kind; id = g_jk.now.id; start = g_jk.rx_s - g_jk.elapsed_ms / 1000.0; }
     if (room == 2 && g_hm_room >= HM_TOWN && jk_ambient(g_hm_room, &id, &start)) juke_frame(1, 0, id, start, g_jk_vol);      /* (Smash Town, the Coliseo: their own music) */
-    else juke_frame(room, room == 1 && !g_jk_off ? kind : -1, id, start, g_jk_vol);      /* (the Rocola off for this player: nothing plays here) */
+    else juke_frame(room, room == 1 && !g_jk_off && !g_yt_open ? kind : -1, id, start, g_jk_vol);      /* (the Rocola off for this player, or seated at the YouTube TV: nothing plays here) */
+    if (g_jk_fight && room == 1) { static double told = -100; if (now - told > 15.0) { told = now; net_juke_op(NET_JUKE_FIGHT_ON, 0, 0, ""); } }      /* (2026-12-16, lobby 3.12) said again now and then: a lobby restarted, a room entered again */
     static int broke_was;
     if (g_jk_known && g_jk.broke && !broke_was) hs_toast("You need 1 SotoCoin to put a song in the queue", IM_COL32(255, 120, 90, 255));
     broke_was = g_jk_known && g_jk.broke;
@@ -495,6 +500,12 @@ static void jk_act(int tab, int sel) {                  /* A on a row */
         if (t) CloseHandle(t); else InterlockedExchange(&g_jk_up_busy, 0);
     }
 }
+static void jk_fight_toggle(void) {                     /* (2026-12-16) "Rocola in my fights": off by default */
+    g_jk_fight = !g_jk_fight; hm_config_save();
+    net_juke_op(g_jk_fight ? NET_JUKE_FIGHT_ON : NET_JUKE_FIGHT_OFF, 0, 0, "");
+    printf("menu: jukebox: in this player's fights: %s\n", g_jk_fight ? "on" : "off"); fflush(stdout);
+    hs_toast(g_jk_fight ? "Rocola in your fights: ON. You will hear the Rocola's songs while you fight" : "Rocola in your fights: OFF. Your fights have the stage's music", IM_COL32(200, 200, 255, 255));
+}
 static int jk_keys(uint64_t down) {                     /* its keys while open (1 = taken) */
     if (!g_jk_open) {
         int jb = 0; for (int i = 0; i < 20; i++) if (nnpad_kb_vk(i) == 'J') jb = 1;
@@ -523,6 +534,7 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
         else { net_juke_op(NET_JUKE_SKIP, 0, 0, ""); hs_toast(g_jk.admin || g_jk.mine_now ? "Song skipped" : "You voted to skip this song", IM_COL32(200, 200, 255, 255)); }
         return 1;
     }
+    if (tab == JK_NOW && (down & (BIT(B_LEFT) | BIT(B_RIGHT)))) { jk_fight_toggle(); return 1; }      /* (2026-12-16) the Rocola in my fights */
     if (tab == JK_NOW) {
         if ((down & BIT(B_X)) && g_jk.my_place) { net_juke_op(NET_JUKE_UNQUEUE, 0, 0, ""); hs_toast("Your song left the queue: your SotoCoin is back", IM_COL32(200, 200, 255, 255)); }
         if ((down & BIT(B_MINUS)) && g_jk.admin && g_jk.playing && g_jk.now.kind == 1) { net_juke_op(NET_JUKE_REMOVE, 0, 0, ""); hs_toast("That club song was taken out of the club's songs", IM_COL32(255, 160, 120, 255)); g_jk_club_at = -100; }
@@ -649,6 +661,18 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     /* the tabs */
     float tx = W * 0.035f, ty = H * 0.235f;
     ImVec2 mp = ImGui::GetIO().MousePos; int click = ImGui::IsMouseClicked(0);
+    {   /* (2026-12-16, owner) "Rocola in my fights", off by default: a switch beside the title, clicked (or Left / Right on NOW PLAYING) */
+        const char *lab = g_jk_fight ? "IN MY FIGHTS: ON" : "IN MY FIGHTS: OFF";
+        float lw = hs_w(f, s * 0.85f, lab) + s * 3.4f, lx = W * 0.035f + H * 0.26f;
+        ImVec2 a(lx, H * 0.036f), b(lx + lw, H * 0.036f + s * 1.5f);
+        int over = mp.x >= a.x && mp.x <= b.x && mp.y >= a.y && mp.y <= b.y;
+        dl->AddRectFilled(a, b, g_jk_fight ? IM_COL32(40, 130, 70, 245) : over ? IM_COL32(70, 50, 100, 245) : IM_COL32(44, 34, 70, 245), s * 0.75f);
+        float kx = g_jk_fight ? a.x + s * 1.75f : a.x + s * 0.75f;      /* the knob */
+        dl->AddRectFilled(ImVec2(a.x + s * 0.3f, a.y + s * 0.3f), ImVec2(a.x + s * 2.2f, b.y - s * 0.3f), IM_COL32(0, 0, 0, 110), s * 0.45f);
+        dl->AddCircleFilled(ImVec2(kx, (a.y + b.y) * 0.5f), s * 0.38f, g_jk_fight ? IM_COL32(150, 255, 170, 255) : dim, 16);
+        dl->AddText(f, s * 0.85f, ImVec2(a.x + s * 2.7f, a.y + s * 0.3f), g_jk_fight ? white : dim, lab);
+        if (over && click) jk_fight_toggle();
+    }
     for (int i = 0; i < 4; i++) {
         float tw = hs_w(f, s, k_jk_tabs[i]) + s * 1.6f;
         ImVec2 a(tx, ty), b(tx + tw, ty + s * 1.7f);
@@ -804,7 +828,7 @@ static void jk_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     float by = H * 0.95f, bs = H * 0.022f, bx = W * 0.03f;
     if (g_jk_searching && g_ct_on) { hs_button(dl, f, bs, &bx, by, "Enter", "Done"); hs_button(dl, f, bs, &bx, by, "Esc", "Clear"); return; }
     const char *qa = g_jk.my_place ? "Change my song (free)" : "Queue it (1 SotoCoin)";
-    if (tab == JK_NOW) { hs_button(dl, f, bs, &bx, by, "A", "Choose a song"); if (g_jk.my_place) hs_button(dl, f, bs, &bx, by, "X", "Take my song out"); }
+    if (tab == JK_NOW) { hs_button(dl, f, bs, &bx, by, "A", "Choose a song"); if (g_jk.my_place) hs_button(dl, f, bs, &bx, by, "X", "Take my song out"); hs_button(dl, f, bs, &bx, by, "Left/Right", g_jk_fight ? "Rocola in my fights: ON" : "Rocola in my fights: OFF"); }
     else if (tab == JK_MINE) { hs_button(dl, f, bs, &bx, by, "A", qa); hs_button(dl, f, bs, &bx, by, "X", "Add songs"); hs_button(dl, f, bs, &bx, by, "-", "Open the folder"); }
     else { hs_button(dl, f, bs, &bx, by, "A", qa); hs_button(dl, f, bs, &bx, by, "X", "Search"); }
     hs_button(dl, f, bs, &bx, by, "Y", g_jk.admin || g_jk.mine_now ? "Skip the song" : "Vote to skip");
