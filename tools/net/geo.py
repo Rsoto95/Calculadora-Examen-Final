@@ -19,6 +19,10 @@ BLOCK_FILES = ("vpn-v4.txt", "vpn-v6.txt", "datacenter-v4.txt", "datacenter-v6.t
 # (2026-12-15, owner: a friend in Norway) countries let in besides Latin America: one two-letter code a line (# comments),
 # read with the other files (within the hour; at once when alta starts). An invitation is still needed and VPNs still stop.
 ALLOW_FILE = "allow_countries.txt"
+# (2026-12-16, a guest in Guatemala was told "Apaga tu VPN" with none on: the list calls his provider's ranges, UFINET
+# Guatemala and Infinitum, data centres) ranges of home / business providers the lists get wrong: one network a line
+# (181.78.48.0/22, # comments). An address in one is never "vpn"; its country is still checked.
+RANGES_FILE = "allow_ranges.txt"
 
 
 def _ip(s):
@@ -54,6 +58,7 @@ class Geo:
         self.block = {4: Ranges(), 6: Ranges()}
         self.ready = False
         self.allowed = LATAM
+        self.homes = []
         self.reload()
         threading.Thread(target=self._keep_fresh, daemon=True).start()
 
@@ -68,7 +73,7 @@ class Geo:
 
     def _stamp(self):
         out = []
-        for f in (COUNTRY_FILE,) + BLOCK_FILES + (ALLOW_FILE,):
+        for f in (COUNTRY_FILE,) + BLOCK_FILES + (ALLOW_FILE, RANGES_FILE):
             try:
                 out.append(os.path.getmtime(os.path.join(self.dir, f)))
             except OSError:
@@ -122,12 +127,24 @@ class Geo:
         nets.sort()
         for v, a, b in nets:
             block[v].add(a, b, True)
+        homes = []
+        try:
+            with open(os.path.join(self.dir, RANGES_FILE), encoding="utf-8") as f:
+                for ln in f:
+                    ln = ln.split("#")[0].strip()
+                    if ln:
+                        try:
+                            homes.append(ipaddress.ip_network(ln, strict=False))
+                        except ValueError:
+                            continue
+        except OSError:
+            pass
         with self.lock:
-            self.country, self.block, self.stamp, self.allowed = country, block, st, allowed
+            self.country, self.block, self.stamp, self.allowed, self.homes = country, block, st, allowed, homes
             self.ready = nrows > 0
         self.log("geo: %d country ranges, %d VPN / data centre ranges%s%s" % (
             len(country[4].st) + len(country[6].st), len(block[4].st) + len(block[6].st), "" if nrows else " (NO COUNTRY DATA: everyone passes)",
-            "; also let in: " + " ".join(sorted(extra)) if extra else ""))
+            ("; also let in: " + " ".join(sorted(extra)) if extra else "") + ("; %d provider range(s) never VPN" % len(homes) if homes else "")))
 
     def check(self, addr):
         """(ok, country, why): why is '' when ok, else 'country' or 'vpn'"""
@@ -141,7 +158,7 @@ class Geo:
             if not self.ready:
                 return True, "?", ""
             c = self.country[a.version].find(int(a)) or "?"          # ("--": a country outside Latin America)
-            vpn = bool(self.block[a.version].find(int(a)))
+            vpn = bool(self.block[a.version].find(int(a))) and not any(a.version == n.version and a in n for n in self.homes)
         if c not in self.allowed:
             return False, c, "country"
         if vpn:

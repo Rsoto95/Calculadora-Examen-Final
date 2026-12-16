@@ -26,6 +26,15 @@ class GeoTest(unittest.TestCase):
         self.assertEqual(g.check("9.9.9.9"), (False, "?", "country"))           # (unknown: refused)
         self.assertEqual(g.check("::ffff:1.0.0.9"), (True, "MX", ""))
         self.assertEqual(g.check("192.168.1.5")[0], True)
+        # (2026-12-16) a provider's range the list calls a data centre: never "vpn"; another country in it is still refused
+        with open(os.path.join(d, "vpn-v4.txt"), "w") as f:
+            f.write("5.1.0.0/16\n1.0.1.0/24\n")
+        with open(os.path.join(d, G.RANGES_FILE), "w") as f:
+            f.write("# a provider\n5.1.2.0/24  # homes\n1.0.1.0/24\nnot a range\n")
+        g = G.Geo(d, log=lambda *_: None)
+        self.assertEqual(g.check("5.1.2.3"), (True, "HN", ""))
+        self.assertEqual(g.check("5.1.3.3"), (False, "HN", "vpn"))
+        self.assertEqual(g.check("1.0.1.7"), (False, "--", "country"))
 
 
 if __name__ == "__main__":
