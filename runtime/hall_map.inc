@@ -1065,7 +1065,9 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             if (st->p1 == m->ip) { e.x = (float)ms.s1x; e.y = (float)ms.s1y; e.sit = 1; e.dir = 1; placed = 1; e.rdy = st->fl_known && (st->fl[0] & 1) && !st->playing; if (!e.chara) e.chara = st->ch[0]; }
             else if (st->p2 == m->ip) { e.x = (float)ms.s2x; e.y = (float)ms.s2y; e.sit = 1; e.dir = 1; placed = 1; e.rdy = st->fl_known && (st->fl[1] & 1) && !st->playing; if (!e.chara) e.chara = st->ch[1]; }
             else for (int k = 0; k < st->nq && k < 6; k++) if (st->q[k] == m->ip) {      /* the bench: 4 seats, the rest stand behind it */
-                if (k < 4) { e.x = (float)ms.bx0 + 8 + 16 * k; e.y = (float)ms.by - 1; e.sit = 1; e.dir = 1; }
+                /* (2026-12-17, owner: "los dos espectadores estan en un solo sillon, tienen que estar en sillones separados")
+                 * the bench is two sofas: the first on the left one, the second on the right one, then their other seats */
+                if (k < 4) { const float half = (float)(ms.bx1 - ms.bx0) * 0.5f; e.x = (float)ms.bx0 + (k & 1 ? half : 0.0f) + 8 + 16 * (k >> 1); e.y = (float)ms.by - 1; e.sit = 1; e.dir = 1; }
                 else { e.x = (float)ms.bx0 + 16 + 24 * (k - 4); e.y = (float)ms.by + 22; e.dir = 1; }
                 placed = 1;
             }
@@ -1300,14 +1302,51 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             snprintf(g_hm_bub[slot].text, sizeof g_hm_bub[slot].text, "%s", cl[i].text);
         }
     }
+    /* (2026-12-17, owner: "sus nombres no tienen que traslapar") players side by side (a station's two fighters, its
+     * watchers on the sofas): a name that would cover one already placed goes one row up, and the pills (FIGHTING,
+     * WATCHING, READY) go over the highest name under them, one pill for the neighbours that would show the same one */
+    struct HmTag { float x0, x1, top, top0; int ok; };
+    static HmTag tg[NET_HALL_MEMBERS];
+    struct HmPill { float x0, x1, y; const char *t; };
+    static HmPill pills[NET_HALL_MEMBERS * 2]; int npills = 0;
+    float tag_ns = 2.9f * z; if (tag_ns < H * 0.019f) tag_ns = H * 0.019f;
+    for (int ei = 0; ei < nents && ei < NET_HALL_MEMBERS; ei++) {
+        const HmEnt &e = ents[ei];
+        const NetHallMember *m = hm_member(&h, e.ip);
+        tg[ei].ok = 0;
+        if (!m) continue;
+        const float ns = tag_ns; ImVec2 feet = S(e.x, e.y);
+        char nm[48]; hs_fit(nm, sizeof nm, f, ns, 60 * z, m->name);
+        const char *fid = m->ip == h.me ? net_hall_pick() : hs_fighter_of_crc(e.chara);
+        int sw_ = 0, sh_ = 0; const int stex = fid && fid[0] ? hall_art(ART_STOCK, fid, &sw_, &sh_) : 0;
+        const float wide = hs_w(f, ns, nm) + (m->rank > NET_RANK_NONE ? ns * 1.25f : 0) + (stex ? ns * 1.6f : 0);
+        float top = feet.y - (e.sit ? 25 : 33) * z;
+        tg[ei].x0 = feet.x - wide * 0.5f - ns * 0.4f; tg[ei].x1 = feet.x + wide * 0.5f + ns * 0.4f; tg[ei].top0 = top;
+        for (int tries = 0; tries < 5; tries++) {
+            int hit = 0;
+            for (int j = 0; j < ei && !hit; j++) hit = tg[j].ok && tg[j].x0 < tg[ei].x1 && tg[ei].x0 < tg[j].x1 && fabsf(tg[j].top - top) < ns * 1.25f;
+            if (!hit) break;
+            top -= ns * 1.3f;
+        }
+        tg[ei].top = top; tg[ei].ok = 1;
+    }
+    /* the pill's height over the tag ei (half width hw): over every name it would cover; 0: a neighbour shows the same one */
+    auto pill_at = [&](int ei, float cx, float hw, const char *t, float rs, float *ry) -> int {
+        float ptop = tg[ei].top;
+        for (int j = 0; j < nents && j < NET_HALL_MEMBERS; j++)
+            if (tg[j].ok && tg[j].x0 < cx + hw && cx - hw < tg[j].x1 && fabsf(tg[j].top0 - tg[ei].top0) < tag_ns * 4.0f && tg[j].top < ptop) ptop = tg[j].top;
+        *ry = ptop - tag_ns * 1.75f - rs * 0.65f;
+        for (int k = 0; k < npills; k++) if (!strcmp(pills[k].t, t) && pills[k].x0 < cx + hw && cx - hw < pills[k].x1 && fabsf(pills[k].y - *ry) < rs * 1.4f) return 0;
+        if (npills < (int)(sizeof pills / sizeof pills[0])) { pills[npills].x0 = cx - hw; pills[npills].x1 = cx + hw; pills[npills].y = *ry; pills[npills].t = t; npills++; }
+        return 1;
+    };
     /* over each player: the medal and the name; a gold arrow over this player; a bubble when it just wrote */
     for (int ei = 0; ei < nents; ei++) {
         const HmEnt &e = ents[ei];
         const NetHallMember *m = hm_member(&h, e.ip);
         if (!m) continue;
         ImVec2 feet = S(e.x, e.y);
-        float top = feet.y - (e.sit ? 25 : 33) * z, ns = 2.9f * z;
-        if (ns < H * 0.019f) ns = H * 0.019f;
+        float top = ei < NET_HALL_MEMBERS && tg[ei].ok ? tg[ei].top : feet.y - (e.sit ? 25 : 33) * z, ns = tag_ns;
         char nm[48]; hs_fit(nm, sizeof nm, f, ns, 60 * z, m->name);
         /* (2026-12-15, owner: "nobody knows which fighter someone uses: the small stock icon beside the name") */
         const char *fid = m->ip == h.me ? net_hall_pick() : hs_fighter_of_crc(e.chara);
@@ -1335,13 +1374,16 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             if (fighting || watching || tv_) {
                 const char *tt_ = fighting ? "FIGHTING" : tv_ ? "WATCHING TV" : "WATCHING"; float rs = ns * 0.95f, rw = hs_w(F, rs, tt_) + rs, ry = top - ns * 1.75f - rs * 0.65f;
                 ImU32 bg = fighting ? IM_COL32(210, 40, 55, 240) : IM_COL32(40, 110, 210, 235);
+                const int show_ = ei >= NET_HALL_MEMBERS || pill_at(ei, feet.x, rw * 0.5f, tt_, rs, &ry);
                 if (fighting) ry -= z * hs_pulse(3);
-                dl->AddRectFilled(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), bg, rs * 0.65f);
-                dl->AddText(F, rs, ImVec2(feet.x - hs_w(F, rs, tt_) * 0.5f, ry - rs * 0.55f), IM_COL32(255, 255, 255, 255), tt_);
+                if (show_) dl->AddRectFilled(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), bg, rs * 0.65f);
+                if (show_) dl->AddText(F, rs, ImVec2(feet.x - hs_w(F, rs, tt_) * 0.5f, ry - rs * 0.55f), IM_COL32(255, 255, 255, 255), tt_);
             }
         }
         if (e.rdy) {                                    /* (2026-12-15, owner: "seated people must show Ready when they press start") */
-            const char *rt = "READY"; float rs = ns * 1.1f, rw = hs_w(F, rs, rt) + rs, ry = top - ns * 1.75f - rs * 0.65f - z * hs_pulse(3);
+            const char *rt = "READY"; float rs = ns * 1.1f, rw = hs_w(F, rs, rt) + rs, ry = top - ns * 1.75f - rs * 0.65f;
+            if (ei < NET_HALL_MEMBERS) { float py_ = ry; if (hs_w(F, rs, rt) > 0 && tg[ei].ok) { for (int j = 0; j < nents && j < NET_HALL_MEMBERS; j++) if (tg[j].ok && tg[j].x0 < feet.x + rw * 0.5f && feet.x - rw * 0.5f < tg[j].x1 && fabsf(tg[j].top0 - tg[ei].top0) < tag_ns * 4.0f && tg[j].top - ns * 1.75f - rs * 0.65f < py_) py_ = tg[j].top - ns * 1.75f - rs * 0.65f; } ry = py_; }      /* (over the names beside it) */
+            ry -= z * hs_pulse(3);
             dl->AddRectFilled(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), IM_COL32(40, 200, 90, 245), rs * 0.65f);
             dl->AddRect(ImVec2(feet.x - rw * 0.5f, ry - rs * 0.65f), ImVec2(feet.x + rw * 0.5f, ry + rs * 0.65f), IM_COL32(220, 255, 230, 255), rs * 0.65f, 0, 1.5f);
             dl->AddText(F, rs, ImVec2(feet.x - hs_w(F, rs, rt) * 0.5f, ry - rs * 0.55f), white, rt);
