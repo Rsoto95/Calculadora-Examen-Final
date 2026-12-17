@@ -270,6 +270,119 @@ static long long g_pp_n, g_pp_slow, g_pp_match;
 static double g_pp_ms, g_pp_busy, g_pp_share, g_pp_faults;
 static FILETIME g_pp_idle0, g_pp_kern0, g_pp_user0, g_pp_pk0, g_pp_pu0;
 static DWORD g_pp_flt0;
+#ifdef _WIN32
+/* (2026-12-17, owner: "si agregalo") The GPU while the profile is on. Wolfen's slow passes are the main thread waiting for
+ * the GPU (SyncWait) with the CPU free, at any resolution: the log could not say whether another program had the GPU or
+ * the card ran slowed down. Every 5 s of a profiled match, one line:
+ *   passprof-gpu: who uses the GPU's 3D engines (Windows' own "GPU Engine" counters, per program), and for an NVIDIA
+ *   card (nvml.dll, if there): how busy, its clock against its top clock, heat, power against its limit, the PCIe link
+ *   against the best one, and the driver's reasons for a lowered clock.
+ * Both libraries are loaded at run time (nothing new to link); neither there: no line. Its own thread, once a second. */
+#include <pdh.h>
+typedef PDH_STATUS (WINAPI *gw_open_t)(LPCWSTR, DWORD_PTR, PDH_HQUERY *);
+typedef PDH_STATUS (WINAPI *gw_add_t)(PDH_HQUERY, LPCWSTR, DWORD_PTR, PDH_HCOUNTER *);
+typedef PDH_STATUS (WINAPI *gw_collect_t)(PDH_HQUERY);
+typedef PDH_STATUS (WINAPI *gw_array_t)(PDH_HCOUNTER, DWORD, LPDWORD, LPDWORD, PPDH_FMT_COUNTERVALUE_ITEM_W);
+typedef int (*nv_fn)();
+static volatile LONG g_gw_started;
+static int g_gw_lines;
+static void gw_name(DWORD pid, char *out, size_t n) {
+    if (pid == GetCurrentProcessId()) { snprintf(out, n, "this game"); return; }
+    snprintf(out, n, "pid %lu", (unsigned long)pid);
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return;
+    char path[MAX_PATH]; DWORD len = sizeof path;
+    if (QueryFullProcessImageNameA(h, 0, path, &len)) { const char *b = strrchr(path, '\\'); snprintf(out, n, "%s", b ? b + 1 : path); }
+    CloseHandle(h);
+}
+static DWORD WINAPI gpu_watch(LPVOID unused) {
+    (void)unused;
+    gw_open_t p_open = NULL; gw_add_t p_add = NULL; gw_collect_t p_collect = NULL; gw_array_t p_array = NULL;
+    PDH_HQUERY q = NULL; PDH_HCOUNTER c = NULL;
+    HMODULE pdh = LoadLibraryA("pdh.dll");
+    if (pdh) {
+        p_open = (gw_open_t)(void *)GetProcAddress(pdh, "PdhOpenQueryW"); p_add = (gw_add_t)(void *)GetProcAddress(pdh, "PdhAddEnglishCounterW");
+        p_collect = (gw_collect_t)(void *)GetProcAddress(pdh, "PdhCollectQueryData"); p_array = (gw_array_t)(void *)GetProcAddress(pdh, "PdhGetFormattedCounterArrayW");
+        if (!(p_open && p_add && p_collect && p_array && p_open(NULL, 0, &q) == 0 && p_add(q, L"\\GPU Engine(*)\\Utilization Percentage", 0, &c) == 0)) q = NULL;
+        if (q) p_collect(q);                             /* (a rate needs two samples: the first one now) */
+    }
+    nv_fn n_util = NULL, n_temp = NULL, n_power = NULL, n_limit = NULL, n_clock = NULL, n_maxclock = NULL, n_why = NULL, n_name = NULL, n_gen = NULL, n_width = NULL, n_maxgen = NULL, n_maxwidth = NULL;
+    void *dev = NULL; char card[96] = "";
+    HMODULE nv = LoadLibraryA("nvml.dll");
+    if (!nv) nv = LoadLibraryA("C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll");
+    if (nv) {
+        nv_fn n_init = (nv_fn)(void *)GetProcAddress(nv, "nvmlInit_v2"), n_dev = (nv_fn)(void *)GetProcAddress(nv, "nvmlDeviceGetHandleByIndex_v2");
+        if (n_init && n_dev && n_init() == 0 && n_dev(0u, &dev) == 0 && dev) {
+#define GW_NV(v, name) v = (nv_fn)(void *)GetProcAddress(nv, name)
+            GW_NV(n_util, "nvmlDeviceGetUtilizationRates"); GW_NV(n_temp, "nvmlDeviceGetTemperature"); GW_NV(n_power, "nvmlDeviceGetPowerUsage");
+            GW_NV(n_limit, "nvmlDeviceGetEnforcedPowerLimit"); GW_NV(n_clock, "nvmlDeviceGetClockInfo"); GW_NV(n_maxclock, "nvmlDeviceGetMaxClockInfo");
+            GW_NV(n_why, "nvmlDeviceGetCurrentClocksThrottleReasons"); GW_NV(n_name, "nvmlDeviceGetName"); GW_NV(n_gen, "nvmlDeviceGetCurrPcieLinkGeneration");
+            GW_NV(n_width, "nvmlDeviceGetCurrPcieLinkWidth"); GW_NV(n_maxgen, "nvmlDeviceGetMaxPcieLinkGeneration"); GW_NV(n_maxwidth, "nvmlDeviceGetMaxPcieLinkWidth");
+#undef GW_NV
+            if (n_name) n_name(dev, card, (unsigned)sizeof card);
+        } else dev = NULL;
+    }
+    if (!q && !dev) { printf("passprof-gpu: no GPU counters on this PC (no \"GPU Engine\" counters, no nvml.dll): nothing about the GPU in this log\n"); fflush(stdout); return 0; }
+    long long seen = -1; ULONGLONG last = 0; BYTE *buf = NULL; DWORD cap = 0;
+    for (;;) {
+        Sleep(1000);
+        if (q) p_collect(q);
+        long long n = g_pp_n; int active = n != seen; seen = n;
+        ULONGLONG now = GetTickCount64();
+        if (!active || g_gw_lines >= 40 || now - last < 5000) continue;      /* (only while a match is being profiled) */
+        last = now; g_gw_lines++;
+        char line[900]; int o = snprintf(line, sizeof line, "passprof-gpu:");
+        if (q) {
+            DWORD size = cap, count = 0; PDH_STATUS st = p_array(c, PDH_FMT_DOUBLE, &size, &count, (PPDH_FMT_COUNTERVALUE_ITEM_W)buf);
+            if (st == (PDH_STATUS)0x800007D2L /* PDH_MORE_DATA */) {
+                free(buf); cap = size + 4096; buf = (BYTE *)malloc(cap); size = cap;
+                st = buf ? p_array(c, PDH_FMT_DOUBLE, &size, &count, (PPDH_FMT_COUNTERVALUE_ITEM_W)buf) : (PDH_STATUS)1;
+            }
+            if (st == 0 && buf) {
+                PPDH_FMT_COUNTERVALUE_ITEM_W it = (PPDH_FMT_COUNTERVALUE_ITEM_W)buf;
+                DWORD pid[96]; double pct[96]; int np = 0; double all = 0;
+                for (DWORD i = 0; i < count; i++) {
+                    const wchar_t *nm = it[i].szName, *p = nm ? wcsstr(nm, L"pid_") : NULL;
+                    if (!p || !wcsstr(nm, L"engtype_3D") || it[i].FmtValue.CStatus > 1) continue;
+                    double v = it[i].FmtValue.doubleValue; if (v <= 0) continue;
+                    DWORD id = (DWORD)wcstoul(p + 4, NULL, 10); int k = 0;
+                    while (k < np && pid[k] != id) k++;
+                    if (k == np) { if (np == 96) continue; pid[np] = id; pct[np] = 0; np++; }
+                    pct[k] += v; all += v;
+                }
+                o += snprintf(line + o, sizeof line - (size_t)o, " 3D engines %.0f%% busy:", all);
+                for (int shown = 0; shown < 5; shown++) {
+                    int best = -1;
+                    for (int k = 0; k < np; k++) if (pct[k] >= 1.0 && (best < 0 || pct[k] > pct[best])) best = k;
+                    if (best < 0) break;
+                    char who[64]; gw_name(pid[best], who, sizeof who);
+                    o += snprintf(line + o, sizeof line - (size_t)o, "%s %s %.0f%%", shown ? "," : "", who, pct[best]);
+                    pct[best] = 0;
+                    if (o > 600) break;
+                }
+            } else o += snprintf(line + o, sizeof line - (size_t)o, " (the GPU counters did not answer: 0x%lx)", (unsigned long)st);
+        }
+        if (dev && o < 620) {
+            struct { unsigned gpu, mem; } u = {0, 0}; unsigned t = 0, mw = 0, lim = 0, mhz = 0, top = 0, gen = 0, wd = 0, mgen = 0, mwd = 0; unsigned long long why = 0;
+            if (n_util) n_util(dev, &u); if (n_temp) n_temp(dev, 0, &t); if (n_power) n_power(dev, &mw); if (n_limit) n_limit(dev, &lim);
+            if (n_clock) n_clock(dev, 0, &mhz); if (n_maxclock) n_maxclock(dev, 0, &top); if (n_why) n_why(dev, &why);
+            if (n_gen) n_gen(dev, &gen); if (n_width) n_width(dev, &wd); if (n_maxgen) n_maxgen(dev, &mgen); if (n_maxwidth) n_maxwidth(dev, &mwd);
+            o += snprintf(line + o, sizeof line - (size_t)o, " | %s: %u%% busy, clock %u of %u MHz, %u C, %u W (limit %u W), PCIe gen %u x%u (best gen %u x%u), clock lowered by:", card[0] ? card : "NVIDIA card", u.gpu, mhz, top, t, mw / 1000, lim / 1000, gen, wd, mgen, mwd);
+            static const struct { unsigned long long bit; const char *what; } k_why[] = { {1, " idle"}, {2, " an application's clock setting"}, {4, " a power cap (software)"}, {8, " HARDWARE SLOWDOWN"},
+                {0x10, " sync boost"}, {0x20, " HEAT (software limit)"}, {0x40, " HEAT (hardware limit)"}, {0x80, " POWER BRAKE (its power supply)"}, {0x100, " the display's clock setting"} };
+            int any = 0;
+            for (int i = 0; i < (int)(sizeof k_why / sizeof k_why[0]); i++) if (why & k_why[i].bit) { o += snprintf(line + o, sizeof line - (size_t)o, "%s", k_why[i].what); any = 1; }
+            if (!any) o += snprintf(line + o, sizeof line - (size_t)o, " nothing");
+        }
+        printf("%s\n", line); fflush(stdout);
+    }
+    return 0;
+}
+static void gpu_watch_start(void) { if (InterlockedCompareExchange(&g_gw_started, 1, 0) == 0) CloseHandle(CreateThread(NULL, 0, gpu_watch, NULL, 0, NULL)); }
+#else
+static int g_gw_lines;
+static void gpu_watch_start(void) {}
+#endif
 int hitch_pass_active(void) { return g_pp_on != 0; }
 int hitch_pass_forced(void) { return pp_off() == 2; }
 void hitch_pass_on(const char *why) {
@@ -277,6 +390,7 @@ void hitch_pass_on(const char *why) {
     QueryPerformanceFrequency(&g_freq);
     InterlockedExchange(&g_pp_on, 1);
     if (!g_hitch_ms) CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
+    gpu_watch_start();                                   /* (2026-12-17) who uses the GPU, and how the card runs: passprof-gpu lines */
     printf("passprof: on (%s): where the main thread spends each real pass of the online match (a sample every ~1 ms; SSBU_PASSPROF=0: never)\n", why);
 }
 static void pp_times(FILETIME *idle, FILETIME *kern, FILETIME *user, FILETIME *pk, FILETIME *pu, DWORD *flt) {
@@ -337,5 +451,5 @@ void hitch_pass_report(void) {
     for (int i = 0; i < g_pp_nsum && i < 30; i++)
         printf("passprof-detail: %6.2f ms per pass, in %d passes, worst %.1f ms: %s\n", g_pp_sum[i].ms / g_pp_n, g_pp_sum[i].frames, g_pp_sum[i].worst, g_pp_sum[i].key);
     fflush(stdout);
-    g_pp_nsum = g_pp_ncat = 0; g_pp_n = g_pp_slow = 0; g_pp_ms = g_pp_busy = g_pp_share = g_pp_faults = 0; g_pp_lines = 0;
+    g_pp_nsum = g_pp_ncat = 0; g_pp_n = g_pp_slow = 0; g_pp_ms = g_pp_busy = g_pp_share = g_pp_faults = 0; g_pp_lines = 0; g_gw_lines = 0;
 }
