@@ -101,6 +101,7 @@ static void vc_pill(ImDrawList *dl, ImFont *f, float x, float y, float H) {     
     char t[120]; ImU32 fill, edge; vc_pill_text(t, sizeof t, &fill, &edge);
     const int on = g_vc_mic == 1 && g_vc.mic > 0 && !g_vc.admin_muted;
     float s = H * 0.019f, bar = on ? s * 3.2f : 0, w = hs_w(f, s, t) + s * 1.6f + (bar > 0 ? bar + s * 0.6f : 0);
+    if (x < 0) x = -x - w;                              /* (2026-12-17) a negative x: its right edge */
     ImVec2 p0(x, y), p1(x + w, y + s * 1.75f);
     ImVec2 mp = ImGui::GetIO().MousePos; int over = mp.x >= p0.x && mp.x <= p1.x && mp.y >= p0.y && mp.y <= p1.y;
     dl->AddRectFilled(p0, p1, over ? hs_alpha(edge, 0.45f) : fill, s * 0.8f);

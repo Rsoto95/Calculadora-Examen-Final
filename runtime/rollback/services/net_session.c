@@ -2428,7 +2428,30 @@ static int spec_leave_held(void) {
     return now - since >= 1000;
 }
 static volatile LONG g_spec_left_by_player;
+long long rbn_spec_behind(long long f);
+/* (2026-12-17, owner: "cuando una pelea esta en fastforward y termine y falta bastante para alcanzar deberia de sacarlo de
+ * un solo en lugar de esperar") a hall's view still more than 5 s behind (fast-forward) of a fight the lobby says is over
+ * (the station no longer plays that match, for 2 s): left at once, as with B held. A view close to the fighters sees the
+ * end as before. Not a tournament set's view, not a replay. */
+static int spec_over_far_behind(void) {
+    if (!g_spec || !g_spec_hall || g_spec_tq || rpl_play_active()) return 0;
+    static ULONGLONG view_t0, over_t0, last; static uint32_t gid0;
+    ULONGLONG now = GetTickCount64();
+    if (view_t0 != g_spec_leave_t0) { view_t0 = g_spec_leave_t0; over_t0 = 0; gid0 = 0; }      /* (a new view) */
+    if (!view_t0 || now - view_t0 < 5000 || now - last < 250) return 0;
+    last = now;
+    NetHall h; net_hall_get(&h);
+    if (!h.known || h.status != NET_HALL_IN || !h.sp_known) { over_t0 = 0; return 0; }
+    if (!gid0) { if (h.sp_watch && h.sp_playing) gid0 = h.sp_gid; return 0; }
+    if (h.sp_watch && h.sp_gid == gid0) { over_t0 = 0; return 0; }
+    if (!over_t0) { over_t0 = now; return 0; }
+    return now - over_t0 >= 2000 && rbn_spec_behind(g_cur) > 300;
+}
 int rbn_spec_quit_wanted(void) {
+    if (g_spec && !g_spec_quit && spec_over_far_behind()) {
+        InterlockedExchange(&g_spec_left_by_player, 2); InterlockedExchange(&g_spec_quit, 1);
+        printf("[rbnet] spectator: hall: the fight is over and this view is still %lld frames behind at frame %lld: left at once, back to the hall\n", rbn_spec_behind(g_cur), (long long)g_cur); fflush(stdout);
+    }
     if (g_spec && !g_spec_quit && spec_leave_held()) {
         InterlockedExchange(&g_spec_left_by_player, 1); InterlockedExchange(&g_spec_quit, 1);
         printf("[rbnet] spectator: %s: B / Esc held at frame %lld: this player stops watching the match, back to the %s\n", g_spec_tq ? "tournament" : "hall", (long long)g_cur, g_spec_tq ? "main menu" : "hall"); fflush(stdout);

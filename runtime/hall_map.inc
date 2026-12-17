@@ -1478,20 +1478,6 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     dl->AddRect(v0, v1, k_frame[room], H * 0.01f, 0, H * 0.003f);
     {   const char *rn = k_hm_title[room]; float rs = H * 0.022f;
         hs_pill(dl, f, rs, v0.x + hs_w(f, rs, rn) * 0.5f + rs * 1.2f, v0.y + rs * 1.3f, rn, IM_COL32(15, 12, 30, 215), k_name[room], 1); }
-    {   /* (2026-12-16, owner: "para salirse de ahi tenes que cerrarlo manualmente y tiene que estar claro como salirse") how
-         * to leave, always on the map under the room's name: - (a GameCube's Z), or a click; the question comes first */
-        char et[120];
-        if (g_menu_kb) snprintf(et, sizeof et, cl_es() ? "%s   SALIR al menu principal" : "%s   EXIT to the main menu", hs_kb_label("-"));
-        else snprintf(et, sizeof et, "%s", cl_es() ? "-   SALIR al menu principal   (GameCube: Z)" : "-   EXIT to the main menu   (GameCube: Z)");
-        float es = H * 0.019f, ew = hs_w(f, es, et) + es * 1.6f;
-        ImVec2 e0(v0.x + es * 0.7f, v0.y + H * 0.022f * 2.55f), e1(e0.x + ew, e0.y + es * 1.75f);
-        ImVec2 mp = ImGui::GetIO().MousePos; int over = mp.x >= e0.x && mp.x <= e1.x && mp.y >= e0.y && mp.y <= e1.y;
-        dl->AddRectFilled(e0, e1, over ? IM_COL32(205, 50, 62, 245) : IM_COL32(64, 14, 24, 228), es * 0.8f);
-        dl->AddRect(e0, e1, IM_COL32(255, 125, 125, 225), es * 0.8f, 0, H * 0.002f);
-        dl->AddText(f, es, ImVec2(e0.x + es * 0.8f, (e0.y + e1.y) * 0.5f - es * 0.5f), IM_COL32(255, 236, 236, 255), et);
-        if (over && hm_clicked() && !h.from && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) { g_hs_ask_leave = 1; printf("menu: hall map: the EXIT button clicked: the question%c", 10); fflush(stdout); }
-        vc_pill(dl, f, e0.x, e1.y + es * 0.45f, H);     /* (2026-12-16) the voice chat's microphone, under it */
-    }
     {   float bs = H * 0.024f, y = v1.y - H * 0.03f;
         char what[120];
         if (h.from) what[0] = 0;
@@ -1516,6 +1502,23 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             if (a_) hs_button(dl, f, bs, &bx, y, "A", what);
             else dl->AddText(f, bs, ImVec2(bx, y - bs * 0.5f), IM_COL32(220, 225, 240, 255), what);
         }
+    }
+    {   /* (2026-12-16, owner: "para salirse de ahi tenes que cerrarlo manualmente y tiene que estar claro como salirse") how
+         * to leave, always on the map under the room's name: - (a GameCube's Z), or a click; the question comes first */
+        char et[120];
+        if (g_menu_kb) snprintf(et, sizeof et, cl_es() ? "%s   SALIR al menu principal" : "%s   EXIT to the main menu", hs_kb_label("-"));
+        else snprintf(et, sizeof et, "%s", cl_es() ? "-   SALIR al menu principal   (GameCube: Z)" : "-   EXIT to the main menu   (GameCube: Z)");
+        float es = H * 0.019f, ew = hs_w(f, es, et) + es * 1.6f;
+        /* (2026-12-17, owner, with a picture: "que no tape las estaciones de el fondo") they were under the room's name,
+         * over stations 1 and 2: now in the bottom corners, on the hint's line and drawn after it (EXIT left, the
+         * microphone right) */
+        ImVec2 e0(v0.x + es * 0.7f, v1.y - H * 0.03f - es * 0.875f), e1(e0.x + ew, e0.y + es * 1.75f);
+        ImVec2 mp = ImGui::GetIO().MousePos; int over = mp.x >= e0.x && mp.x <= e1.x && mp.y >= e0.y && mp.y <= e1.y;
+        dl->AddRectFilled(e0, e1, over ? IM_COL32(205, 50, 62, 245) : IM_COL32(64, 14, 24, 228), es * 0.8f);
+        dl->AddRect(e0, e1, IM_COL32(255, 125, 125, 225), es * 0.8f, 0, H * 0.002f);
+        dl->AddText(f, es, ImVec2(e0.x + es * 0.8f, (e0.y + e1.y) * 0.5f - es * 0.5f), IM_COL32(255, 236, 236, 255), et);
+        if (over && hm_clicked() && !h.from && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) { g_hs_ask_leave = 1; printf("menu: hall map: the EXIT button clicked: the question%c", 10); fflush(stdout); }
+        vc_pill(dl, f, -(v1.x - es * 0.7f), e0.y, H);   /* (2026-12-16) the voice chat's microphone: the bottom right corner */
     }
 }
 static void hm_draw_intro(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {

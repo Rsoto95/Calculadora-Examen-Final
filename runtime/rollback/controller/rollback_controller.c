@@ -689,8 +689,9 @@ static void rbg_step_body(Ctx *c) {
                 if (stalled) { g_rbg_stall_ms += now_ms() - ts; stalled = 0; }
                 int rbn_spec_left_by_player(void); int byp = rbn_spec_left_by_player();
                 int rbn_tq_spectating(void); int tq = rbn_tq_spectating();
-                rbn_spec_give_up(byp ? "the player stopped watching (B / Esc held)" : "this view differs from the fight (desync)");
-                LOG("r1: RB NET: spectator: %s at frame %lld: this view is left at once (player 1 walks off), %s\n", byp ? "B / Esc held" : "desync", i,
+                rbn_spec_give_up(byp == 2 ? "the fight is over, this view was still catching up" : byp ? "the player stopped watching (B / Esc held)" : "this view differs from the fight (desync)");
+                if (byp == 2 && !tq) { void menu_toast(const char *text, int ms); menu_toast("La pelea ya termino: saliste de la vista.", 5000); }      /* (2026-12-17) */
+                LOG("r1: RB NET: spectator: %s at frame %lld: this view is left at once (player 1 walks off), %s\n", byp == 2 ? "the fight is over (view far behind)" : byp ? "B / Esc held" : "desync", i,
                     tq ? (byp ? "no more watching this set: the main menu" : "the main menu (the set is still watched)") : "the hall's screen opens");
                 if (tq) {                                /* (2026-12-10) a tournament set's view: the main menu (the Tournament screen), as B before its start */
                     void net_tourney_watch(int tid, int set); void menu_toast(const char *text, int ms);
