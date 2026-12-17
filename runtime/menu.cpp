@@ -3361,6 +3361,14 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         static ULONGLONG bare_t0, seen_t; ULONGLONG now = GetTickCount64();
         int go_soon = h.state == NET_HP_PLAYING || (h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1);
         int bare = in && g_hall_stay && !g_hall_open && !fight && !wait && !pilot && !go_soon && !net_tourney_in_match() && match_start_on_main_menu() && now - g_hall_go_t >= 12000;
+        {   /* (2026-12-17, N7) both ready, and the game sits on the main menu with no fight being started (the word came
+             * while it could not be taken): asked for again, every 3 s, until the match starts */
+            static ULONGLONG lost_t0;
+            int lost = in && !fight && !wait && !pilot && !net_tourney_in_match() && h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1 && (!h.sp_known || h.sp_both) && match_start_on_main_menu();
+            if (!lost) lost_t0 = 0;
+            else if (!lost_t0) lost_t0 = now;
+            else if (now - lost_t0 >= 3000) { lost_t0 = now; printf("menu: hall: both players ready and no fight started: the match asked for again%c", 10); fflush(stdout); net_hall_get_ready(); }
+        }
         if (!bare || now - seen_t > 500) bare_t0 = bare ? now : 0;
         seen_t = now;
         if (bare && now - bare_t0 >= 1000 && !g_open && !g_t_open && !g_room_open) {

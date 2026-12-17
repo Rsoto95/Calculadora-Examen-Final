@@ -2587,7 +2587,17 @@ void net_hall_match_over(void) {                        /* a rollback match ende
     nnhid_pilot(1);                                     /* (A through the results; it stops by itself when the game waits in the handshake) */
 }
 void net_hall_get_ready(void) {                         /* the hall's screen: the game is not waiting for the hall's matches */
-    if (!hall_raw() || rbn_hs_waiting() || nnhid_pilot_on()) return;
+    if (!hall_raw() || rbn_hs_waiting()) return;
+    if (nnhid_pilot_on()) {
+        /* (2026-12-17, owner: "siempre que me uno y me pongo a ver una pelea antes de jugar nunca puedo jugar, me sale el
+         * menu principal, eso le pasa a N7"; N7's log and 10 more players') both players ready while this game still goes
+         * through the results of the match it watched (or of its own): the word was dropped here and nothing asked for
+         * the fight again: the bare main menu, for good. On its way back to the main menu the fight is asked for now
+         * (match_start.c keeps it and starts it there); the rooms' tick (menu.cpp) asks again for any other case */
+        int match_start_home_pending(void), match_start_now(void);
+        if (nnhid_pilot_on() == 1 && match_start_home_pending() && match_start_now()) say("hall: both ready during the results: the match starts as soon as the main menu is back");
+        return;
+    }
     {   int match_start_now(void);                      /* (2026-12-04) match_start.c: on the main menu the game is asked for Smash's fight directly, no menus walked */
         if (match_start_now()) { say("hall: the game goes from the main menu straight to the match (no menus walked)"); return; } }
     say("hall: getting the game ready by itself (%s)", g_hall_parked ? "from the select screens" : "from the main menu");
