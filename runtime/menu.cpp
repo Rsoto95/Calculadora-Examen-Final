@@ -3367,7 +3367,28 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             int lost = in && !fight && !wait && !pilot && !net_tourney_in_match() && h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1 && (!h.sp_known || h.sp_both) && match_start_on_main_menu();
             if (!lost) lost_t0 = 0;
             else if (!lost_t0) lost_t0 = now;
-            else if (now - lost_t0 >= 3000) { lost_t0 = now; printf("menu: hall: both players ready and no fight started: the match asked for again%c", 10); fflush(stdout); net_hall_get_ready(); }
+            else if (now - lost_t0 >= 1500) { lost_t0 = now; printf("menu: hall: both players ready and no fight started: the match asked for again%c", 10); fflush(stdout); net_hall_get_ready(); }
+        }
+        {   /* (2026-12-17, owner: he waited 192 s for Kaine's game, which never came, and had to close the game) both
+             * ready, this game waits in the fight's start and the rival's game does not come for 35 s: this player's
+             * ready word is taken back and given again 1.5 s later, which makes the rival's game (also one of an older
+             * version, stuck on its main menu) start the match again. Three times; then the word stays off and says so. */
+            static ULONGLONG stuck_t0, again_t; static int tries; static uint32_t stuck_opp;
+            int both = in && h.state == NET_HP_MATCHED && h.ready_me == 1 && h.ready_opp == 1 && (!h.sp_known || h.sp_both);
+            if (!in || h.state != NET_HP_MATCHED || h.opp != stuck_opp) { stuck_t0 = 0; again_t = 0; tries = 0; stuck_opp = in ? h.opp : 0; }
+            if (again_t && now >= again_t) {
+                again_t = 0;
+                if (in && h.state == NET_HP_MATCHED && h.ready_me != 1) { net_hall_ready_set(1); net_hall_op(NET_HALL_READY, 0, ""); printf("menu: hall: ready given again (try %d)%c", tries, 10); fflush(stdout); }
+            }
+            if (!(both && wait && !fight && !net_tourney_in_match())) stuck_t0 = 0;
+            else if (!stuck_t0) stuck_t0 = now;
+            else if (now - stuck_t0 >= 35000) {
+                stuck_t0 = 0; tries++;
+                net_hall_op(NET_HALL_NOT_READY, 0, "");
+                printf("menu: hall: both ready for 35 s and %s's game did not come: ready taken back (try %d of 3)%c", h.opp_name, tries, 10); fflush(stdout);
+                if (tries <= 3) { again_t = now + 1500; menu_toast("El juego de tu rival no cargo la pelea: intentando de nuevo...", 6000); }
+                else { tries = 0; menu_popup("Hall", "El juego de tu rival no cargo la pelea.\nPidele que cierre y abra el juego. Puedes ponerte listo otra vez (+) o levantarte (Y)."); }
+            }
         }
         if (!bare || now - seen_t > 500) bare_t0 = bare ? now : 0;
         seen_t = now;

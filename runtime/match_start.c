@@ -317,12 +317,17 @@ int match_start_now(void) {
     if (!g_hooks_on || !g_root_owner) return 0;
     {   const char *e = getenv("SSBU_MATCH_START"); if (e && e[0] == '0') return 0; }
     {   int rbn_on(void); if (!rbn_on()) return 0; }   /* (no rollback in this run: the hall's match would have no fighters; the menus are walked as before) */      /* (=0: the hall walks the menus as before, for comparisons) */
-    if (g_state == MS_COUNTING || g_state == MS_ASKED || g_state == MS_JUMPED) return 1;
+    /* (2026-12-17, owner + Kaine: "queda como una partida cargando"; Kaine's log) the way back to the main menu comes
+     * FIRST: a game that watched a match from the line keeps the state "jumped to the fight" until it is back on the
+     * main menu, so the test below answered "already starting" and nothing started: Kaine's game sat on the main menu
+     * while the owner's waited for it for 192 s */
     if (g_home || g_home_now) {                         /* (2026-12-05) on its way back to the main menu after a match: the fight starts once it is there */
         g_wait = 1; g_count = 0; g_state = MS_WAITING;
         printf("[match start] asked by the hall on the way back to the main menu: Smash's fight once it is up\n"); fflush(stdout);
         return 1;
     }
+    if (g_state == MS_JUMPED && !strcmp(g_last_scene, "MainMenuScene")) g_state = MS_DONE;      /* (a fight long over: the main menu is up again) */
+    if (g_state == MS_COUNTING || g_state == MS_ASKED || g_state == MS_JUMPED) return 1;
     if (strcmp(g_last_scene, "MainMenuScene")) return 0;
     g_wait = 1; g_count = 0; g_state = MS_COUNTING;
     printf("[match start] asked by the hall: Smash's fight from the main menu\n"); fflush(stdout);
