@@ -417,7 +417,8 @@ int display_window_mode(void) { return g_full ? (g_topmost ? 2 : 1) : 0; }
  * in the list, so screen sharing on Discord works while none of those runs. OBS's game capture: its Vulkan layer is turned off
  * (nvn_vk.c, DISABLE_VULKAN_OBS_CAPTURE), and an injected hook (graphics-hook64.dll) makes menu.cpp cover the picture. A
  * capture card or a phone cannot be stopped: the watermark (menu.cpp draw_watermark) names the player. SSBU_CAPTURE_OK=1 (the
- * owner's own launchers): off. display_capture_state(): 0 nothing, 1 a capture program runs, 2 a hook is inside the game. */
+ * owner's own launchers): off. display_capture_state(): 0 nothing, 1 a capture program runs, 2 a hook is inside the game,
+ * 3 NVIDIA's recorder is recording (2026-12-17). */
 static volatile LONG g_capture_state;
 static char g_capture_what[64];
 int display_capture_state(void) { return (int)g_capture_state; }
@@ -428,23 +429,70 @@ static const wchar_t *const k_capture_apps[] = {
     L"obs64.exe", L"obs32.exe", L"obs.exe", L"obs-browser-page.exe", L"Streamlabs OBS.exe", L"Streamlabs Desktop.exe",
     L"XSplit.Core.exe", L"XSplit.Broadcaster.exe", L"XSplit.Gamecaster.exe", L"TwitchStudio.exe", L"Twitch Studio.exe",
     L"bdcam.exe", L"Action.exe", L"vMix64.exe", L"vMix.exe", L"Wirecast.exe", L"PRISMLiveStudio.exe", L"Meld Studio.exe",
-    L"Lightstream.exe", L"StreamElements SE.Live.exe", NULL };
+    L"Lightstream.exe", L"StreamElements SE.Live.exe",
+    /* (2026-12-17, owner: "si alguien intenta grabar con el software de nvidia o fraps podria?") more recorders. Only
+     * programs that run while they record or are open to record: Xbox Game Bar's recorder is bcastdvr.exe (GameBar.exe is
+     * up on most PCs all day, it would black Discord for everyone); ShareX and others record through ffmpeg.exe */
+    L"fraps.exe", L"fraps64.exe", L"Medal.exe", L"MedalEncoder.exe", L"bcastdvr.exe", L"ffmpeg.exe", L"Dxtory.exe", L"dxtory64.exe",
+    L"ow-obs.exe", L"ow-recorder.exe", L"Outplayed.exe", L"CamtasiaStudio.exe", L"Camtasia.exe", L"CamRecorder.exe",
+    L"FlashBack Recorder.exe", L"FBRecorder.exe", L"Loom.exe", L"GyazoReplay.exe", L"PlaysTV.exe", L"playstv.exe",
+    L"D3DGear.exe", L"Mirillis.exe", L"ScreenRec.exe", L"Icecream Screen Recorder.exe", L"screenrecorder.exe",
+    L"EaseUS RecExperts.exe", L"RecExperts.exe", L"Movavi Screen Recorder.exe", L"ScreenRecorder.exe", L"Gamecaster.exe",
+    L"SteelSeriesMoments.exe", L"SteelSeriesCaptureSvc.exe", L"insights-capture.exe", L"Allstar.exe", NULL };
+/* NVIDIA's recorder (ShadowPlay / NVIDIA App: record, Instant Replay, broadcast). Its programs run all day on every PC
+ * with an NVIDIA card, so their names say nothing: the driver is asked (NVML, loaded at run time) which programs hold a
+ * video encoder or a frame capture session now; one held by an NVIDIA program (nv*.exe) = it records. It grabs the
+ * picture from the card, so the window's capture affinity may not stop it: state 3, menu.cpp covers the picture. */
+static int nvidia_recording(const DWORD *nv_pids, int n_pids, unsigned *enc_other) {
+    typedef int (*NvInit)(void); typedef int (*NvHandle)(unsigned, void **); typedef int (*NvSessions)(void *, unsigned *, void *);
+    static int tried; static NvSessions enc_, fbc_; static void *dev;
+    if (!tried) {
+        tried = 1;
+        HMODULE m = LoadLibraryA("nvml.dll");
+        if (!m) { char sp[MAX_PATH]; if (GetSystemDirectoryA(sp, sizeof sp - 16)) { strcat(sp, "\\nvml.dll"); m = LoadLibraryA(sp); } }
+        if (m) {
+            NvInit init = (NvInit)GetProcAddress(m, "nvmlInit_v2"); NvHandle gh = (NvHandle)GetProcAddress(m, "nvmlDeviceGetHandleByIndex_v2");
+            if (init && gh && init() == 0 && gh(0, &dev) == 0) { enc_ = (NvSessions)GetProcAddress(m, "nvmlDeviceGetEncoderSessions"); fbc_ = (NvSessions)GetProcAddress(m, "nvmlDeviceGetFBCSessions"); }
+        }
+        printf("display: capture guard: NVIDIA's recorder %s\n", enc_ || fbc_ ? "is watched (the driver's encoder / frame capture sessions)" : "cannot be watched (no NVIDIA card or no NVML)");
+        fflush(stdout);
+    }
+    if (enc_other) *enc_other = 0;
+    if (!dev) return 0;
+    int rec = 0;
+    static unsigned buf[12 * 32];
+    for (int kind = 0; kind < 2; kind++) {              /* 0: encoder sessions (8 numbers each), 1: frame capture sessions (12) */
+        NvSessions fn = kind ? fbc_ : enc_; unsigned n = 32, per = kind ? 12 : 8;
+        if (!fn || fn(dev, &n, buf) != 0 || n > 32) continue;
+        for (unsigned i = 0; i < n; i++) {
+            DWORD pid = buf[i * per + 1]; int nv = 0;
+            for (int k = 0; k < n_pids; k++) if (nv_pids[k] == pid) nv = 1;
+            if (nv) rec = 1; else if (!kind && enc_other) (*enc_other)++;
+        }
+    }
+    return rec;
+}
 static DWORD WINAPI capture_guard_thread(LPVOID arg) {
     HWND h = (HWND)arg;
     int on = -1;
     for (;;) {
         int found = 0; char what[64] = "";
+        DWORD nv_pids[32]; int n_nv = 0;
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap != INVALID_HANDLE_VALUE) {
             PROCESSENTRY32W e; e.dwSize = sizeof e;
             if (Process32FirstW(snap, &e)) do {
+                if (!_wcsnicmp(e.szExeFile, L"nv", 2) && _wcsnicmp(e.szExeFile, L"NVIDIA Broadcast", 16) && n_nv < 32) nv_pids[n_nv++] = e.th32ProcessID;      /* (NVIDIA's own programs: nvcontainer, NVIDIA Overlay, NVIDIA Share, nvsphelper64, ...) */
                 for (int k = 0; k_capture_apps[k] && !found; k++) if (!_wcsicmp(e.szExeFile, k_capture_apps[k])) {
                     found = 1; WideCharToMultiByte(CP_UTF8, 0, e.szExeFile, -1, what, sizeof what, NULL, NULL);
                 }
-            } while (!found && Process32NextW(snap, &e));
+            } while (Process32NextW(snap, &e));
             CloseHandle(snap);
         }
         if (GetModuleHandleA("graphics-hook64.dll") || GetModuleHandleA("graphics-hook32.dll")) { found = 2; snprintf(what, sizeof what, "OBS game capture"); }
+        {   unsigned other = 0; static unsigned other_was = ~0u;
+            if (nvidia_recording(nv_pids, n_nv, &other) && found != 2) { found = 3; snprintf(what, sizeof what, "La grabacion de NVIDIA"); }
+            if (other != other_was) { other_was = other; printf("display: capture guard: %u video encoder session(s) of other programs on the card (Discord, a browser, ...: allowed)\n", other); fflush(stdout); } }
         if (found && net_capture_ok()) { found = 0; snprintf(what, sizeof what, "allowed: on the owner's list"); }
         if (found != on) {
             BOOL ok = SetWindowDisplayAffinity(h, found ? 0x11 /* WDA_EXCLUDEFROMCAPTURE */ : 0);

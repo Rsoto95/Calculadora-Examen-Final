@@ -4970,16 +4970,17 @@ static void draw_watermark(void) {
     ImFont *f = g_font_game ? g_font_game : ImGui::GetFont();
     int cap = display_capture_state();
     static int cap_was;
-    if (cap && cap != cap_was) {
+    if (cap && cap != cap_was && cap != 3) {
         char t[200];
         snprintf(t, sizeof t, "%s abierto: la captura de este juego sale en negro.\nSolo se puede compartir por Discord (con %s cerrado).",
                  display_capture_what()[0] ? display_capture_what() : "Un programa de grabacion", display_capture_what()[0] ? display_capture_what() : "el");
         menu_toast(t, 8000);
     }
     cap_was = cap;
-    if (cap == 2) {
+    if (cap == 2 || cap == 3) {                         /* (3, 2026-12-17: NVIDIA's recorder takes the picture from the card: covered here) */
         dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 255));
-        const char *m = "Cierra OBS para seguir viendo el juego.\nNo se permite transmitir ni grabar fuera del club (Discord si).";
+        const char *m = cap == 3 ? "La grabacion de NVIDIA esta encendida: apagala para seguir viendo el juego.\nAlt+Z > apaga Grabar y Repeticion instantanea (Instant Replay).\nNo se permite transmitir ni grabar fuera del club (Discord si)."
+                                 : "Cierra OBS para seguir viendo el juego.\nNo se permite transmitir ni grabar fuera del club (Discord si).";
         ImVec2 ts = f->CalcTextSizeA(H * 0.035f, FLT_MAX, 0, m);
         dl->AddText(f, H * 0.035f, ImVec2((W - ts.x) * 0.5f, (H - ts.y) * 0.5f), IM_COL32(242, 193, 78, 255), m);
     }
