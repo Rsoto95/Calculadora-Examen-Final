@@ -445,6 +445,62 @@ int net_ladder_table(NetLadderRow *out, int max, int *state) {
     ReleaseSRWLockShared(&g_lt_lock);
     return n;
 }
+/* ---- (2026-12-17) the day's leaders for the Ranking screen: /ladder_day.tsv (lobby 3.15), the table's way */
+static NetDayRow *g_ld_rows; static int g_ld_n, g_ld_state; static char g_ld_day[16];      /* (g_lt_lock) */
+static volatile LONG g_ld_busy; static ULONGLONG g_ld_at;
+static DWORD WINAPI ld_thread(void *arg) {
+    (void)arg;
+    char path[MAX_PATH + 32]; sk_root(path, sizeof path);
+    size_t L = strlen(path); if (L >= 5) path[L - 5] = 0;      /* (<exe folder>\skins -> <exe folder>\) */
+    strcat(path, "ladder_day.tsv");
+    int st = sk_http("GET", "/ladder_day.tsv", NULL, path, NULL, 1u << 20);
+    NetDayRow *rows = (NetDayRow *)calloc(NET_DAY_MAX, sizeof *rows); int n = 0; char day[16] = "";
+    FILE *f = st == 200 && rows ? fopen(path, "rb") : NULL;
+    if (f) {
+        static char line[2048];                                 /* (one fetch at a time: g_ld_busy) */
+        while (n < NET_DAY_MAX && fgets(line, sizeof line, f)) {
+            char *c[5]; int k = 0; char *p = line; c[k++] = p;
+            for (; *p && *p != '\n' && *p != '\r'; p++) if (*p == '\t' && k < 5) { *p = 0; c[k++] = p + 1; }
+            *p = 0;
+            if (!strcmp(c[0], "#day")) { if (k >= 2) snprintf(day, sizeof day, "%s", c[1]); continue; }
+            if (k < 4 || !c[0][0] || c[0][0] == '#') continue;
+            NetDayRow *r = &rows[n++];
+            snprintf(r->name, sizeof r->name, "%s", c[0]); r->w = atoi(c[1]); r->l = atoi(c[2]); r->rank = atoi(c[3]);
+            for (char *q = k >= 5 ? c[4] : NULL; q && *q && r->nvs < 16; ) {      /* "name:w:l,name:w:l" */
+                char *e = strchr(q, ','); if (e) *e = 0;
+                char *a = strchr(q, ':'), *b = a ? strchr(a + 1, ':') : NULL;
+                if (a && b && a > q) { *a = 0; snprintf(r->vs[r->nvs].name, sizeof r->vs[0].name, "%s", q); r->vs[r->nvs].w = atoi(a + 1); r->vs[r->nvs].l = atoi(b + 1); r->nvs++; }
+                q = e ? e + 1 : NULL;
+            }
+        }
+        fclose(f);
+    }
+    say("ranking: the day's leaders from the server: %s (%d players, day %s)", st == 200 ? "here" : "not reached", n, day[0] ? day : "?");
+    AcquireSRWLockExclusive(&g_lt_lock);
+    if (st == 200 && rows) { free(g_ld_rows); g_ld_rows = rows; g_ld_n = n; g_ld_state = 2; memcpy(g_ld_day, day, sizeof g_ld_day); rows = NULL; }
+    else if (g_ld_state != 2) g_ld_state = -1;
+    ReleaseSRWLockExclusive(&g_lt_lock);
+    free(rows);
+    g_ld_at = GetTickCount64();
+    InterlockedExchange(&g_ld_busy, 0);
+    return 0;
+}
+void net_ladder_day_fetch(int force) {
+    if (!force && g_ld_at && GetTickCount64() - g_ld_at < 20000) return;
+    if (InterlockedExchange(&g_ld_busy, 1)) return;
+    AcquireSRWLockExclusive(&g_lt_lock); if (g_ld_state != 2) g_ld_state = 1; ReleaseSRWLockExclusive(&g_lt_lock);
+    HANDLE t = CreateThread(NULL, 0, ld_thread, NULL, 0, NULL);
+    if (t) CloseHandle(t); else InterlockedExchange(&g_ld_busy, 0);
+}
+int net_ladder_day(NetDayRow *out, int max, int *state, char *day, size_t day_len) {
+    AcquireSRWLockShared(&g_lt_lock);
+    int n = g_ld_n < max ? g_ld_n : max;
+    if (out && n > 0) memcpy(out, g_ld_rows, sizeof *out * (size_t)n);
+    if (state) *state = g_ld_state;
+    if (day && day_len) snprintf(day, day_len, "%s", g_ld_day);
+    ReleaseSRWLockShared(&g_lt_lock);
+    return n;
+}
 int net_skin_status(uint32_t id, float *done) {
     if (done) *done = 0;
     AcquireSRWLockShared(&g_sk_lock);

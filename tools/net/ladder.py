@@ -1187,6 +1187,39 @@ class Ladder:
         finally:
             db.close()
 
+    def day_leaders(self, start, end):
+        """(2026-12-17, owner: "en el ranking, a la par, un day leaders: los que van topeando en el dia, cuantas han ganado y
+        perdido, y al tocarlo contra quienes ha jugado y su marcador con ellos") the counted games that ended in
+        [start, end): a player a row: name, rank code, w, l and vs = [{name, w, l}] (its rivals of the day, most games
+        first). Order: most wins, then fewest losses, then the name. Banned accounts are left out."""
+        db = sqlite3.connect(self.path)
+        try:
+            board = self.board(db)
+            lead = self.board_leader(board)
+            code = {bytes(r[0]): (T_LEYENDA if bytes(r[0]) == lead else r[8]) for r in board}
+            who = {bytes(i): (n, bn) for i, n, bn in db.execute("SELECT id, name, banned FROM players")}
+            per = {}
+            for p1, p2, winner in db.execute("SELECT p1, p2, winner FROM games WHERE state IN ('ok', 'left') AND winner IN (0, 1)"
+                                             " AND at >= ? AND at < ? ORDER BY id", (start, end)):
+                p1, p2 = bytes(p1), bytes(p2)
+                if p1 not in who or p2 not in who or who[p1][1] or who[p2][1]:
+                    continue
+                for me, opp, won in ((p1, p2, winner == 0), (p2, p1, winner == 1)):
+                    row = per.setdefault(me, {"w": 0, "l": 0, "vs": {}})
+                    v = row["vs"].setdefault(opp, [0, 0])
+                    row["w" if won else "l"] += 1
+                    v[0 if won else 1] += 1
+            out = []
+            for me, row in per.items():
+                vs = sorted(({"name": who[o][0], "w": v[0], "l": v[1]} for o, v in row["vs"].items()),
+                            key=lambda x: (-(x["w"] + x["l"]), -x["w"], x["name"].lower()))
+                c = code.get(me, T_PLACEMENT)
+                out.append({"name": who[me][0], "rank": c, "rank_name": rank_name(c), "w": row["w"], "l": row["l"], "vs": vs})
+            out.sort(key=lambda x: (-x["w"], x["l"], x["name"].lower()))
+            return out
+        finally:
+            db.close()
+
     def history(self, name):
         """a player's page: rank, its games (newest first), its sets, its former names and past seasons"""
         db = sqlite3.connect(self.path)

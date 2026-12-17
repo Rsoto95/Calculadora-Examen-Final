@@ -1,14 +1,21 @@
 /* (2026-12-15, owner: "el ranking tiene que salir dentro del juego cuando vas a ranking, no tiene que llevarte afuera")
  * The game's own Ranking screen, over the Ranked Room (its map's RANKING place, the gold RANKING pill): the server's table
  * (lobby 3.7 /ladder.tsv, net_ladder_*), read again every 20 s while it is open. Up / down (or the wheel) move, L / R a
- * page, Y jumps to this player, B closes. Included by menu.cpp before hall_map.inc. */
+ * page, Y jumps to this player, B closes. Included by menu.cpp before hall_map.inc.
+ * (2026-12-17, owner: "a la par un day leaders ... cuando le des tap se despliegue contra quienes ha jugado y su marcador")
+ * the DAY LEADERS panel on the right (lobby 3.15 /ladder_day.tsv, net_ladder_day_*): left / right change the panel, A (or a
+ * click) on a leader opens its rivals of the day with the score against each. */
 static int g_lr_sel, g_lr_top, g_lr_jumped;      /* (g_lr_open: menu.cpp, beside the map's) */
 static NetLadderRow *g_lr_rows; static int g_lr_n, g_lr_state;
 static double g_lr_read;
+static int g_lr_side;                            /* 0 the table, 1 the day's leaders */
+static NetDayRow *g_ldy_rows; static int g_ldy_n, g_ldy_state, g_ldy_sel, g_ldy_top, g_ldy_open = -1; static char g_ldy_day[16];
+static char g_ldy_open_name[33];                 /* (the open leader, by name: the list moves between two reads) */
 
 static void lr_open(const char *why) {
     g_lr_open = 1; g_lr_sel = 0; g_lr_top = 0; g_lr_jumped = 0; g_lr_read = 0;
-    net_ladder_table_fetch(1);
+    g_lr_side = 0; g_ldy_sel = 0; g_ldy_top = 0; g_ldy_open = -1; g_ldy_open_name[0] = 0;
+    net_ladder_table_fetch(1); net_ladder_day_fetch(1);
     printf("menu: ranking screen opened (%s)\n", why); fflush(stdout);
 }
 static int lr_me(const NetHall *h) {                    /* this player's row (by its name in the room), -1 not in the table */
@@ -28,18 +35,42 @@ static void lr_refresh(const NetHall *h) {
     g_lr_n = net_ladder_table(g_lr_rows, NET_LADDER_MAX, &g_lr_state);
     if (!g_lr_jumped && g_lr_n > 0) { int m = lr_me(h); if (m >= 0) g_lr_sel = m; g_lr_jumped = 1; }      /* (opened at this player's row) */
     if (g_lr_sel >= g_lr_n) g_lr_sel = g_lr_n > 0 ? g_lr_n - 1 : 0;
+    net_ladder_day_fetch(0);
+    if (!g_ldy_rows) g_ldy_rows = (NetDayRow *)calloc(NET_DAY_MAX, sizeof *g_ldy_rows);
+    if (g_ldy_rows) {
+        g_ldy_n = net_ladder_day(g_ldy_rows, NET_DAY_MAX, &g_ldy_state, g_ldy_day, sizeof g_ldy_day);
+        g_ldy_open = -1;
+        for (int i = 0; i < g_ldy_n && g_ldy_open_name[0]; i++) if (!strcmp(g_ldy_rows[i].name, g_ldy_open_name)) g_ldy_open = i;
+        if (g_ldy_sel >= g_ldy_n) g_ldy_sel = g_ldy_n > 0 ? g_ldy_n - 1 : 0;
+    }
 }
 static int lr_keys(const NetHall *h, uint64_t down) {   /* its keys while open (1 = taken) */
     if (!g_lr_open) return 0;
     const int page = 10;
+    if (down & BIT(B_LEFT)) g_lr_side = 0;
+    if (down & BIT(B_RIGHT)) { if (g_ldy_n > 0) g_lr_side = 1; else hs_toast("Nobody has played a ranked game today yet", IM_COL32(255, 200, 90, 255)); }
+    if (g_lr_side == 1) {                                /* the day's leaders: move, A opens / closes the rivals */
+        if (down & BIT(B_UP)) g_ldy_sel--;
+        if (down & BIT(B_DOWN)) g_ldy_sel++;
+        if (down & BIT(B_L)) g_ldy_sel -= page;
+        if (down & BIT(B_R)) g_ldy_sel += page;
+        if (g_ldy_sel > g_ldy_n - 1) g_ldy_sel = g_ldy_n - 1;
+        if (g_ldy_sel < 0) g_ldy_sel = 0;
+        if ((down & BIT(B_A)) && g_ldy_sel < g_ldy_n) {
+            if (g_ldy_open == g_ldy_sel) { g_ldy_open = -1; g_ldy_open_name[0] = 0; }
+            else { g_ldy_open = g_ldy_sel; snprintf(g_ldy_open_name, sizeof g_ldy_open_name, "%s", g_ldy_rows[g_ldy_sel].name); }
+        }
+        if (down & (BIT(B_B) | BIT(B_PLUS))) { g_lr_open = 0; printf("menu: ranking screen closed\n"); fflush(stdout); }
+        return 1;
+    }
     if (down & BIT(B_UP)) g_lr_sel--;
     if (down & BIT(B_DOWN)) g_lr_sel++;
-    if (down & (BIT(B_L) | BIT(B_LEFT))) g_lr_sel -= page;
-    if (down & (BIT(B_R) | BIT(B_RIGHT))) g_lr_sel += page;
+    if (down & BIT(B_L)) g_lr_sel -= page;
+    if (down & BIT(B_R)) g_lr_sel += page;
     if (down & BIT(B_Y)) { int m = lr_me(h); if (m >= 0) g_lr_sel = m; else hs_toast("You are not in the ranking yet: play a ranked game", IM_COL32(255, 200, 90, 255)); }
     if (g_lr_sel > g_lr_n - 1) g_lr_sel = g_lr_n - 1;
     if (g_lr_sel < 0) g_lr_sel = 0;
-    if (down & (BIT(B_B) | BIT(B_A) | BIT(B_PLUS))) { g_lr_open = 0; printf("menu: ranking screen closed\n"); fflush(stdout); }
+    if (down & (BIT(B_B) | BIT(B_PLUS))) { g_lr_open = 0; printf("menu: ranking screen closed\n"); fflush(stdout); }
     return 1;
 }
 static void lr_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, const NetHall &h) {
@@ -49,7 +80,7 @@ static void lr_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, cons
     const ImU32 white = IM_COL32(240, 242, 250, 255), dim = IM_COL32(160, 160, 190, 255), gold = IM_COL32(255, 196, 60, 255);
     ImGuiIO &io = ImGui::GetIO();
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(6, 5, 16, 200));
-    ImVec2 p0(W * 0.16f, H * 0.06f), p1(W * 0.84f, H * 0.94f);
+    ImVec2 p0(W * 0.025f, H * 0.06f), p1(W * 0.975f, H * 0.94f);        /* (2026-12-17: wider, the day's leaders on the right) */
     dl->AddRectFilled(p0, p1, IM_COL32(22, 18, 44, 250), H * 0.02f);
     dl->AddRect(p0, p1, IM_COL32(255, 191, 64, 200), H * 0.02f, 0, H * 0.003f);
     float ts = H * 0.045f;
@@ -59,7 +90,8 @@ static void lr_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, cons
         else snprintf(sub, sizeof sub, "%s", g_lr_state == -1 ? "the server did not answer (an older server?)" : "loading...");
         dl->AddText(f, H * 0.024f, ImVec2(p0.x + W * 0.025f + hs_w(F, ts, "RANKING") + W * 0.015f, p0.y + H * 0.04f), dim, sub); }
     /* the columns */
-    const float rh = H * 0.05f, fs = H * 0.026f, x0 = p0.x + W * 0.02f, x1 = p1.x - W * 0.02f;
+    const float rh = H * 0.05f, fs = H * 0.026f, x0 = p0.x + W * 0.015f, x1 = x0 + W * 0.645f;
+    const float dx0 = x1 + W * 0.03f, dx1 = p1.x - W * 0.015f;           /* (the day's leaders) */
     const float cPos = x0 + W * 0.005f, cEmb = x0 + W * 0.05f, cName = x0 + W * 0.075f, cFig = x0 + W * 0.27f, cRank = x0 + W * 0.355f,
                 cRat = x0 + W * 0.47f, cWL = x0 + W * 0.53f, cPct = x0 + W * 0.6f;
     float hy = p0.y + H * 0.095f;
@@ -84,8 +116,8 @@ static void lr_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, cons
         const NetLadderRow &r = g_lr_rows[i];
         float y = ly0 + (i - g_lr_top) * rh, cy = y + rh * 0.5f;
         ImVec2 mp = io.MousePos;
-        if (mp.x >= x0 && mp.x <= x1 && mp.y >= y && mp.y < y + rh && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) g_lr_sel = i;
-        if (i == g_lr_sel) dl->AddRectFilled(ImVec2(x0, y + 1), ImVec2(x1, y + rh - 1), IM_COL32(120, 70, 215, 150), rh * 0.25f);
+        if (mp.x >= x0 && mp.x <= x1 && mp.y >= y && mp.y < y + rh && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) { g_lr_sel = i; g_lr_side = 0; }
+        if (i == g_lr_sel) dl->AddRectFilled(ImVec2(x0, y + 1), ImVec2(x1, y + rh - 1), g_lr_side == 0 ? IM_COL32(120, 70, 215, 150) : IM_COL32(120, 70, 215, 55), rh * 0.25f);
         else if (i & 1) dl->AddRectFilled(ImVec2(x0, y + 1), ImVec2(x1, y + rh - 1), IM_COL32(255, 255, 255, 10), rh * 0.25f);
         if (i == me) dl->AddRect(ImVec2(x0, y + 1), ImVec2(x1, y + rh - 1), gold, rh * 0.25f, 0, H * 0.0025f);
         const int ranked = r.rank >= 2;
@@ -120,8 +152,78 @@ static void lr_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, cons
         dl->AddRectFilled(ImVec2(tx, ly0), ImVec2(tx + tw, ly1), IM_COL32(255, 255, 255, 25), tw);
         dl->AddRectFilled(ImVec2(tx, ky), ImVec2(tx + tw, ky + kh), IM_COL32(190, 180, 255, 220), tw);
     }
+    /* ---- the day's leaders: most wins of the day first; the open one shows its rivals and the score against each */
+    {
+        const ImU32 win = IM_COL32(110, 220, 130, 255), loss = IM_COL32(255, 120, 120, 255);
+        dl->AddLine(ImVec2(x1 + W * 0.015f, hy - H * 0.01f), ImVec2(x1 + W * 0.015f, ly1), IM_COL32(255, 191, 64, 60), H * 0.002f);
+        dl->AddText(F, H * 0.026f, ImVec2(dx0, hy - H * 0.045f), gold, "DAY LEADERS");
+        {   char sub[64];
+            if (g_ldy_state == 2) snprintf(sub, sizeof sub, "%s  -  resets at midnight (UTC-6)", g_ldy_day);
+            else snprintf(sub, sizeof sub, "%s", g_ldy_state == -1 ? "not available right now" : "loading...");
+            float ss = H * 0.017f; char sf[64]; hs_fit(sf, sizeof sf, f, ss, dx1 - dx0 - hs_w(F, H * 0.026f, "DAY LEADERS") - W * 0.012f, sub);
+            dl->AddText(f, ss, ImVec2(dx0 + hs_w(F, H * 0.026f, "DAY LEADERS") + W * 0.01f, hy - H * 0.038f), dim, sf); }
+        dl->AddText(f, H * 0.02f, ImVec2(dx0 + W * 0.004f, hy), dim, "#"); dl->AddText(f, H * 0.02f, ImVec2(dx0 + W * 0.055f, hy), dim, "PLAYER");
+        dl->AddText(f, H * 0.02f, ImVec2(dx1 - W * 0.006f - hs_w(f, H * 0.02f, "W - L TODAY"), hy), dim, "W - L TODAY");
+        dl->AddLine(ImVec2(dx0, hy + H * 0.03f), ImVec2(dx1, hy + H * 0.03f), IM_COL32(255, 191, 64, 90), H * 0.002f);
+        const float sh = rh * 0.78f, sfs = fs * 0.88f;      /* (a rival's line) */
+        if (g_ldy_sel < g_ldy_top) g_ldy_top = g_ldy_sel;
+        for (;;) {                                          /* (the selected one, with its rivals when open, stays in view) */
+            float yy = ly0;
+            for (int i = g_ldy_top; i <= g_ldy_sel && i < g_ldy_n; i++) yy += rh + (i == g_ldy_open ? g_ldy_rows[i].nvs * sh + rh * 0.15f : 0);
+            if (yy <= ly1 || g_ldy_top >= g_ldy_sel) break;
+            g_ldy_top++;
+        }
+        if (g_ldy_top < 0) g_ldy_top = 0;
+        float y = ly0; ImVec2 mp = io.MousePos; const int moved = io.MouseDelta.x != 0 || io.MouseDelta.y != 0;
+        for (int i = g_ldy_top; i < g_ldy_n && y + rh <= ly1 + 1; i++) {
+            const NetDayRow &r = g_ldy_rows[i];
+            float cy = y + rh * 0.5f; char t[64];
+            int over = mp.x >= dx0 && mp.x <= dx1 && mp.y >= y && mp.y < y + rh;
+            if (over && moved) { g_ldy_sel = i; g_lr_side = 1; }
+            if (over && io.MouseClicked[0]) {
+                g_ldy_sel = i; g_lr_side = 1;
+                if (g_ldy_open == i) { g_ldy_open = -1; g_ldy_open_name[0] = 0; }
+                else { g_ldy_open = i; snprintf(g_ldy_open_name, sizeof g_ldy_open_name, "%s", r.name); }
+            }
+            if (i == g_ldy_sel) dl->AddRectFilled(ImVec2(dx0, y + 1), ImVec2(dx1, y + rh - 1), g_lr_side == 1 ? IM_COL32(120, 70, 215, 150) : IM_COL32(120, 70, 215, 55), rh * 0.25f);
+            else if (i & 1) dl->AddRectFilled(ImVec2(dx0, y + 1), ImVec2(dx1, y + rh - 1), IM_COL32(255, 255, 255, 10), rh * 0.25f);
+            if (me >= 0 && !strcmp(r.name, g_lr_rows[me].name)) dl->AddRect(ImVec2(dx0, y + 1), ImVec2(dx1, y + rh - 1), gold, rh * 0.25f, 0, H * 0.0025f);
+            snprintf(t, sizeof t, "%d", i + 1);
+            dl->AddText(F, fs, ImVec2(dx0 + W * 0.004f, cy - fs * 0.5f), i == 0 ? IM_COL32(255, 210, 80, 255) : i == 1 ? IM_COL32(210, 215, 230, 255) : i == 2 ? IM_COL32(230, 150, 90, 255) : white, t);
+            draw_emblem(dl, ImVec2(dx0 + W * 0.036f, cy), rh * 0.62f, r.rank >= 2 ? r.rank : 1);
+            char wl[32]; snprintf(wl, sizeof wl, "%d - %d", r.w, r.l);
+            float wlw = hs_w(F, fs, wl), wx = dx1 - W * 0.022f - wlw;
+            char nm[48]; hs_fit(nm, sizeof nm, f, fs, wx - (dx0 + W * 0.055f) - W * 0.008f, r.name);
+            dl->AddText(f, fs, ImVec2(dx0 + W * 0.055f, cy - fs * 0.5f), white, nm);
+            snprintf(t, sizeof t, "%d", r.w); dl->AddText(F, fs, ImVec2(wx, cy - fs * 0.5f), win, t);
+            float tx = wx + hs_w(F, fs, t); dl->AddText(F, fs, ImVec2(tx, cy - fs * 0.5f), dim, " - "); tx += hs_w(F, fs, " - ");
+            snprintf(t, sizeof t, "%d", r.l); dl->AddText(F, fs, ImVec2(tx, cy - fs * 0.5f), loss, t);
+            dl->AddText(f, fs * 0.8f, ImVec2(dx1 - W * 0.014f, cy - fs * 0.4f), dim, i == g_ldy_open ? "v" : ">");
+            y += rh;
+            if (i == g_ldy_open) {
+                for (int k = 0; k < r.nvs && y + sh <= ly1 + 1; k++, y += sh) {
+                    float sy = y + sh * 0.5f;
+                    snprintf(wl, sizeof wl, "%d - %d", r.vs[k].w, r.vs[k].l);
+                    float sw = hs_w(F, sfs, wl), sx = dx1 - W * 0.022f - sw;
+                    char on[48], vn[40]; hs_fit(vn, sizeof vn, f, sfs, sx - (dx0 + W * 0.055f) - hs_w(f, sfs, "vs ") - W * 0.008f, r.vs[k].name);
+                    snprintf(on, sizeof on, "vs %s", vn);
+                    dl->AddText(f, sfs, ImVec2(dx0 + W * 0.055f, sy - sfs * 0.5f), IM_COL32(205, 200, 235, 255), on);
+                    snprintf(t, sizeof t, "%d", r.vs[k].w); dl->AddText(F, sfs, ImVec2(sx, sy - sfs * 0.5f), win, t);
+                    float ux = sx + hs_w(F, sfs, t); dl->AddText(F, sfs, ImVec2(ux, sy - sfs * 0.5f), dim, " - "); ux += hs_w(F, sfs, " - ");
+                    snprintf(t, sizeof t, "%d", r.vs[k].l); dl->AddText(F, sfs, ImVec2(ux, sy - sfs * 0.5f), loss, t);
+                }
+                y += rh * 0.15f;
+            }
+        }
+        if (g_ldy_n == 0) {
+            const char *m = g_ldy_state == 2 ? "Nobody has played today yet." : g_ldy_state == -1 ? "No day leaders to show right now." : "Loading...";
+            dl->AddText(f, fs * 0.9f, ImVec2(dx0 + W * 0.004f, ly0 + rh * 0.5f), dim, m);
+        }
+    }
     float bx = p0.x + W * 0.025f, by = p1.y - H * 0.04f, bs = H * 0.024f;
-    hs_button(dl, f, bs, &bx, by, "UP/DOWN", "Move"); hs_button(dl, f, bs, &bx, by, "L/R", "Page"); hs_button(dl, f, bs, &bx, by, "Y", "Me");
+    hs_button(dl, f, bs, &bx, by, "UP/DOWN", "Move"); hs_button(dl, f, bs, &bx, by, "LEFT/RIGHT", g_lr_side ? "Ranking" : "Day leaders");
+    hs_button(dl, f, bs, &bx, by, "L/R", "Page");
+    if (g_lr_side == 1) hs_button(dl, f, bs, &bx, by, "A", g_ldy_open == g_ldy_sel ? "Hide rivals" : "Rivals of the day"); else hs_button(dl, f, bs, &bx, by, "Y", "Me");
     hs_button(dl, f, bs, &bx, by, "B", "Close");
     {   const char *ct = "CLOSE"; float cs = H * 0.022f, cw = hs_w(f, cs, ct) + cs * 1.4f;      /* (a mouse: a close button) */
         ImVec2 b0(p1.x - cw - W * 0.02f, p0.y + H * 0.025f), b1(p1.x - W * 0.02f, p0.y + H * 0.025f + cs * 1.6f);

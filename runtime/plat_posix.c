@@ -1881,6 +1881,61 @@ static _Unwind_Reason_Code bt_step(struct _Unwind_Context *uc, void *arg) {
     return _URC_NO_REASON;
 }
 int plat_backtrace(uintptr_t *pcs, int max) { Bt b = {pcs, 0, max}; _Unwind_Backtrace(bt_step, &b); return b.n; }
+/* (2026-12-17, Kaine's frozen fight: one thread at 100% CPU and nothing to say where) ANOTHER thread's call stack, for the
+ * freeze report (nvn_vk_wd.c): a signal is sent to that thread, its handler notes where the thread was (the signal's
+ * context) and walks its stack; the asker waits up to 200 ms. One request at a time; a thread that never answers (signals
+ * blocked, gone) keeps the slot taken until it does, so a late answer never lands in another request: -1 then. Frames
+ * are innermost first; the handler's own frames are dropped when the interrupted place is found among them.
+ * Only for threads that are RUNNING (the report asks the busy ones): a thread waiting in a system call could see it
+ * end early with EINTR. */
+#ifndef __APPLE__
+#define TB_SIG (SIGRTMIN + 5)
+static uintptr_t g_tb_pc[40]; static volatile int g_tb_n, g_tb_done, g_tb_busy, g_tb_set;
+static void tb_signal(int sig, siginfo_t *si, void *ucv) {
+    (void)sig; (void)si;
+    int e = errno, n = 0;
+    ucontext_t *uc = ucv;
+    uintptr_t at = 0;
+#if defined(__x86_64__)
+    at = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__aarch64__)
+    at = (uintptr_t)uc->uc_mcontext.pc;
+#else
+    (void)uc;
+#endif
+    Bt b = {g_tb_pc + 1, 0, 39};
+    _Unwind_Backtrace(bt_step, &b);
+    int from = -1;                                       /* (the interrupted place among the walked frames) */
+    for (int i = 0; i < b.n && at; i++) if (g_tb_pc[1 + i] == at) { from = i; break; }
+    if (from >= 0) { for (int i = from; i < b.n; i++) g_tb_pc[n++] = g_tb_pc[1 + i]; }
+    else { if (at) { g_tb_pc[0] = at; n = 1 + b.n; } else { for (int i = 0; i < b.n; i++) g_tb_pc[i] = g_tb_pc[1 + i]; n = b.n; } }
+    g_tb_n = n;
+    __atomic_store_n(&g_tb_done, 1, __ATOMIC_SEQ_CST);
+    errno = e;
+}
+int plat_thread_backtrace(unsigned long tid, uintptr_t *pcs, int max) {
+    if (__atomic_load_n(&g_tb_busy, __ATOMIC_SEQ_CST)) {
+        if (!__atomic_load_n(&g_tb_done, __ATOMIC_SEQ_CST)) return -1;      /* (an earlier thread has not answered yet) */
+        g_tb_busy = 0;
+    }
+    if (!g_tb_set) {
+        struct sigaction sa; memset(&sa, 0, sizeof sa);
+        sa.sa_sigaction = tb_signal; sa.sa_flags = SA_SIGINFO | SA_RESTART; sigemptyset(&sa.sa_mask);
+        if (sigaction(TB_SIG, &sa, NULL)) return -1;
+        g_tb_set = 1;
+    }
+    __atomic_store_n(&g_tb_done, 0, __ATOMIC_SEQ_CST); g_tb_n = 0; g_tb_busy = 1;
+    if (syscall(SYS_tgkill, (long)getpid(), (long)tid, TB_SIG)) { g_tb_busy = 0; return -1; }
+    for (int i = 0; i < 200 && !__atomic_load_n(&g_tb_done, __ATOMIC_SEQ_CST); i++) usleep(1000);
+    if (!__atomic_load_n(&g_tb_done, __ATOMIC_SEQ_CST)) return -1;
+    int n = g_tb_n < max ? g_tb_n : max;
+    memcpy(pcs, g_tb_pc, sizeof *pcs * (size_t)n);
+    g_tb_busy = 0;
+    return n;
+}
+#else
+int plat_thread_backtrace(unsigned long tid, uintptr_t *pcs, int max) { (void)tid; (void)pcs; (void)max; return -1; }
+#endif
 void *wglGetProcAddress(const char *name) { return (void *)SDL_GL_GetProcAddress(name); }
 
 /* ================================================================ the game window, locale */

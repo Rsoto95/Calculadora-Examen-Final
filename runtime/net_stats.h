@@ -374,6 +374,14 @@ void net_shop_op(int op, uint32_t arg, const char *text);      /* NET_SH_BUY <it
 typedef struct { char name[33]; int rating, rank, wins, losses, placed, placement; char rank_name[24]; char f[3][24]; } NetLadderRow;
 #define NET_LADDER_MAX 400
 void net_ladder_table_fetch(int force);
+/* (2026-12-17, owner: "en el ranking, a la par, un day leaders ... y cuando le des tap se despliegue contra quienes ha jugado y
+ * su marcador con ellos"; lobby 3.15 /ladder_day.tsv) the day's leaders, most wins first, each with its rivals of the day.
+ * Same use as the table: net_ladder_day_fetch asks again (at most every 20 s unless forced), net_ladder_day copies the rows
+ * (*state as above; day: "YYYY-MM-DD", the day changes at 06:00 UTC) */
+typedef struct { char name[33]; int w, l, rank, nvs; struct { char name[33]; int w, l; } vs[16]; } NetDayRow;
+#define NET_DAY_MAX 120
+void net_ladder_day_fetch(int force);
+int net_ladder_day(NetDayRow *out, int max, int *state, char *day, size_t day_len);
 /* (2026-12-15, lobby 3.8) the Ranked Room's arcade machines (arcade.c): their state for everyone, a game's ops, the start of a
  * game online (both players get it once: net_arc_go_take) and the inputs (net_arc_send_in, arcade.c) */
 #define NET_ARC_CABS 4

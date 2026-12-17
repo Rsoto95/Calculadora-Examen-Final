@@ -593,6 +593,9 @@ HANDLE FindFirstFileW(LPCWSTR pattern, WIN32_FIND_DATAW *fd);
 BOOL FindNextFileW(HANDLE h, WIN32_FIND_DATAW *fd);
 /* stack walking for the diagnostics: PCs of the calling thread, innermost first (_Unwind_Backtrace) */
 int plat_backtrace(uintptr_t *pcs, int max);
+/* (2026-12-17) another RUNNING thread's call stack (a signal to it; up to 200 ms): frames innermost first, -1 no answer */
+int plat_thread_backtrace(unsigned long tid, uintptr_t *pcs, int max);
+void plat_symbolize(uintptr_t pc, char *out, size_t n);
 int plat_current_stack(uintptr_t *lo, uintptr_t *hi);    /* the stack this thread runs on now (a fiber's or the thread's) */
 
 /* OpenGL renderer: extension entry points from the current context (SDL) */

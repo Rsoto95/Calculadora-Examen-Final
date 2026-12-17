@@ -162,6 +162,18 @@ class LadderTest(unittest.TestCase):
         self.assertEqual((out[self.a]["opp"], out[self.a]["why"], out[self.a]["rank"]), ("FreDy", LD.WHY_COUNTED, LD.T_PLACEMENT))
         self.assertEqual(self.ld.last[self.b]["seed"], 1)
 
+    def test_day_leaders(self):
+        # (2026-12-17) today's games only, most wins first, the score against each rival
+        t0 = self.clock()
+        self.play(1, 0); self.play(2, 0); self.play(3, 1)
+        rows = self.ld.day_leaders(t0 - 1, t0 + 86400)
+        self.assertEqual([(r["name"], r["w"], r["l"]) for r in rows], [("Roberto", 2, 1), ("FreDy", 1, 2)])
+        self.assertEqual(rows[0]["vs"], [{"name": "FreDy", "w": 2, "l": 1}])
+        self.assertEqual(rows[1]["vs"], [{"name": "Roberto", "w": 1, "l": 2}])
+        self.assertEqual(self.ld.day_leaders(t0 + 86400, t0 + 2 * 86400), [])        # (another day: nothing)
+        self.ld.ban("FreDy")
+        self.assertEqual(self.ld.day_leaders(t0 - 1, t0 + 86400), [])                # (a banned account's games are not shown)
+
     def test_disputed(self):
         self.ld.report(self.a, self.b, report(1, 0, (2, 0)))
         self.assertEqual(self.ld.report(self.b, self.a, report(1, 1, (0, 1)))[self.a]["why"], LD.WHY_DISPUTED)

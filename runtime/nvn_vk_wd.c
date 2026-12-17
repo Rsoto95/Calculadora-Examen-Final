@@ -239,7 +239,9 @@ static void wd_dump(double stall_s, LONG64 tries_since) {
         }
     }
 #else
-    /* Linux build: every thread from /proc/self/task, its name, state and CPU time used in 300 ms (no call stacks) */
+    /* Linux build: every thread from /proc/self/task, its name, state and CPU time used in 300 ms; (2026-12-17) and the call
+     * stack of the BUSY ones (plat_thread_backtrace: a signal to the thread), which is what a hang needs: Kaine's frozen
+     * fight of 2026-12-17 was one thread at 300 of 300 ms and nothing to say where */
     {
         long hz = sysconf(_SC_CLK_TCK);
         for (int pass = 0; pass < 2; pass++) {
@@ -267,9 +269,27 @@ static void wd_dump(double stall_s, LONG64 tries_since) {
             closedir(d);
             if (!pass) Sleep(300);
         }
-        wdp("  threads: %d (the watchdog's own not listed); \"cpu\" = CPU time used in 300 ms: 0.0 means blocked or idle; no call stacks in the Linux build\n", nt);
+        wdp("  threads: %d (the watchdog's own not listed); \"cpu\" = CPU time used in 300 ms: 0.0 means blocked or idle; call stacks: the busy threads only\n", nt);
         for (int i = 0; i < nt; i++) wdp("  thread %lu  %s  state %c  cpu %.1f ms of 300\n", (unsigned long)th[i].tid, wd_tname(th[i].tid, tb, sizeof tb), (char)th[i].prio, (double)(th[i].cpu1 - th[i].cpu0) / 10000.0);
-        (void)ab;
+        {   int shown = 0;                                /* the busy threads (100 ms or more of the 300), 6 at most */
+            for (int i = 0; i < nt && shown < 6; i++) {
+                if (th[i].cpu1 - th[i].cpu0 < 1000000ull) continue;
+                uintptr_t pc[28]; int nf = plat_thread_backtrace((unsigned long)th[i].tid, pc, 28);
+                shown++;
+                if (nf <= 0) { wdp("  thread %lu  %s: no call stack (the thread did not answer)\n", (unsigned long)th[i].tid, wd_tname(th[i].tid, tb, sizeof tb)); continue; }
+                wdp("  thread %lu  %s: its call stack (innermost first):\n", (unsigned long)th[i].tid, wd_tname(th[i].tid, tb, sizeof tb));
+                for (int f = 0; f < nf; f++) { plat_symbolize(pc[f], ab, sizeof ab); wdp("      %2d  %p  %s\n", f, (void *)pc[f], ab); }
+                /* 6 more samples 50 ms apart, 5 frames each: the same innermost frames every time = stuck in one loop */
+                wdp("  thread %lu, 6 more samples 50 ms apart:\n", (unsigned long)th[i].tid);
+                for (int s = 0; s < 6; s++) {
+                    Sleep(50);
+                    nf = plat_thread_backtrace((unsigned long)th[i].tid, pc, 5);
+                    wdp("      sample %d:", s);
+                    for (int f = 0; f < nf; f++) { plat_symbolize(pc[f], ab, sizeof ab); wdp(" | %s", ab); }
+                    wdp("\n");
+                }
+            }
+        }
         {   void os_wait_report(FILE *out);           /* os_threads.c: what each game thread waits on (no call stacks here) */
             os_wait_report(stdout);
             if (g_wd_fp) os_wait_report(g_wd_fp);

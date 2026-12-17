@@ -258,7 +258,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.14"
+LOBBY_VERSION = "3.15"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -5153,7 +5153,7 @@ LADDER_PAGE = """<!doctype html>
         --accent: #ff7a3d; --accent2: #ffc53d; --win: #51cf66; --loss: #ff6b6b; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35); } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 960px; margin: 0 auto; padding: 0 16px 48px; }
+main { max-width: 1120px; margin: 0 auto; padding: 0 16px 48px; }
 a { color: var(--accent); }
 .hero { margin: 0 -16px 22px; padding: 34px 16px 26px; text-align: center; color: #fff;
         background: radial-gradient(120% 140% at 50% 0%, #ff8a3d 0%, #d9480f 45%, #7a1f0a 100%); }
@@ -5200,6 +5200,23 @@ details.card > div { padding: 0 16px 12px; } details.card ul { margin: 0; paddin
 .bar i { display: block; height: 100%; background: var(--win); }
 .prog { height: 4px; border-radius: 2px; background: var(--line); width: 80px; overflow: hidden; margin-top: 3px; } .prog i { display: block; height: 100%; background: var(--accent2); }
 @media (max-width: 560px) { .row { grid-template-columns: 24px 36px minmax(0, 1fr) auto; gap: 8px; } .row .fisc { display: none; } }
+/* (2026-12-17) the day's leaders beside the table (under it on a phone); a tap on one opens its rivals of the day */
+.tcols { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.tcols .row .fisc { display: none; }
+@media (max-width: 820px) { .tcols { grid-template-columns: 1fr; gap: 0; } .tcols aside { order: -1; } .tcols .row .fisc { display: inline; } }   /* (a phone: the day first, the long table under it) */
+@media (max-width: 560px) { .tcols .row .fisc { display: none; } }
+.dsel { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; } .dsel button { border: 1px solid var(--line); background: var(--card); color: var(--fg);
+        border-radius: 999px; padding: 3px 12px; font: inherit; font-size: 13px; cursor: pointer; } .dsel button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.dsel span { color: var(--muted); font-size: 12.5px; margin-left: auto; }
+.drow { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--rc, var(--line)); border-radius: 12px; }
+.drow summary { display: grid; grid-template-columns: 24px 36px minmax(0, 1fr) auto 14px; gap: 8px; align-items: center; padding: 7px 10px; cursor: pointer; list-style: none; }
+.drow summary::-webkit-details-marker { display: none; }
+.drow summary::after { content: "\\25B8"; color: var(--muted); transition: transform .12s; } .drow[open] summary::after { transform: rotate(90deg); }
+.drow .pl { font-weight: 800; color: var(--muted); text-align: center; } .drow b.nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drow .sc { font-variant-numeric: tabular-nums; font-weight: 700; } .drow .w, .dvs .w { color: var(--win); } .drow .l, .dvs .l { color: var(--loss); }
+.dvs { border-top: 1px solid var(--line); padding: 4px 12px 8px 46px; } .dvs div { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 14px; }
+.dvs div + div { border-top: 1px dashed var(--line); } .dvs a { color: var(--fg); text-decoration: none; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dvs span { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
 .tiers { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
 .tier { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
 .tier b { display: block; font-size: 14px; } .tier span { color: var(--muted); font-size: 12px; }
@@ -5283,8 +5300,11 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
 <div class="who" id="who"></div>
 <div class="how"><span data-i="rivalHow"></span></div>
 <div class="podium" id="podium"></div>
-<h2 data-i="table"></h2>
-<div class="list" id="t"></div>
+<div class="tcols"><div><h2 data-i="table"></h2>
+<div class="list" id="t"></div></div>
+<aside><h2 data-i="dayT"></h2>
+<div class="dsel"><button data-d="0" class="on" data-i="dayToday"></button><button data-d="1" data-i="dayYest"></button><span id="dayk"></span></div>
+<div class="list" id="day"></div><p class="rd" data-i="dayHow"></p></aside></div>
 <section id="hist"></section>
 <h2 data-i="latest"></h2>
 <div class="sets" id="gs"></div>
@@ -5311,6 +5331,8 @@ const TX = {
     noArena: "No hay arenas abiertas ahora. Crea una en el juego: a todos los que están en línea les sale tu nombre y tu rango.",
     inArena: "jugando", full: "llena", open: "abierta", fight: "peleando", vs: "vs", stArena: "en una arena", stOnline: "en línea",
     liveCount2: (p, a, f) => "<span class=dot></span>" + p + " en línea · " + a + " arena" + (a === 1 ? "" : "s") + " abierta" + (a === 1 ? "" : "s") + " · " + f + " peleando ahora",
+    dayT: "&#128293; Líderes del día", dayToday: "Hoy", dayYest: "Ayer", dayNone: "Nadie ha jugado todavía.", dayVs: "contra",
+    dayHow: "Los que más han ganado en el día. Toca a un jugador para ver contra quién jugó y su marcador. El día cambia a la medianoche de Centroamérica.",
     title: "Ranking SSBU", table: "Tabla", latest: "Últimos games", ranks: "Rangos", rules: "Reglas", sets: "Últimos sets de la cola",
     how: "&#128214; Cómo funciona", fair: "&#129309; Juego limpio",
     howList: "<li><b>Cuenta cada game 1 contra 1 online</b>: la Ranked Room y los torneos. Nada que hacer: juega normal.</li>" +
@@ -5350,6 +5372,8 @@ const TX = {
     noArena: "No arenas open now. Create one in the game: everyone online sees your name and rank.",
     inArena: "playing", full: "full", open: "open", fight: "fighting", vs: "vs", stArena: "in an arena", stOnline: "online",
     liveCount2: (p, a, f) => "<span class=dot></span>" + p + " online · " + a + " open arena" + (a === 1 ? "" : "s") + " · " + f + " fighting now",
+    dayT: "&#128293; Day leaders", dayToday: "Today", dayYest: "Yesterday", dayNone: "Nobody has played yet.", dayVs: "vs",
+    dayHow: "The players with the most wins of the day. Tap a player to see who they played and the score. The day changes at midnight, Central America time.",
     title: "SSBU Ranking", table: "Table", latest: "Latest games", ranks: "Ranks", rules: "Rules", sets: "Latest queue sets",
     how: "&#128214; How it works", fair: "&#129309; Fair play",
     howList: "<li><b>Every online 1-on-1 game counts</b>: the Ranked Room and tournaments. Nothing to turn on: just play.</li>" +
@@ -5741,7 +5765,24 @@ async function live() {
       (p.state === "fight" ? T.fight + (p.vs ? " " + T.vs + " " + esc(p.vs) : "") : p.state === "arena" ? T.stArena : T.stOnline) + "</small></span>").join("");
   } catch (e) {}
 }
+// (2026-12-17) the day's leaders (/ladder_day.json), refreshed every 15 s; the open rows stay open
+let DAYBACK = 0;
+async function dayLeaders() {
+  let d;
+  try { d = await (await fetch("ladder_day.json" + (DAYBACK ? "?d=1" : ""))).json(); } catch (e) { return; }
+  const el = document.getElementById("day"); if (!el || !d || !d.leaders) return;
+  const open = new Set([...el.querySelectorAll("details[open]")].map(x => x.dataset.p));
+  document.getElementById("dayk").textContent = d.day || "";
+  el.innerHTML = d.leaders.map((p, i) => "<details class=drow data-p=\\"" + esc(p.name) + "\\"" + (open.has(p.name) ? " open" : "") + " style='--rc:" + (rankColor(p.rank) || "var(--line)") +
+    "'><summary><span class=pl>" + (i + 1) + "</span>" + emblem(p.rank >= 2 ? p.rank : 1, 32) + "<b class=nm>" + esc(p.name) + "</b><span class=sc><span class=w>" + p.w +
+    "</span>-<span class=l>" + p.l + "</span></span></summary><div class=dvs>" + p.vs.map(v => "<div><a data-n=\\"" + esc(v.name) + "\\">" + T.dayVs + " " + esc(v.name) +
+    "</a><span><span class=w>" + v.w + "</span>-<span class=l>" + v.l + "</span></span></div>").join("") + "</div></details>").join("") || "<div class=empty>" + T.dayNone + "</div>";
+  el.querySelectorAll("a[data-n]").forEach(x => x.onclick = () => { location.hash = encodeURIComponent(x.dataset.n); });
+}
+document.querySelectorAll(".dsel button").forEach(b => b.onclick = () => {
+  DAYBACK = +b.dataset.d; document.querySelectorAll(".dsel button").forEach(x => x.classList.toggle("on", x === b)); dayLeaders(); });
 live(); setInterval(live, 15000);
+dayLeaders(); setInterval(dayLeaders, 15000);
 (async () => {
   try { ICONS = new Set(await (await fetch("icons.json")).json()); } catch (e) {}
   try {
@@ -6771,6 +6812,30 @@ def start_status_server(lobby, bind, port, started):
                     row["fighters"] = [{"key": tournament_mod.chara_key(x), "name": tournament_mod.chara_name(x)}
                                        for x in row.pop("mains", []) if isinstance(x, int) and tournament_mod is not None]
                 return 200, json.dumps(rows).encode(), "application/json"
+            if ld is not None and path in ("/ladder_day.json", "/ladder_day.tsv"):
+                # 3.15 (2026-12-17, owner: "day leaders" beside the ranking, on the page and in the game) the day's games by
+                # player: wins, losses, the score against each rival. The day is the daily's (shop.py: it changes at 06:00
+                # UTC, midnight UTC-6); ?d=1: the day before
+                back = 1 if "d=1" in self.path.split("?", 1)[-1].split("&") and "?" in self.path else 0
+                now = time.time() - 86400.0 * back
+                if shop_mod is not None:
+                    start, key = shop_mod.daily_start(now), shop_mod.daily_key(now)
+                else:
+                    start = ((now - 6 * 3600.0) // 86400.0) * 86400.0 + 6 * 3600.0
+                    key = time.strftime("%Y-%m-%d", time.gmtime(now - 6 * 3600.0))
+                rows = ld.day_leaders(start, start + 86400.0)
+                if path.endswith(".json"):
+                    return 200, json.dumps({"day": key, "back": back, "leaders": rows}).encode(), "application/json"
+                def dcell(v):                           # (a name never holds a tab; ":" and "," split the rivals: taken out of names)
+                    return str(v).replace("\t", " ").replace("\n", " ").replace("\r", " ")
+                def dname(v):
+                    return dcell(v).replace(":", " ").replace(",", " ")
+                # a line a player: name, wins, losses, rank code, its rivals "name:w:l" by ","; the first line: "#day <key>"
+                out = ["#day\t%s" % key]
+                for r in rows:
+                    out.append("\t".join((dcell(r["name"]), str(r["w"]), str(r["l"]), str(r["rank"]),
+                                          ",".join("%s:%d:%d" % (dname(v["name"]), v["w"], v["l"]) for v in r["vs"][:16]))))
+                return 200, ("\n".join(out) + "\n").encode("utf-8"), "text/tab-separated-values; charset=utf-8"
             if ld is not None and path == "/ladder.tsv":       # 3.7 (2026-12-15, owner: "the ranking inside the game, not outside")
                 # the game's own Ranking screen: a line a player, in the table's order: name, rating, rank code, rank name, wins,
                 # losses, counted games this season, games placement needs, its fighters (keys, by "," ; up to 3)

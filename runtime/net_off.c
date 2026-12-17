@@ -125,6 +125,8 @@ int net_capture_ok(void) { return 0; }
 void net_shop_watch(void) {}
 void net_shop_op(int op, uint32_t arg, const char *text) { (void)op; (void)arg; (void)text; }
 void net_ladder_table_fetch(int force) { (void)force; }
+void net_ladder_day_fetch(int force) { (void)force; }
+int net_ladder_day(NetDayRow *out, int max, int *state, char *day, size_t day_len) { (void)out; (void)max; if (state) *state = -1; if (day && day_len) day[0] = 0; return 0; }
 void net_arc_op(int op, int cab, uint32_t hash, uint32_t size, const char *title, const char *file) { (void)op; (void)cab; (void)hash; (void)size; (void)title; (void)file; }
 int net_arc_cabs(NetArcCab *out, int max) { (void)out; (void)max; return 0; }
 void net_juke_op(int op, int kind, uint64_t id, const char *title) { (void)op; (void)kind; (void)id; (void)title; }
