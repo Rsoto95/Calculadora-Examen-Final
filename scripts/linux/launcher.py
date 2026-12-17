@@ -182,9 +182,6 @@ CSS = b"""
 .play-button:disabled { background-color: alpha(#0b6bcb, 0.45); color: alpha(#ffffff, 0.80); }
 .home-action { min-width: 74px; border-radius: 8px; padding: 6px 16px; }
 .update-button { min-width: 0; }
-.copy-button { min-width: 0; border-radius: 8px; padding: 4px 10px; }
-.storage-pill { background-color: alpha(@theme_selected_bg_color, 0.05); border: 1px solid alpha(@theme_fg_color, 0.12); border-radius: 12px; padding: 7px 8px 7px 14px; margin-top: 10px; }
-.storage-path { font-family: monospace; font-size: 12px; }
 """
 
 
@@ -393,7 +390,7 @@ class Launcher:
 
     def _tile(self, icon, tone='neutral'):
         Gtk = self.Gtk
-        tile = Gtk.Box()
+        tile = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         tile.set_size_request(44, 44)
         tile.set_halign(Gtk.Align.CENTER)
         tile.set_valign(Gtk.Align.CENTER)
@@ -402,7 +399,9 @@ class Launcher:
         context.add_class('tile-' + tone)
         image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
         image.set_pixel_size(20)
-        tile.add(image)
+        image.set_halign(Gtk.Align.CENTER)
+        image.set_valign(Gtk.Align.CENTER)
+        tile.pack_start(image, True, True, 0)
         return tile
 
     def _pill(self, text, icon=None, style=''):
@@ -508,28 +507,6 @@ class Launcher:
         self._set_row_visible(self.home_update_row, self.flatpak)
 
         content.pack_start(card, False, False, 0)
-
-        storage = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        storage.get_style_context().add_class('storage-pill')
-        folder = Gtk.Image.new_from_icon_name('folder-symbolic', Gtk.IconSize.BUTTON)
-        folder.set_pixel_size(18)
-        storage.pack_start(folder, False, False, 0)
-        storage.pack_start(Gtk.Label(label='Build & saves:'), False, False, 0)
-        self.home_storage = Gtk.Label(xalign=0)
-        self.home_storage.set_ellipsize(self.Pango.EllipsizeMode.MIDDLE)
-        self.home_storage.set_max_width_chars(40)
-        self.home_storage.set_tooltip_text(self.storage)
-        self.home_storage.get_style_context().add_class('storage-path')
-        storage.pack_start(self.home_storage, True, True, 0)
-        self.home_copy = Gtk.Button()
-        self.home_copy.set_image(Gtk.Image.new_from_icon_name('edit-copy-symbolic', Gtk.IconSize.BUTTON))
-        self.home_copy.set_always_show_image(True)
-        self.home_copy.set_label('Copy path')
-        self.home_copy.set_tooltip_text('Copy the storage folder path')
-        self.home_copy.get_style_context().add_class('copy-button')
-        self.home_copy.connect('clicked', self._copy_storage)
-        storage.pack_end(self.home_copy, False, False, 0)
-        content.pack_start(storage, False, False, 0)
         self.stack.add_named(page, 'home')
 
     def _build_source_page(self):
@@ -861,8 +838,6 @@ class Launcher:
             self.home_play_sub.set_text('Local build verified and ready to launch.')
         else:
             self.home_play_sub.set_text('No finished build yet — build the game first.')
-        self.home_storage.set_text(self.storage)
-        self.home_storage.set_tooltip_text(self.storage)
         if ready:
             self.ready_status.set_text('Game version %s, built in %s.' % (
                 self.info.get('game_version') or '13.0.5', os.path.dirname(self.info.get('build', ''))))
@@ -1385,16 +1360,6 @@ class Launcher:
             self._log('game exited with code %d; the game log is %s\n' % (code, os.path.join(self.storage, 'last_run.log')))
 
     # -------------------------------------------------------------------------------------------------- misc
-    def _copy_storage(self, *_):
-        self.Gtk.Clipboard.get(self.Gdk.SELECTION_CLIPBOARD).set_text(self.storage, -1)
-        self.home_copy.set_label('Copied')
-        self.GLib.timeout_add(1500, self._copy_reset)
-        return False
-
-    def _copy_reset(self):
-        self.home_copy.set_label('Copy path')
-        return False
-
     def _clear_log(self):
         self.log.get_buffer().set_text('')
 

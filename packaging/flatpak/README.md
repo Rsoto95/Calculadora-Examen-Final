@@ -18,7 +18,7 @@ adds clang and the launcher.
 
 The window opens with three choices: **Play** a finished build, **Build / Rebuild** the game from your own files, and
 (in the Flatpak) **Check for updates**. Play shows a green Ready badge and the game version when a finished build is
-found, and is greyed out otherwise. The storage folder is shown below the card with a **Copy path** button. Rebuild
+found, and is greyed out otherwise. Rebuild
 opens a wizard, one decision per page, like Fedora Media Writer:
 
 1. **Source**: package files or an existing dump folder.
