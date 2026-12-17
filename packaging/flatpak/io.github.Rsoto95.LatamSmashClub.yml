@@ -172,3 +172,5 @@ modules:
         dest: packaging/flatpak
       - type: file
         path: ../../LICENSE
+      - type: file
+        path: ../../requirements.txt
