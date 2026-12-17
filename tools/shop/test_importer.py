@@ -34,6 +34,7 @@ class ImporterTest(unittest.TestCase):
         self.assertEqual((f, sorted(slots)), ("mario", [4]))
         self.assertEqual(I.classify(["fighter/mario/model/body/c08/def_mario_001_col.nutexb"])[1].keys(), {8})   # (an added slot)
         self.assertIn(".nusktb", I.classify(["fighter/mario/model/body/c00/model.nusktb"]))
+        self.assertIn("no acepta", I.classify(["fighter/sonic/model/body/c01/bounce col.nutexb", "fighter/sonic/model/body/c01/model.numdlb"]))      # (2026-12-17: a space in a name)
         self.assertIn(".nuanmb", I.classify(["fighter/mario/motion/body/c00/a.nuanmb", "fighter/mario/model/body/c00/x.nutexb"]))
         self.assertIn(".prc", I.classify(["fighter/mario/param/vl.prc", "fighter/mario/model/body/c00/x.nutexb"]))
         self.assertEqual(I.classify(["fighter/mario/model/body/c00/x.nutexb", "fighter/luigi/model/body/c00/x.nutexb"]), "mas de un personaje")

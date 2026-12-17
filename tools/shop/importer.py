@@ -95,6 +95,9 @@ def http(url, binary=False, limit=MAX_ARCHIVE, tries=3):
 
 
 # ---------------------------------------------------------------------------------------------------------------- checks
+RE_GAME_PATH = re.compile(r"[^a-z0-9/._-]")      # (a character the game refuses in a package's path; paths are lower case here)
+
+
 def norm(path):
     """a path inside a mod's archive -> the game's path (the mod's own top folders dropped), or None (not a game file)"""
     p = path.replace("\\", "/").strip("/")
@@ -121,6 +124,11 @@ def classify(paths):
                 continue
             bad.append(ap)
             continue
+        # (2026-12-17, item 333 "Sonic Adventure 2 Upgrades": textures named "bounce col.nutexb") the game only unpacks a
+        # package whose paths are letters, digits and / . _ - (runtime/net_shop.inc sk_path_ok): any other name made the
+        # whole skin "download failed" for everyone who wore it or met its owner
+        if RE_GAME_PATH.search(gp):
+            return "nombre de archivo que el juego no acepta (espacios o simbolos)"
         m = RE_MODEL.match(gp)
         if m and os.path.splitext(gp)[1] in MODEL_EXT:
             fighters.add(m.group(1))
