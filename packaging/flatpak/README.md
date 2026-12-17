@@ -96,8 +96,9 @@ flatpak build-bundle ~/.local/share/flatpak/repo LatamSmashClub.flatpak \
 
 The build runs two checks with no game data: `install_linux.py --check-tools` (clang, pkg-config, the Python packages
 and the headers) and `scripts/macos/host_check.py --target linux` (compiles and links the project's host runtime).
-The launcher's self-test can be run locally with `./build_flatpak.sh --self-test`. The GitHub Actions Flatpak workflow
-is disabled for now (`flatpak.yml.disabled`); the local script is the supported build path.
+The GitHub Actions workflow (`.github/workflows/flatpak.yml`) builds and smoke-tests the bundle on pull requests and
+pushes, and publishes `LatamSmashClub.flatpak` in a `flatpak-<commit>` release on pushes to `main` and manual runs.
+The launcher's self-test can be run locally with `./build_flatpak.sh --self-test`.
 
 ## Known limits
 

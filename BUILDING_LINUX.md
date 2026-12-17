@@ -15,30 +15,46 @@ deps/venv/bin/python scripts/setup.py --target linux --dump <your dump folder>  
 
 ## Flatpak (the app)
 
-A `.flatpak` bundle is on the repository's Releases page. It is the same native build, with clang, the runtime and the
-launcher included, so nothing has to be installed on the system except Flatpak and the freedesktop SDK runtime from
-Flathub. It opens with two choices: **Play** a finished build, or **Build / Rebuild** it from your own files. Rebuild
-opens a wizard: **Source** (package files or an existing dump), **Game files** (base, update, `prod.keys` — or the dump
-folder), **Extras** (optional firmware and DLC), **Install location** and **Review**, then **Install**. The Progress
-page shows the live compile and script-module log, the current count and
+A `.flatpak` bundle is on the repository's Releases page: the GitHub Actions workflow builds it on every push to
+`main` that touches the app and on manual runs (`.github/workflows/flatpak.yml`), attaching `LatamSmashClub.flatpak`
+to a `flatpak-<commit>` release. It is the same native build, with clang, the runtime and the launcher included, so
+nothing has to be installed on the system except Flatpak and the freedesktop SDK runtime from Flathub. It opens with
+**Play** a finished build, **Build / Rebuild** it from your own files, and **Check for updates** to refresh the game
+source. Rebuild opens a wizard: **Source** (package files or an existing dump), **Game files** (base, update,
+`prod.keys` — or the dump folder), **Extras** (optional firmware and DLC), **Install location** and **Review**, then
+**Install**. The Progress page shows the live compile and script-module log, the current count and
 elapsed time, and a spinner, so a slow file never looks like a freeze; **Stop** is always available. The first build is
 the same 1.5–2.5 hours as above and needs about 30 GB free (45 GB while a `.nsz` is decompressed); it can be stopped and
 continued. The launcher uses the `adw-gtk3` GTK3 theme (libadwaita-like controls, system dark/light); it keeps the
 current freedesktop runtime, so the install size stays about 2.3 GB.
 
-- Install: `flatpak install --user ./LatamSmashClub.flatpak` (Flathub must be added; see
-  [packaging/flatpak/README.md](packaging/flatpak/README.md)). From a checkout, `./build_flatpak.sh` does the app
-  build for you: it installs the runtime if needed, builds and installs the app, and opens the launcher (`--no-run`
-  stops before opening it; `--bundle` also writes `LatamSmashClub.flatpak`).
-- Everything writable is in `~/.local/share/ssbu-recomp`, outside Flatpak's own `~/.var/app` data, so rebuilding or
-  uninstalling the app never removes it: `dump/`, `build-linux/`, `userdata/`, the `.nsz` cache and the logs. An older
-  Flatpak storage in `~/.var/app/io.github.Rsoto95.LatamSmashClub/data/ssbu-recomp` is moved there once at the next
-  start; the newer of the two saves stays active and the other is kept as `userdata.before-flatpak-<date>`.
+- Install: download `LatamSmashClub.flatpak` from the newest release, then run
+  `flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo` and
+  `flatpak install --user ./LatamSmashClub.flatpak` (Flathub also downloads the `org.freedesktop.Sdk//25.08` runtime).
+  Launch it with `flatpak run --user io.github.Rsoto95.LatamSmashClub` or the **Latam Smash Club** app menu entry. From
+  a checkout, `./build_flatpak.sh` does the app build for you: it installs the runtime if needed, builds and installs
+  the app, and opens the launcher (`--no-run` stops before opening it; `--bundle` also writes `LatamSmashClub.flatpak`;
+  see [packaging/flatpak/README.md](packaging/flatpak/README.md)).
+- Everything writable is in `~/.local/share/ssbu-recomp`, outside Flatpak's own `~/.var/app` data, so rebuilding,
+  updating or uninstalling the app never removes it: `dump/`, `build-linux/`, `userdata/`, the `.nsz` cache and the
+  logs. The working source is `~/.local/share/ssbu-recomp/src`, seeded from the bundle on first launch (`imgui` and
+  `suyu` stay in `/app`). An older Flatpak storage in `~/.var/app/io.github.Rsoto95.LatamSmashClub/data/ssbu-recomp`
+  is moved there once at the next start; the newer of the two saves stays active and the other is kept as
+  `userdata.before-flatpak-<date>`.
 - DLC: only the add-on content ids in the file names are read and written to `build-linux/config/dlc.txt`; the content
   itself is in the update. The launcher's DLC list can be changed and Rebuild run again.
-- Updates: a new Flatpak release. Press Rebuild after updating; the build folder is kept and only what changed is
-  rebuilt.
-- Build the bundle yourself, or see how CI does it: [packaging/flatpak/README.md](packaging/flatpak/README.md).
+- Updates: **Check for updates** on the home card asks GitHub `main` (the host, repository and branch constants in
+  `scripts/linux/update_source.py`) for the newest commit, downloads its ZIP, applies only the changed files to
+  `~/.local/share/ssbu-recomp/src` (protected folders such as `build*`, `dump`, `config`, `deps`, `logs`, `saves` and
+  `userdata*` are never touched) and rebuilds the game runtime if the updated sources require it. It is manual:
+  nothing checks before Play or in the background, and clicking it again reports **Up to date** (`<commit>`). The
+  source overlay is app-managed, so local edits are overwritten by the next update; delete
+  `~/.local/share/ssbu-recomp/src` to reset to the bundled copy. An update that changes `requirements.txt`, the
+  runtime or bundled tools is refused with **This update needs a newer Flatpak**: install the new bundle from Releases
+  with the same `flatpak install` command (your storage is kept). Launcher updates take effect on the next app start;
+  bundles from before this change cannot update in place.
+- Build the bundle yourself, or see how CI does it: [packaging/flatpak/README.md](packaging/flatpak/README.md) and
+  `.github/workflows/flatpak.yml`.
 
 ## Status
 
