@@ -54,10 +54,20 @@ static void tv_lower_third(ImDrawList *dl, ImFont *f, ImFont *F, const NetTourne
     dl->AddText(f, s, ImVec2(m0.x - s * 0.6f - wa, c.y - s * 0.5f), IM_COL32(255, 255, 255, 255), a);
     dl->AddText(f, s, ImVec2(m1.x + s * 0.6f, c.y - s * 0.5f), IM_COL32(255, 255, 255, 255), b);
 }
-/* the stage over the Tournament Room's map: back = 1 under the players (the screen, the platform's glow), 0 over them (the
- * beams, EN VIVO, the set's score) */
-static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back) {
-    const HmRoom &R = g_hmr[1];
+/* (2026-12-17, owner: "en las ranked rooms haya una pantalla grande que se vea el stream de el torneo ... si le das click a
+ * la pantalla con el mouse se hace un poco mas grande") the same screen on the Ranked Room's north wall (its "bigscreen"
+ * line): g_tv_open 2 = the stream a bit bigger over the map (a click on the screen, or A in front of it; a click, B: back) */
+static int g_tv_mid_frame;                              /* the frame it was opened in (its own click does not close it) */
+static void tv_mid_open(const char *why) {
+    const NetTourney *t = hm_tour();
+    if (!t->tv_sid[0]) { hs_toast("Nobody is streaming right now: the tournament's stream shows on this screen when it starts", IM_COL32(255, 200, 90, 255)); return; }
+    g_tv_open = 2; g_tv_mid_frame = ImGui::GetFrameCount();
+    printf("menu: tv screen opened, a bit bigger (%s): %s\n", why, t->tv_name); fflush(stdout);
+}
+/* the stage over the Tournament Room's map (room 1), the wall screen of the Ranked Room (room 0): back = 1 under the players
+ * (the screen, the platform's glow), 0 over them (the beams, EN VIVO, the set's score) */
+static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back, int room) {
+    const HmRoom &R = g_hmr[room];
     if (!R.has_big) return;
     const NetTourney *t = hm_tour();
     const int live = t->known && t->tv_sid[0];
@@ -71,16 +81,18 @@ static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float 
         if (live) {                                     /* the sound: by this player's distance from the stage's front */
             float cx = (R.big[0] + R.big[2]) * 0.5f, dx = meX - cx, dy = meY - front, d = sqrtf(dx * dx + dy * dy);
             float near_ = 1.0f - (d - 80.0f) / 420.0f; if (near_ > 1) near_ = 1; if (near_ < 0.12f) near_ = 0.12f;
-            if (g_tv_open) near_ = 1;
+            if (g_tv_open || room == 0) near_ = 1;         /* (the Ranked Room, owner: "sonido normal como que fuera la rocola no por cercania") */
             /* (2026-12-15, owner: "up to 100 persons") the stream is fetched only while the giant screen is in view (or 4 s after it
              * left it: walking past its edge does not start it again): every viewer is one more copy out of the club's server */
             ImVec2 c0 = dl->GetClipRectMin(), c1 = dl->GetClipRectMax();
             static double seen_at = -100;
             if (B1.x > c0.x && B0.x < c1.x && B1.y > c0.y && B0.y < c1.y) seen_at = now;
-            if (g_tv_open || (!rooms_light() && now - seen_at < 4.0)) tv_want(t->tv_sid, g_tv_vol * near_, g_tv_vol > 0 ? 1.0f - 0.75f * near_ : 1.0f);      /* (light mode: only when opened) */
+            if (g_tv_open || (!rooms_light() && (room == 0 || now - seen_at < 4.0))) tv_want(t->tv_sid, g_tv_vol * near_, g_tv_vol > 0 ? 1.0f - 0.75f * near_ : 1.0f);      /* (light mode: only when opened) */
             if (strcmp(g_tv_seen_sid, t->tv_sid)) {    /* (a new stream: once) */
                 snprintf(g_tv_seen_sid, sizeof g_tv_seen_sid, "%s", t->tv_sid);
-                char m[200]; snprintf(m, sizeof m, rooms_light() ? "%s is streaming: press A in front of the stage to watch (light rooms)" : "%s is streaming: look at the big screen (A in front of the stage: full screen)", t->tv_name[0] ? t->tv_name : "A club streamer");
+                char m[200];
+                if (room == 0) snprintf(m, sizeof m, rooms_light() ? "%s is streaming the tournament: click the big screen to watch (light rooms)" : "%s is streaming the tournament: look at the big screen (click it: bigger)", t->tv_name[0] ? t->tv_name : "A club streamer");
+                else snprintf(m, sizeof m, rooms_light() ? "%s is streaming: press A in front of the stage to watch (light rooms)" : "%s is streaming: look at the big screen (A in front of the stage: full screen)", t->tv_name[0] ? t->tv_name : "A club streamer");
                 hs_toast(m, IM_COL32(255, 120, 200, 255));
                 printf("menu: tv: %s live on the giant screen (%s)\n", t->tv_name, t->tv_sid); fflush(stdout);
             }
@@ -97,7 +109,7 @@ static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float 
             float s = bh * 0.14f, pw = tv_live_pill(dl, F, ImVec2((B0.x + B1.x) * 0.5f - bh * 0.25f, B0.y + bh * 0.16f), s); (void)pw;
             char nm[96]; snprintf(nm, sizeof nm, "%s", t->tv_name[0] ? t->tv_name : "The tournament's stream");
             float s1 = bh * 0.09f; hs_text_outline(dl, F, s1, ImVec2((B0.x + B1.x - hs_w(F, s1, nm)) * 0.5f, B0.y + bh * 0.42f), IM_COL32(255, 255, 255, 240), IM_COL32(40, 10, 60, 230), nm);
-            float s2 = bh * 0.065f; const char *t2 = "Press A in front of the stage to watch";
+            float s2 = bh * 0.065f; const char *t2 = room == 0 ? "Click the screen (or A in front of it) to watch" : "Press A in front of the stage to watch";
             dl->AddText(f, s2, ImVec2((B0.x + B1.x - hs_w(f, s2, t2)) * 0.5f, B0.y + bh * 0.64f), IM_COL32(255, 200, 90, 240), t2);
             float s3 = bh * 0.045f; const char *t3 = "(light rooms: F1 > Graphics)";
             dl->AddText(f, s3, ImVec2((B0.x + B1.x - hs_w(f, s3, t3)) * 0.5f, B0.y + bh * 0.78f), IM_COL32(200, 190, 220, 180), t3);
@@ -115,6 +127,12 @@ static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float 
             hs_text_outline(dl, F, s, ImVec2((B0.x + B1.x - hs_w(F, s, t1)) * 0.5f, B0.y + bh * 0.3f), IM_COL32(255, 255, 255, 200), IM_COL32(40, 10, 60, 220), t1);
             float s2 = bh * 0.06f; const char *t2 = "The tournament's stream shows here when it is on";
             dl->AddText(f, s2, ImVec2((B0.x + B1.x - hs_w(f, s2, t2)) * 0.5f, B0.y + bh * 0.62f), IM_COL32(220, 210, 240, 200), t2);
+        }
+        if (room == 0) {                                /* the Ranked Room's: a click on it = a bit bigger (the mouse over it: a white edge) */
+            ImVec2 mp = ImGui::GetIO().MousePos; int over = mp.x >= B0.x && mp.x <= B1.x && mp.y >= B0.y && mp.y <= B1.y;
+            int free_ = !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && !g_hm_av_open && !g_hm_intro && !g_hall_bg;
+            if (over && free_) dl->AddRect(B0, B1, IM_COL32(255, 255, 255, 200), 0, 0, z < 2 ? 1.0f : z * 0.6f);
+            if (over && free_ && hm_clicked()) tv_mid_open("a click on the screen");
         }
         if (R.has_stg) {                                /* the platform's neon lip: pulsing while live, steady and dim when not */
             ImVec2 l0 = S((float)R.stg[0], (float)R.stg[3] - 6), l1 = S((float)R.stg[2], (float)R.stg[3]);
@@ -166,7 +184,7 @@ static int tv_keys(uint64_t down) {                     /* its keys while open (
     if (down & (BIT(B_R) | BIT(B_RIGHT))) v += 0.1f;
     if (v < 0) v = 0; if (v > 1) v = 1;
     if (v != g_tv_vol) { g_tv_vol = v; hm_config_save(); }
-    if (down & BIT(B_X)) {
+    if ((down & BIT(B_X)) && g_tv_open == 1) {
         if (tv_lights_on()) g_tv_lights = 0; else { g_tv_lights = 1; g_tv_lights_touched = 1; }
         hm_config_save(); hs_toast(tv_lights_on() ? "The stage's lights: on" : "The stage's lights: off (lighter for slow PCs)", IM_COL32(200, 200, 255, 255));
     }
@@ -179,6 +197,39 @@ static void tv_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
     if (!t->tv_sid[0]) { g_tv_open = 0; hs_toast("The stream ended", IM_COL32(255, 200, 90, 255)); return; }
     tv_want(t->tv_sid, g_tv_vol, g_tv_vol > 0 ? 0.25f : 1.0f);
     TvStatus st; tv_status(&st);
+    if (g_tv_open == 2) {                               /* (2026-12-17) a bit bigger, over the Ranked Room's map: the same screen, its frame and glow */
+        const float now = (float)ImGui::GetTime();
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 150));
+        float bw = W * 0.62f, bh = bw * 9.0f / 16.0f; if (bh > H * 0.70f) { bh = H * 0.70f; bw = bh * 16.0f / 9.0f; }
+        ImVec2 B0((W - bw) * 0.5f, (H - bh) * 0.46f), B1(B0.x + bw, B0.y + bh), p0, p1;
+        if (tv_lights_on()) for (int k = 3; k >= 1; k--) {
+            float g = bh * (0.012f + 0.012f * k) * (0.8f + 0.2f * sinf(now * 2.2f));
+            ImU32 c = k == 1 ? IM_COL32(255, 80, 200, 70) : k == 2 ? IM_COL32(150, 80, 255, 40) : IM_COL32(60, 200, 255, 22);
+            dl->AddRectFilled(ImVec2(B0.x - g, B0.y - g), ImVec2(B1.x + g, B1.y + g), c, g);
+        }
+        float e = bh * 0.012f;
+        dl->AddRectFilled(ImVec2(B0.x - e, B0.y - e), ImVec2(B1.x + e, B1.y + e), IM_COL32(24, 22, 34, 255), e);      /* (the frame) */
+        dl->AddRectFilled(B0, B1, IM_COL32(6, 6, 12, 255));
+        if (st.state == TV_PLAYING && st.w > 0) { tv_box_fit(tv_aspect(st), B0, B1, &p0, &p1); dl->AddImage((ImTextureID)(intptr_t)MENU_STREAM, p0, p1); }
+        else tv_state_text(dl, f, ImVec2((B0.x + B1.x) * 0.5f, (B0.y + B1.y) * 0.5f), bh * 0.05f, st, t->tv_name);
+        float s = bh * 0.045f;
+        float w = tv_live_pill(dl, F, ImVec2(B0.x + s * 0.5f, B0.y + s * 0.5f), s);
+        if (t->tv_name[0]) {
+            char n[48]; hs_fit(n, sizeof n, f, s, bw - w - s * 3, t->tv_name);
+            float nw = hs_w(f, s, n) + s;
+            dl->AddRectFilled(ImVec2(B0.x + s * 0.5f + w + s * 0.3f, B0.y + s * 0.5f), ImVec2(B0.x + s * 0.8f + w + nw, B0.y + s * 1.95f), IM_COL32(10, 8, 20, 200), s * 0.35f);
+            dl->AddText(f, s, ImVec2(B0.x + s * 1.3f + w, B0.y + s * 0.7f), IM_COL32(255, 255, 255, 255), n);
+        }
+        tv_lower_third(dl, f, F, t, ImVec2(W * 0.5f, B1.y + s * 1.6f), s * 1.1f);
+        float by = H * 0.95f, bs = H * 0.024f, bx = W * 0.03f;
+        char vol[40]; snprintf(vol, sizeof vol, "Volume %d%%", (int)(g_tv_vol * 100 + 0.5f));
+        hs_button(dl, f, bs, &bx, by, "L/R", vol);
+        hs_button(dl, f, bs, &bx, by, "B", "Back (or a click)");
+        const char *d = "A few seconds behind the stream";
+        dl->AddText(f, bs * 0.85f, ImVec2(W * 0.97f - hs_w(f, bs * 0.85f, d), by - bs * 0.45f), IM_COL32(140, 140, 170, 255), d);
+        if (ImGui::GetFrameCount() != g_tv_mid_frame && hm_clicked()) { g_tv_open = 0; printf("menu: tv screen closed (a click)\n"); fflush(stdout); }
+        return;
+    }
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 255));
     ImVec2 a(W * 0.01f, H * 0.075f), b(W * 0.99f, H * 0.905f), p0, p1;
     tv_box_fit(tv_aspect(st), a, b, &p0, &p1);

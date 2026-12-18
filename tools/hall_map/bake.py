@@ -122,7 +122,7 @@ def rects(doc, kind, TS):
     return out
 
 
-def stage_art(lo, doc, TS):
+def stage_art(lo, doc, TS, hi=None):
     """(2026-12-15, owner: "una tarima ... luces ... bonito y gamer") the Tournament Room's stage: the platform darker than
     the room with a neon lip along its front (pink -> purple -> cyan) and its glow on the floor; the giant screen's frame
     (its picture is the game's: the stream, drawn over this black)"""
@@ -149,6 +149,8 @@ def stage_art(lo, doc, TS):
         d.rectangle((x0 - 6, y0 - 5, x1 + 5, y1 + 5), fill=(14, 12, 22, 255))      # the bezel
         d.rectangle((x0 - 6, y0 - 5, x1 + 5, y0 - 4), fill=(70, 64, 96, 255))     # (its lit top edge)
         d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(6, 6, 12, 255))               # the screen (the game draws the stream here)
+        if hi is not None:                                                       # (2026-12-17, the Ranked Room's: it crosses the
+            hi.paste((0, 0, 0, 0), (max(0, x0 - 6), max(0, y0 - 5), x1 + 6, y1 + 6))     # LED strip, which is drawn over everything)
         for cx in (x0 + (x1 - x0) // 4, x1 - (x1 - x0) // 4):                    # the two cables it hangs from
             d.line((cx, 0, cx, y0 - 6), fill=(30, 28, 40, 255))
 
@@ -836,7 +838,7 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS
         light(lo, hi, W, H, TS, LEDS.get(led, LED))
     for x, y, im in logos:                       # (after the light: the logo keeps its own colours)
         lo.alpha_composite(im, (x, y))
-    stage_art(lo, doc, TS)
+    stage_art(lo, doc, TS, hi)
     juke_art(lo, doc, TS)
     for l in doc["layers"]:                      # (2026-12-14) a doorway in a side wall: no LED strip across it, its frame, the
         if l["type"] != "objectgroup":           # other room's light coming through

@@ -30,7 +30,8 @@
 extern "C" int menu_shop_open(void);                    /* shop_screen.inc */
 extern "C" int menu_tourney_open(void);                 /* tourney_screen.inc */
 static void tv_screen_open(const char *why);            /* (2026-12-15) tv_screen.inc: the stream on the whole screen */
-static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back);
+static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, float meX, float meY, int back, int room);
+static void tv_mid_open(const char *why);               /* (2026-12-17) the Ranked Room's wall screen, a bit bigger */
 static void hm_bracket_tv(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, double now, int px, int py);      /* (2026-12-16) the Tournament Room's BRACKET TV */
 static int tv_keys(uint64_t down);
 static float g_tv_vol = 0.8f; static int g_tv_lights = 1;
@@ -357,6 +358,7 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "signup")) return "Sign up for the TOURNAMENT";      /* (2026-12-16) the Ranked Room's sign-up desk */
     if (!strcmp(name, "exit")) return "Back to the Ranked Room";
     if (!strcmp(name, "stage")) return hm_tour()->tv_sid[0] ? "Watch the STREAM full screen" : "THE STAGE: the stream shows here";
+    if (!strcmp(name, "stream")) return hm_tour()->tv_sid[0] ? "Watch the tournament's STREAM bigger" : "THE TOURNAMENT'S STREAM shows on this screen";
     if (!strcmp(name, "jukebox")) return "Choose a SONG at the ROCOLA";
     if (!strcmp(name, "town")) return g_hm_room == HM_COLI ? "Out to SMASH TOWN" : g_hmr[HM_TOWN].ok ? "Go out to SMASH TOWN" : "SMASH TOWN (close and open the game to get it)";
     if (!strcmp(name, "house")) return "Into the SMASH HOUSE (the Ranked Room)";
@@ -379,6 +381,7 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "signup")) return "TOURNAMENT SIGN-UP";
     if (!strcmp(name, "exit")) return "RANKED ROOM";
     if (!strcmp(name, "stage")) return "STAGE";
+    if (!strcmp(name, "stream")) return "STREAM";
     if (!strcmp(name, "jukebox")) return "ROCOLA";
     if (!strcmp(name, "town")) return "SMASH TOWN";
     if (!strcmp(name, "house")) return "SMASH HOUSE";
@@ -825,6 +828,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
            arcades: the Tournament screen on the announced tournament (A there signs up); B comes back to the map */
         else if (!strcmp(nm, "signup")) { printf("menu: hall map: A at the tournament sign-up desk%c", 10); fflush(stdout); g_tt_tv = 0; g_tt_from_map = 1; menu_tourney_open(); }
         else if (!strcmp(nm, "exit")) hm_door_go(0, "A at the door");
+        else if (!strcmp(nm, "stream")) tv_mid_open("A in front of the screen");      /* (2026-12-17) */
         else if (!strcmp(nm, "stage")) tv_screen_open("A in front of the stage");      /* (2026-12-15) tv_screen.inc */
         else if (!strcmp(nm, "jukebox")) jk_open("A at the jukebox");      /* (2026-12-15) juke_screen.inc */
         else if (!strcmp(nm, "youtube")) yt_open(h, "A at the TV");      /* (2026-12-16) yt_screen.inc */
@@ -1099,7 +1103,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     auto S = [&](float x, float y) { return ImVec2(o.x + x * z, o.y + y * z); };
     dl->PushClipRect(v0, v1, true);
     dl->AddImage((ImTextureID)(intptr_t)lo, o, ImVec2(o.x + mw, o.y + mh));
-    if (room == 1) hm_stage_draw(dl, f, F, o, z, H, meX, meY, 1);      /* (2026-12-15) the giant screen and the stage's lights, under the players */
+    if (room == 1 || room == 0) hm_stage_draw(dl, f, F, o, z, H, meX, meY, 1, room);      /* (2026-12-15) the giant screen and the stage's lights, under the players */
     /* the stations' state over their TVs: the number on a pill (red: a battle, amber: about to play, blue: one waiting) */
     const int my_t = room == 1 ? hm_tflow() : 0;
     for (int n = 1; n <= HM_STATIONS; n++) {
@@ -1176,7 +1180,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             dl->AddCircleFilled(S(x, y), r, IM_COL32(255, 255, 255, i % 3 == 0 ? 230 : 170), 6);
         }
     }
-    if (room == 1) hm_stage_draw(dl, f, F, o, z, H, meX, meY, 0);      /* (the beams, EN VIVO, the VS and the score: over them) */
+    if (room == 1 || room == 0) hm_stage_draw(dl, f, F, o, z, H, meX, meY, 0, room);      /* (the beams, EN VIVO, the VS and the score: over them) */
     /* the places' names */
     {   float ax = 0; int an = 0, ay = 0;               /* (2026-12-15) the arcade machines: one name under all of them */
         for (int i = 0; i < g_hm.npl; i++) if (!strncmp(g_hm.pl[i].name, "arcade", 6)) { ax += (float)g_hm.pl[i].x; ay = g_hm.pl[i].y; an++; }

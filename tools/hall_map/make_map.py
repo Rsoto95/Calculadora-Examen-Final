@@ -11,7 +11,7 @@ Run this once to make the first map; after that the map can be changed in Tiled 
 without touching code. Layers: floor (under everything), below (furniture under the players), above (what hides a player
 standing behind it: the top of tall things), solid (any tile = nobody walks there; its own red tile). Objects ("spots"):
 station (number; its TV, where the station's number and state are drawn), seat (station, side 1 / 2), bench (station:
-the station's line and watchers), place (name: shop, ranking, tourney, signup, replays, youtube, mirror), entry (where a player comes in).
+the station's line and watchers), place (name: shop, ranking, tourney, signup, replays, youtube, mirror, stream), entry (where a player comes in).
 
     python tools/hall_map/make_map.py            -> tools/hall_map/hall_map.tmj (+ hall_map_solid.png)
 """
@@ -184,12 +184,20 @@ def ranked_room():
     obj("place", 33.0, 7.6, name="shop")
 
     # ---- the ranking (the north wall, right): posters, the trophy shelves, the medals
-    rug(39, 3, 46, 5, 8, 20)
-    prop("studio", 48, 38.6, 0.9)
-    prop("music", 157, 41, 0.4)
-    prop("music", 158, 43, 0.4)
-    prop("music", 108, 45.0, 1.0)
-    obj("place", 42.0, 4.6, name="ranking")
+    # (2026-12-17: its wall went to the tournament's stream screen; the trophy shelves moved left, between the shop and it)
+    rug(37, 3, 39, 5, 8, 20)
+    prop("music", 157, 36.0, 0.4)
+    prop("music", 158, 37.9, 0.4)
+    obj("place", 38.0, 4.6, name="ranking")
+
+    # ---- (2026-12-17, owner: "en las ranked rooms haya una pantalla grande que se vea el stream de el torneo") the
+    # tournament's stream on the north wall, right: the Tournament Room's giant screen, smaller (16:9, 6.2 x 3.5 tiles); the
+    # game draws the stream there (tv_screen.inc); a click on it, or A in front of it: a bit bigger
+    rug(40, 4, 46, 6, 8, 20)
+    rect("bigscreen", 40.3, 0.15, 6.2, 3.4875)
+    for x in range(40, 47):
+        layers["solid"][3 * W + x] = FIRST["solid"]
+    obj("place", 43.5, 5.3, name="stream")
 
     # ---- (2026-12-14, owner: "the tournament needs an entrance") the way to the Tournament Room: a doorway in the right
     # wall, a red carpet (the Tournament Room's own) leading to it, plants on both sides, the bracket board beside it
@@ -232,7 +240,7 @@ def ranked_room():
     obj("place", 41.5, 28.0, name="signup")
     prop("bath", 66, 30, 26, hi=16, solid=(30, 27, 30, 27))
     obj("place", 30.5, 28.6, name="mirror")
-    for x, y, k in ((26.2, 1.6, 197), (45, 2.2, 196), (17, 25, 197), (33, 21, 196), (45, 26, 197)):
+    for x, y, k in ((26.2, 1.6, 197), (17, 25, 197), (33, 21, 196), (45, 26, 197)):
         prop("museum", k, x, y, hi=24, solid=(int(x + 0.5), int(y) + 2, int(x + 1), int(y) + 2))
     stamp("floor", 22, H - 3, "generic", 10, 11, 2, 1, solid_rows=())       # the door mat
     stamp("floor", 24, H - 3, "generic", 10, 11, 2, 1, solid_rows=())
