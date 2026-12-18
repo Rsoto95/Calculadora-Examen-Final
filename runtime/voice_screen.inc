@@ -50,10 +50,11 @@ static int vc_talk(uint32_t ip) {                       /* that player's voice i
     return 0;
 }
 /* every frame of the menu, a fight's too (before the overlay's frame is skipped) */
+static int hall_behind(void);                           /* (menu.cpp) the room behind the Tournament / Replays / Shop screen */
 static void vc_frame(void) {
     hm_config_load();
     const int fighting = dm_fight_on() && !rbn_spectating();
-    const int on_map = g_hall_open && net_hall_member() && g_hm_sent_look >= 0 && g_hm_sent_look != 0xFF;
+    const int on_map = (g_hall_open || hall_behind()) && net_hall_member()      /* (2026-12-17) the room's voice goes on behind those screens */ && g_hm_sent_look >= 0 && g_hm_sent_look != 0xFF;
     const int where = fighting ? VOICE_NOWHERE : rbn_spectating() ? VOICE_WATCHING : on_map ? VOICE_ROOM : VOICE_NOWHERE;
     voice_mic_pick(g_vc_dev);
     voice_frame(where, g_vc_mic == 1, g_vc_hear, g_vc_vol);

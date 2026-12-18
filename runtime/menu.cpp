@@ -3900,12 +3900,22 @@ static void hs_background(ImDrawList *dl, float W, float H) {
  * and were drawn, see-through, over the game's main menu. A player in the rooms (g_hall_stay) has the room behind them
  * instead: its map as a picture (no key, no click: g_hall_bg), under those screens' own dark veil; the list view (no
  * map) gets a plain dark screen. Never while a fight, a replay or the game off its main menu is what there is to see. */
-static void draw_hall_backdrop(void) {
-    if (!(g_t_open || g_rs_open) || !g_hall_stay || !net_hall_member()) return;
-    if (rbg_score_slot() >= 0 || rpl_play_active() || !match_start_on_main_menu()) return;
-    if (g_chat_osk && osk_active()) return;
+static int hall_behind(void) {                          /* the room is what there is behind the Tournament / Replays / Shop screen */
+    if (g_hall_open || !(g_t_open || g_rs_open) || !g_hall_stay || !net_hall_member()) return 0;
+    if (rbg_score_slot() >= 0 || rpl_play_active() || !match_start_on_main_menu()) return 0;
     NetHall h; net_hall_get(&h);
-    if (!(h.known && h.status == NET_HALL_IN)) return;
+    return h.known && h.status == NET_HALL_IN;
+}
+static void draw_hall_backdrop(void) {
+    static int kept;
+    if (!hall_behind()) { kept = 0; return; }
+    NetHall h; net_hall_get(&h);
+    /* (2026-12-17, owner: "cuando abris el menu de torneo la musica de la ranked room se va o cualquier otro menu como
+       el de las replays y demas eso no deberia pasar") the room's song is fed by the room's screen every frame
+       (jk_frame); behind these screens nobody fed it: it stopped and the game's own menu music came back. Fed here too */
+    jk_frame(&h);
+    if (!kept) { kept = 1; printf("menu: hall: music kept behind the %s screen%c", g_t_open ? "Tournament" : "Replays / Shop", 10); fflush(stdout); }
+    if (g_chat_osk && osk_active()) return;
     ImGuiIO &io = ImGui::GetIO();
     ImDrawList *dl = g_open ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();      /* (F1 over the Tournament / Replays screen: they are drawn behind its window, and so is this) */
     ImFont *f = g_font_game ? g_font_game : ImGui::GetFont(), *F = g_font_game_big ? g_font_game_big : f;
