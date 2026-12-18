@@ -90,6 +90,7 @@ RULES = {"bo": 3, "bo_top8": 5, "bo_finals": 5,      # (2026-12-05, owner: best 
                                 #    escogen jugador") a bracket's set waits on a player (its stage step, its fighter) this long with
                                 #    no step of its own: that player is disqualified (a warning in the set's log 2 min before; 0: never)
          "dc_back": 300,        # s: (2026-12-05) a player whose game lost the connection mid-game and is not back by then: that game is the other's
+         "agree_for": 120,      # s: (2026-12-18, owner) the two players agree on a cut / reported game; then a mod decides
          "cut_for": 300,        # s: (2026-12-06, owner: 5 min) a game cut (disconnection, desync, a player left): the players choose
                                 #    Play again / Dispute, the organizer or a mod decides a dispute; nobody by then: the lobby (cut_rule)
          "watch_wait": 0,       # s: (2026-12-06, owner: 1 min) both players ready: the game waits this long at most for the set's spectators  (2026-12-10, owner: as in the Ranked Room, nobody waits for spectators: they join the game in progress)
@@ -898,11 +899,17 @@ class Tournament:
                 self.game_result(i, 1 - side, note="%s did not come back after a disconnection" % self.side_name(i, side))
                 out.append((i, "%s did not come back: the game is the other's" % self.side_name(i, side)))
                 continue
-            if self.cut_left(i) == 0:                    # (2026-12-06) a cut game nobody decided: the lobby's rule
+            if self.is_ladder() and self.cut_left(i) == 0:      # (a Ranked Room match has no mods: the lobby's rule, as before)
                 what, _ = self.auto_cut(i)
                 if what:
                     out.append((i, what))
                 continue
+            if (self.procs.get(key) or {}).get("phase") == "cut" and self.cut_left(i) == 0:      # (2026-12-18, owner) no agreement in time: a mod decides (never the lobby)
+                self.to_review(i, "the two players did not agree in time")
+                out.append((i, "no agreement in time: a mod decides"))
+                continue
+            if (self.procs.get(key) or {}).get("phase") in ("cut", "review"):
+                continue                                 # (2026-12-18: waiting for the two players or a mod: no idle DQ, no no-show, no stage clock)
             idle = self.idle_sweep(i)                    # (2026-12-16) a player who does nothing for 8 min: DQ
             if idle:
                 out += idle
@@ -1100,6 +1107,8 @@ class Tournament:
             raise Error("that set is not being played")
         r = self.results.get(str(sid)) or {}
         r.pop("flag", None)
+        if p.get("cut") and p["cut"].get("last"):        # (2026-12-18) the game reported after its end: its winner changed / played again
+            return self.agree_apply(sid, 1 if how not in (0, 1) else 3 + how, "the organizer's decision")
         if p.get("cut"):                                 # (2026-12-06) a cut game: its choice is over
             self.end_cut(sid)
         if how in (0, 1):
@@ -1127,7 +1136,12 @@ class Tournament:
     # goes to the organizer and the mods (decide). Nobody decided after rules["cut_for"] s (or nobody of them is online:
     # the lobby says so with auto_cut): the lobby decides by cut_rule. Whoever caused it is known when only one game lost
     # the lobby, said the other went silent or stopped sending moves, or lost its controller (ssbu_lobby.py t_culprit).
-    CHOICES = (None, "play again", "dispute")
+    # (2026-12-18, owner: "darles la potestad ... play the game again, game to player 1, game to player 2 para que si los dos
+    # estan de acuerdo puedan tomar esa decision solos. y solo llamar un mod cuando una decision no se pueda tomar sola")
+    # the two players of the set agree by choosing THE SAME: 1 play it again, 3 the game is side 0's, 4 side 1's. 2 calls a
+    # mod, and so does rules["agree_for"] s without the same choice. The lobby never decides a review by itself any more.
+    # agree_open: between games, either player opens the same agreement on the game that just ENDED (cut["last"]).
+    CHOICES = (None, "play again", "call a mod", "the game is side 0's", "the game is side 1's")
 
     def is_staff(self, pid):
         """the organizer or one of its mods: they decide disputes and hold sets"""
@@ -1184,37 +1198,105 @@ class Tournament:
         return "cut", None
 
     def cut_left(self, sid):
-        """seconds left before the lobby decides set sid's cut game (or None: no cut game)"""
+        """seconds left for the two players to agree on set sid's cut / reported game (0: in review, a mod decides; None:
+        no such game)"""
         p = self.procs.get(str(sid))
         c = p and p.get("cut")
         if not c or p["phase"] not in ("cut", "review"):
             return None
-        return max(0, int(self.rules.get("cut_for", 300) - (self.now() - c["at"])))
+        if self.is_ladder():                             # (a Ranked Room match: no mods, the lobby's rule after cut_for)
+            return max(0, int(self.rules.get("cut_for", 300) - (self.now() - c["at"])))
+        if p["phase"] == "review":
+            return 0
+        return max(0, int(self.rules.get("agree_for", 120) - (self.now() - c["at"])))
+
+    def to_review(self, sid, why):
+        """set sid's cut / reported game goes to the organizer and the mods"""
+        p = self.proc(sid)
+        if p is None or not p.get("cut"):
+            return
+        p["phase"], p["review"] = "review", {"why": "%s (%s)" % (why, p["cut"]["why"])}
+        r = self.set_log(sid, "%s: a mod decides" % why)
+        r["flag"] = True
+        self.changed()
+
+    def agree_open(self, sid, side, reason):
+        """between two games, side reports a problem (PROBLEMS[reason]) with the game of set sid that just ended: the two
+        players agree on it (cut_choice) as on a cut game. Once per player and game."""
+        p = self.proc(sid)
+        r = self.results.get(str(sid)) or {}
+        if p is None or not r.get("games"):
+            raise Error("no game of your set has ended yet")
+        if p["phase"] not in ("strike", "ban", "pick", "chars"):
+            raise Error("not now: only between two games")
+        g = r["games"][-1]
+        asked = g.setdefault("asked", [])
+        if side in asked:
+            raise Error("you already reported that game once")
+        asked.append(side)
+        why = self.PROBLEMS[reason] if 0 <= reason < len(self.PROBLEMS) else self.PROBLEMS[-1]
+        self.set_log(sid, "%s reported a problem with game %d: %s" % (self.side_name(sid, side), len(r["games"]), why))
+        p["cut"] = {"why": ("%s: %s" % (self.side_name(sid, side), why))[:80], "stocks": None, "culprit": None, "at": self.now(),
+                    "choice": [None, None], "game": len(r["games"]), "last": True, "back": p["phase"], "was": g["winner"]}
+        p["phase"], p["ready"] = "cut", [None, None]
+        self.changed()
+
+    def agree_apply(self, sid, choice, by):
+        """what was agreed (or decided) on set sid's cut / reported game: 1 again, 3 / 4 the game is side 0's / 1's.
+        Returns "replay", "game" or "set"."""
+        p = self.proc(sid)
+        c = p["cut"]
+        key = str(sid)
+        r = self.results.get(key) or {}
+        if c.get("last"):                                # the game that ended: its result is changed
+            n = len(r["games"])
+            if choice == 1:
+                r["games"].pop()
+                self.set_log(sid, "game %d does not count and is played again: %s" % (n, by))
+            else:
+                g = r["games"][-1]
+                g["winner"], g["note"] = choice - 3, by
+                self.set_log(sid, "game %d is %s's: %s" % (n, self.side_name(sid, choice - 3), by))
+            r.pop("flag", None)
+            self.procs.pop(key, None)                    # (the next game's stage choice starts again: who bans depends on the winner)
+            out = "replay" if choice == 1 else "game"
+            sc = self.score(sid)
+            if max(sc) >= self.needed(sid):
+                r["winner"] = 0 if sc[0] > sc[1] else 1
+                out = "set"
+            self.resolve()
+            self.changed()
+            return out
+        self.end_cut(sid)
+        p.pop("dc_wait", None)
+        if choice == 1:
+            self.replay(sid, by)
+            return "replay"
+        self.set_log(sid, "game %d is %s's: %s" % (p["game"], self.side_name(sid, choice - 3), by))
+        return self.game_result(sid, choice - 3, note=by)
 
     def cut_choice(self, sid, side, choice):
-        """side of set sid chooses for its cut game: 1 Play again, 2 Dispute. Returns "replay", "review" or None (waits)."""
+        """side of set sid chooses for its cut / reported game: 1 play it again, 2 call a mod, 3 / 4 the game is side 0's /
+        side 1's. The two the same (1, 3 or 4): done. Returns "replay", "game", "set", "review" or None (waits)."""
         p = self.proc(sid)
         if p is None or p["phase"] not in ("cut", "review") or not p.get("cut"):
             raise Error("no game of your set waits for your choice")
-        if choice not in (1, 2):
+        if choice not in (1, 2, 3, 4):
             raise Error("unknown choice")
         c = p["cut"]
         if c["choice"][side] == choice:
             return None
-        if p["phase"] == "review" and choice == 1:
-            raise Error("it is in review: the organizer or a mod decides")
+        if p["phase"] == "review":
+            if choice == 2:
+                return None
+            raise Error("a mod was called: the mod decides now")
         c["choice"][side] = choice
-        self.set_log(sid, "%s chose: %s" % (self.side_name(sid, side), self.CHOICES[choice]))
+        self.set_log(sid, "%s chose: %s" % (self.side_name(sid, side), self.CHOICES[choice].replace("side 0", self.side_name(sid, 0)).replace("side 1", self.side_name(sid, 1))))
         if choice == 2:
-            p["phase"], p["review"] = "review", {"why": "%s disputed the cut game (%s)" % (self.side_name(sid, side), c["why"])}
-            r = self.results.get(str(sid))
-            r["flag"] = True
-            self.changed()
+            self.to_review(sid, "%s called a mod" % self.side_name(sid, side))
             return "review"
-        if c["choice"] == [1, 1]:
-            self.end_cut(sid)
-            self.replay(sid, "both players chose to play it again")
-            return "replay"
+        if c["choice"][0] == c["choice"][1]:
+            return self.agree_apply(sid, choice, "the two players agreed")
         self.changed()
         return None
 
@@ -1224,6 +1306,11 @@ class Tournament:
         p.pop("review", None)
         if p.get("phase") in ("cut", "review"):
             p["phase"] = "chars" if p.get("stage") else "strike"
+        if p.get("act"):                                 # (the wait for the agreement / the mod was nobody's idleness)
+            p["act"] = [self.now(), self.now()]
+        if "idle_from" in p:
+            p["idle_from"] = self.now()
+        p.pop("idle_warned", None)
         (self.results.get(str(sid)) or {}).pop("flag", None)
 
     def cut_rule(self, sid):

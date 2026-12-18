@@ -10,7 +10,9 @@ The walk view of the Ranked Room (ZL / M in the room): a pixel-art copy of the c
 - The art pack lives only on the owner's PC (`C:\Projects\hall_art_src`): **never commit pack files or the baked files**
   (`out/` is ignored). The baked files go to the server media dir; `run.py` downloads them.
 
-Pixel art: "Modern Interiors" by LimeZu (limezu.itch.io), credited in the game's first-time map pop-up.
+Pixel art: "Modern Interiors" and "Modern User Interface" (the tournament panel's frame, `hall_ui.rgba`, from
+`<art root>/ui`) by LimeZu (limezu.itch.io), credited in the game's first-time map pop-up. The packs are never
+committed or redistributed: only the baked files are served.
 
     python make_map.py
     python bake.py --out out --preview out/preview.png

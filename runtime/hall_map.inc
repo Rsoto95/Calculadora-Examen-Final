@@ -59,6 +59,7 @@ static double g_hm_zoom_t = -100;                       /* when it last changed 
  * choice: "la sala detras, oscurecida") g_hall_bg: draw_hall_map is drawing the room as the backdrop of the Tournament /
  * Replays / Shop screen (menu.cpp draw_hall_backdrop): a picture only, no click and no wheel reaches it */
 static int g_hall_bg;
+static int tt_panel_on(void);                           /* tourney_screen.inc: the Tournament screen is a panel over this map now */
 static int hm_clicked(void) { return !g_hall_bg && ImGui::IsMouseClicked(0); }
 static void hm_zoom_step(int d, const char *why) {
     int z = g_hm_zoom + d; if (z < 0) z = 0; if (z > 6) z = 6;
@@ -520,7 +521,7 @@ static int hm_go_station(const char *why) {
     if (!g_hall_open) hall_screen_show(1, "this player's tournament set has a station");
     if (g_hm_view != 1) hm_set_view(1, "a tournament station");
     g_hm_auto_want = n;                                 /* (hm_tick: the walk there by itself) */
-    char m[120]; snprintf(m, sizeof m, "YOUR SET IS READY: walking to station %d (a direction or B: walk yourself)", n);
+    char m[120]; snprintf(m, sizeof m, "YOUR SET IS READY: walking to station %d", n);
     hs_toast(m, IM_COL32(255, 196, 60, 255));
     printf("menu: hall map: sent to tournament station %d (%s)\n", n, why); fflush(stdout);
     return 1;
@@ -642,8 +643,11 @@ static int hm_auto_step(const NetHall *h, uint64_t b, uint64_t down) {
     if (!g_hm_auto) return 0;
     const int n = g_hm_auto, goal = n > 0 ? 1 : HM_COLI;      /* (n -1: the Coliseo's ring) */
     if (n > 0 && (hm_tflow() != n || g_hm_tsit)) { hm_auto_stop("the set moved or this player sat"); return 0; }
-    if (down & BIT(B_B)) { hm_auto_stop("B"); return 1; }                  /* (B only stops the walk: not out of the room too) */
-    if (b & (BIT(B_LEFT) | BIT(B_RIGHT) | BIT(B_UP) | BIT(B_DOWN))) { hm_auto_stop("the player walks itself"); return 0; }
+    /* (2026-12-18, owner: "el avatar tiene que caminar solo hacia el set ... sin que el jugador pueda controlarlo, asi
+     * llegan todos de un solo") the walk to a tournament station is not the player's to stop; the Coliseo's still is */
+    if (n > 0 && (down & BIT(B_B))) return 1;
+    if (n < 0 && (down & BIT(B_B))) { hm_auto_stop("B"); return 1; }      /* (B only stops the walk: not out of the room too) */
+    if (n < 0 && (b & (BIT(B_LEFT) | BIT(B_RIGHT) | BIT(B_UP) | BIT(B_DOWN)))) { hm_auto_stop("the player walks itself"); return 0; }
     if (g_hm_aroom != g_hm_room) {                      /* (a path in this room: to the door, or to the seat) */
         g_hm_aroom = g_hm_room; g_hm_anp = 0;
         float tx, ty;
@@ -1143,6 +1147,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     }
     /* the camera: on this player, inside the map */
     float camx = meX * z - vw * 0.5f, camy = (meY - 12) * z - vh * 0.5f;
+    if (g_hall_bg && tt_panel_on()) camx = meX * z - vw * 0.095f;      /* (2026-12-18) the Tournament panel covers the right of the map: this player at the left of it, in sight */
     if (mw <= vw) camx = (mw - vw) * 0.5f; else { if (camx < 0) camx = 0; if (camx > mw - vw) camx = mw - vw; }
     if (mh <= vh) camy = (mh - vh) * 0.5f; else { if (camy < 0) camy = 0; if (camy > mh - vh) camy = mh - vh; }
     camx = floorf(camx); camy = floorf(camy);
@@ -1605,7 +1610,7 @@ static void hm_draw_intro(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H
     };
     float y = p0.y + H * 0.12f, s = H * 0.026f;
     for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) { hs_text(dl, f, s, ImVec2(p0.x + W * 0.045f, y), IM_COL32(235, 238, 248, 255), lines[i]); y += s * 1.5f; }
-    dl->AddText(f, H * 0.018f, ImVec2(p0.x + W * 0.045f, p1.y - H * 0.105f), IM_COL32(150, 160, 200, 230), "Pixel art: \"Modern Interiors\" and \"Character Generator\" by LimeZu (limezu.itch.io)");
+    dl->AddText(f, H * 0.018f, ImVec2(p0.x + W * 0.045f, p1.y - H * 0.105f), IM_COL32(150, 160, 200, 230), "Pixel art: \"Modern Interiors\", \"Modern User Interface\" and \"Character Generator\" by LimeZu (limezu.itch.io)");
     float bx = p0.x + W * 0.045f; hs_button(dl, f, H * 0.026f, &bx, p1.y - H * 0.05f, "A", "Got it");
 }
 /* the mirror: a big turning preview on the left, the rows on the right (up / down a row, left / right its value) */

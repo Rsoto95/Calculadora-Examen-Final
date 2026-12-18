@@ -606,6 +606,26 @@ def emo_strip(sh):
     return strip
 
 
+# (2026-12-18, owner: the tournament's panels over the map use LimeZu's "Modern User Interface" pack, art_root/ui: not
+# redistributed, credits required) hall_ui.rgba: the pieces the game draws its panels with, 32 x 32 cells in a row:
+# 0 the window's frame (28 x 29 at the cell's top left: drawn in 9 parts, corners of 9 px; its middle is not used)
+UI_SHEET = "ui/16x16/Modern_UI_Style_1.png"
+UI_PIECES = [(58, 129, 86, 158)]
+
+
+def ui_pieces(art_root, out):
+    path = os.path.join(art_root, UI_SHEET)
+    if not os.path.exists(path):
+        print("ui: %s is not there: hall_ui.rgba not baked (the game draws plain frames)" % path)
+        return
+    sh = Image.open(path).convert("RGBA")
+    atlas = Image.new("RGBA", (32 * len(UI_PIECES), 32), (0, 0, 0, 0))
+    for i, box in enumerate(UI_PIECES):
+        atlas.paste(sh.crop(box), (i * 32, 0))
+    rle_file(os.path.join(out, "hall_ui.rgba"), atlas)
+    print("ui: %d piece(s), %d bytes" % (len(UI_PIECES), os.path.getsize(os.path.join(out, "hall_ui.rgba"))))
+
+
 def bubbles(art_root, out):
     ui = Image.open(os.path.join(art_root, "mi/4_User_Interface_Elements/UI_thinking_emotes_animation_16x16.png")).convert("RGBA")
     tail = ui.crop((5 * 16, 48, 6 * 16, 64))             # (the heart's sample: its dots under the bubble)
@@ -730,6 +750,7 @@ def parts(art_root, out):
         cemo.paste(emo_strip(Image.open(os.path.join(art_root, CHAR_DIR % (c + 1))).convert("RGBA")), (0, c * PART_H))
     rle_file(os.path.join(out, "hall_cemo.rgba"), cemo)
     bubbles(art_root, out)
+    ui_pieces(art_root, out)
     print("parts: %d pieces (%s), %dx%d px, %d KB" % (n, ", ".join("%d %s" % (sum(1 for f in found if f[0] == k), k) for k, _, _ in PART_KINDS),
                                                   atlas.size[0], atlas.size[1], os.path.getsize(os.path.join(out, "hall_parts.rgba")) // 1024))
     return lines

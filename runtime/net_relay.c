@@ -2362,7 +2362,10 @@ int net_arena_queued(void) {
     AcquireSRWLockShared(&g_ar_lock);
     int q = g_ar_in && g_ar.known && g_ar.status != NET_ARENA_OUT;
     ReleaseSRWLockShared(&g_ar_lock);
-    return q || hall_seat() > 0 || (!hall_raw() && net_tourney_queued());     /* (seated in a hall / a tournament set: a Smash match waits for the rival) */
+    /* (2026-12-18, the two-game test: both games idle at the title, its demo fight took the set's handshake and waited
+     * there for ever) a tournament set claims a fight only when that fight was started for it (net_tourney_start, or a
+     * watched game): the title's demo and a fight the player starts by hand are plain local fights */
+    return q || hall_seat() > 0 || (!hall_raw() && net_tourney_queued() && net_tourney_in_match());     /* (seated in a hall / a tournament set: a Smash match waits for the rival) */
 }
 void net_arena_create(void) {
     if (!net_online()) return;
@@ -2657,7 +2660,14 @@ void net_hall_get(NetHall *o) {
 }
 /* 0 = not in a hall (or halls off); 1 = in one, no rival yet (a Smash match started now WAITS: the player sits or challenges
  * in the hall's screen meanwhile, owner 2026-11-21: "nothing outside that screen"); 2 = at a station with a rival */
+/* (2026-12-18, owner: "hay alguna manera en que no los haga salir de la sala los torneos?") a tournament set with a
+ * Tournament Room station is played WITHOUT leaving the room: the lobby keeps this game a member (the others still see
+ * it, it is back in the map after the game). g_t_stay: such a game is on, from net_tourney_start to tourney_match_over;
+ * meanwhile every flow choice here sees "no hall", exactly what it saw when the game left the room for the set (the
+ * handshake goes the tournament's way, the stage and the fighter are the set's, the results end the tournament's way) */
+static volatile LONG g_t_stay; static volatile LONG64 g_t_stay_at;
 static int hall_raw(void) {
+    if (g_t_stay) return 0;
     if (!gfx_hall() || !g_hall_in || !g_joined || ms_now() - (uint64_t)g_hall_rx > 5000) return 0;
     AcquireSRWLockShared(&g_hall_lock);
     int in = g_hall.known && g_hall.status == NET_HALL_IN, s = in ? g_hall.state : NET_HP_FREE;
@@ -3478,6 +3488,7 @@ static void arena_state(const uint8_t *p, int n) {      /* (client thread) an AR
 #define strtok_s strtok_r                              /* (Linux / Mac: the same, by another name) */
 #endif
 #define T_TOURNEY_STATE 30
+#define T_TOURNEY_CHAT 75                                /* (lobby 3.19) the set's chat: lines "<set> <number> <name> <text>" */
 #define T_TOURNEY_STN 74                                 /* (lobby 3.18) the "ts" lines: who plays at each station of the Tournament Room */
 #define T_TOURNEY_DOC 31
 #define TD_CHUNKS 64
@@ -3571,6 +3582,31 @@ static void tourney_stations(const uint8_t *p, int n) {
     }
     ReleaseSRWLockExclusive(&g_t_lock);
 }
+static void tourney_chat(const uint8_t *p, int n) {     /* (client thread, lobby 3.19) the set's chat */
+    static char text[1600]; int len = n < (int)sizeof text - 1 ? (n < 0 ? 0 : n) : (int)sizeof text - 1;
+    memcpy(text, p, (size_t)len); text[len] = 0;
+    AcquireSRWLockExclusive(&g_t_lock);
+    NetTourney *a = &g_t; a->nch = 0; char *ctx = NULL;
+    for (char *line = strtok_s(text, "\n", &ctx); line; line = strtok_s(NULL, "\n", &ctx)) {
+        if (a->nch >= (int)(sizeof a->ch / sizeof a->ch[0])) break;
+        int k = a->nch;
+        if (sscanf(line, "%d %d %15s", &a->ch[k].set, &a->ch[k].n, a->ch[k].name) != 3) continue;
+        t_rest(line, 3, a->ch[k].text, sizeof a->ch[k].text); a->nch++;
+    }
+    ReleaseSRWLockExclusive(&g_t_lock);
+}
+/* (2026-12-18, owner: "un aviso de que alguien ocupa la ayuda de un Moderador JAMAS deberia de salir en medio de la
+ * partida, tiene que salir al ya estar en el menu") the note for the organizer / a mod is kept here and shown by the menu
+ * once this game is in no fight (tourney_screen.inc), never from this thread at once */
+static char g_t_staff_note[200];
+int net_tourney_staff_note(char *out, size_t n, int take) {
+    AcquireSRWLockExclusive(&g_t_lock);
+    int has = g_t_staff_note[0] != 0;
+    if (has && out) snprintf(out, n, "%s", g_t_staff_note);
+    if (take) g_t_staff_note[0] = 0;
+    ReleaseSRWLockExclusive(&g_t_lock);
+    return has;
+}
 static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOURNEY_STATE body */
     if (n < 2) return;
     uint16_t ack = g16(p);
@@ -3588,6 +3624,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     a->w_tid = 0; a->w_set = -1; a->w_go = a->w_game = a->w_on = 0; a->w_seat = 255; a->w_gid = 0; a->w_names[0] = 0; a->sp_gid = 0; a->sp_n = 0;
     a->wn_code = -1; a->wn_left = -1; a->wn_side = 9; a->wn_off = 0; a->wn_at = 0;
     a->cut_secs = -1; a->cut_culprit = 0; a->cut_mine = a->cut_theirs = -1; a->cut_cmine = a->cut_ctheirs = 0; a->cut_why[0] = 0; a->spw_n = a->spw_secs = 0;
+    a->cut_last = a->cut_was = 0;
     a->nads = 0;
     memset(a->l_arena, 0, sizeof a->l_arena); a->leave_secs = -1;
     a->tv_sid[0] = a->tv_name[0] = 0; a->onst_tid = 0; a->onst_set = -1; a->onst_station = a->onst_a = a->onst_b = 0; a->onst_names[0] = 0; a->can_stage = 0;
@@ -3647,6 +3684,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
             if (sscanf(rest, "%d %d %d %d %d %d", &a->cut_secs, &a->cut_culprit, &a->cut_mine, &a->cut_theirs, &a->cut_cmine, &a->cut_ctheirs) == 6) t_rest(rest, 6, a->cut_why, sizeof a->cut_why);
             else a->cut_secs = -1;
         }
+        else if (!strcmp(line, "cutk")) sscanf(rest, "%d %d", &a->cut_last, &a->cut_was);      /* (lobby 3.19) */
         else if (!strcmp(line, "an") && a->nads < NET_ADS) {      /* (2026-12-08) a main-menu banner: id tid when style signed art titlelinechips.. */
             NetAd *d = &a->ads[a->nads]; memset(d, 0, sizeof *d);
             if (sscanf(rest, "%d %d %lld %11s %d %43s", &d->id, &d->tid, &d->when, d->style, &d->signed_up, d->art) == 6) {
@@ -3733,13 +3771,21 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     if (now.review[0] && !old.review[0]) say("tournament: in review by the organizer: %s", now.review);
     if (now.set >= 0 && now.cut_secs >= 0 && old.cut_secs < 0 && !strcmp(now.phase, "cut")) {      /* (2026-12-06, lobby 2.9) a cut game: the players choose */
         say("tournament: game %d was cut (%s): culprit %d, stocks %d / %d", now.game, now.cut_why, now.cut_culprit, now.cut_mine, now.cut_theirs);
-        snprintf(m, sizeof m, "Game %d was cut: %s.\nOpen the Tournament screen and choose:\n  A: play the game again (both of you must choose it)\n  X: dispute it (the organizer or a mod decides)\nIf nobody chooses in %d:%02d, the lobby decides by the stocks and who cut the game.",
-                 now.game, now.cut_why[0] ? now.cut_why : "the connection was lost", now.cut_secs / 60, now.cut_secs % 60);
+        snprintf(m, sizeof m, "El juego %d se cortó.\nAbre TORNEO y elige con tu rival qué hacer.\nSi los dos eligen LO MISMO, se hace. Si no, decide un mod.", now.game);
         menu_popup("Tournament", m);
     }
-    if (now.nflags > old.nflags && old.known) {          /* the organizer: a set waits for a decision */
-        snprintf(m, sizeof m, "A set needs you: %s\nOpen the Tournament screen > Organizer to decide.", now.flags[now.nflags - 1].text);
-        menu_popup("Tournament", m);
+    {   /* the organizer / a mod: a set waits for a decision. (2026-12-18, owner) only a set the two players could not settle
+         * alone (in review), and never shown during a fight: kept for the menu (net_tourney_staff_note) */
+        int rn = 0, ro = 0, last = -1;
+        for (int i = 0; i < now.nflags; i++) if (now.flags[i].review) { rn++; last = i; }
+        for (int i = 0; i < old.nflags; i++) if (old.flags[i].review) ro++;
+        if (rn > ro && old.known && last >= 0) {
+            AcquireSRWLockExclusive(&g_t_lock);
+            snprintf(g_t_staff_note, sizeof g_t_staff_note, "%s", now.flags[last].text);
+            ReleaseSRWLockExclusive(&g_t_lock);
+            say("tournament: a set waits for a mod: %s (shown once this game is in no fight)", now.flags[last].text);
+        }
+        if (!rn && ro) net_tourney_staff_note(NULL, 0, 1);      /* (decided meanwhile: nothing to say) */
     }
     if (now.set < 0 && now.me >= 0 && strcmp(now.status, old.status) && old.known) {
         if (!strcmp(now.status, "wait") && old.set >= 0) { snprintf(m, sizeof m, "Set over (%d - %d). Stay in the Tournament screen: your next set appears there when it is ready.", old.mine, old.theirs); menu_popup("Tournament", m); }
@@ -3848,7 +3894,17 @@ void net_tourney_result(int tid, int set, int winner) { uint8_t a[4] = {9, 0, 0,
 void net_tourney_decide(int tid, int set, int side) { uint8_t a[4] = {17, 0, 0, (uint8_t)(int8_t)side}; s16(a + 1, (uint16_t)set); say("tournament: the organizer's decision on set %d: %d", set, side); t_request(tid, a, 4); }
 void net_tourney_hold(int tid, int set) { uint8_t a[3] = {19, 0, 0}; s16(a + 1, (uint16_t)set); t_request(tid, a, 3); }
 void net_tourney_on_stage(int tid, int set, int on) { uint8_t a[4] = {24, 0, 0, (uint8_t)!!on}; s16(a + 1, (uint16_t)set); say("tournament: set %d %s the stage", set, on ? "onto" : "off"); t_request(tid, a, 4); }
-void net_tourney_cut(int tid, int choice) { uint8_t a[2] = {21, (uint8_t)choice}; say("tournament: the cut game: %s", choice == 1 ? "play it again" : "dispute it"); t_request(tid, a, 2); }
+void net_tourney_cut(int tid, int choice) { uint8_t a[2] = {21, (uint8_t)choice}; say("tournament: the game to agree on: %s", choice == 1 ? "play it again" : choice == 2 ? "call a mod" : choice == 3 ? "it is mine" : "it is the other's"); t_request(tid, a, 2); }
+void net_tourney_agree(int reason) {                    /* (lobby 3.19) T_PROBLEM with a second byte 1 */
+    AcquireSRWLockShared(&g_t_lock); int tid = g_t.focus; ReleaseSRWLockShared(&g_t_lock);
+    uint8_t a[3] = {18, (uint8_t)reason, 1}; say("tournament: a problem with the game that ended (%d): the two players agree on it", reason); t_request(tid, a, 3);
+}
+void net_tourney_chat(const char *text) {               /* (lobby 3.19) T_CHAT 25: length u8 + UTF-8 */
+    AcquireSRWLockShared(&g_t_lock); int tid = g_t.own_id ? g_t.own_id : g_t.focus; ReleaseSRWLockShared(&g_t_lock);
+    uint8_t a[2 + 80]; int l = (int)strlen(text); if (l > 80) l = 80;
+    if (l <= 0) return;
+    a[0] = 25; a[1] = (uint8_t)l; memcpy(a + 2, text, (size_t)l); say("tournament: set chat: %.*s", l, text); t_request(tid, a, 2 + l);
+}
 void net_tourney_problem(int reason) {
     AcquireSRWLockShared(&g_t_lock); int tid = g_t.focus; ReleaseSRWLockShared(&g_t_lock);
     uint8_t a[2] = {18, (uint8_t)reason}; say("tournament: reporting a problem (%d)", reason); t_request(tid, a, 2);
@@ -3913,9 +3969,13 @@ int net_tourney_start(void) {                           /* (menu.cpp) both ready
      * Room and this game stayed a member of it: the handshake went the room's way (parked, waiting for a station: "lobby
      * joined, no other player in the room") and never searched the set's rival. A set's game is played out of the room,
      * as a tournament's. */
-    if (g_hall_in) { say("tournament: this game leaves the Ranked Room to play its set"); net_hall_op(NET_HALL_LEAVE, 0, ""); }
-    if (!match_start_now()) return 0;
+    AcquireSRWLockShared(&g_t_lock); int stn = g_t.station; ReleaseSRWLockShared(&g_t_lock);
+    int stay = g_hall_in && stn > 0;                    /* (2026-12-18) a set with a Tournament Room station: played from inside the room (g_t_stay) */
+    if (g_hall_in && !stay) { say("tournament: this game leaves the Ranked Room to play its set"); net_hall_op(NET_HALL_LEAVE, 0, ""); }
+    if (stay) { InterlockedExchange64(&g_t_stay_at, (LONG64)ms_now()); InterlockedExchange(&g_t_stay, 1); }
+    if (!match_start_now()) { InterlockedExchange(&g_t_stay, 0); return 0; }
     InterlockedExchange(&g_t_in_match, 1);
+    if (stay) say("tournament: the set is played without leaving the room (station %d)", stn);
     say("tournament: both ready: the game goes from the main menu straight to the fight");
     return 1;
 }
@@ -3932,7 +3992,7 @@ int net_tourney_in_match(void) {
         if (!idle) idle_at = 0;
         else if (!idle_at) idle_at = now;
         else if (now - idle_at > 15000) {
-            idle_at = 0; g_t_wpend_gid = 0; InterlockedExchange(&g_t_in_match, 0);
+            idle_at = 0; g_t_wpend_gid = 0; InterlockedExchange(&g_t_stay, 0); InterlockedExchange(&g_t_in_match, 0);      /* (g_t_stay: a set played inside its room: a member of it again) */
             say("tournament: the game this one was in is over or never started (the main menu for 15 s): free again");
         }
     } else { idle_at = 0; if (g_t_in_at) InterlockedExchange64(&g_t_in_at, 0); }
@@ -4060,6 +4120,7 @@ int net_tourney_my_set_on(char *opp, int n) {           /* (2026-12-10) this pla
 long long net_tourney_over_ms(void) { return g_t_over_at ? (long long)(ms_now() - (uint64_t)g_t_over_at) : -1; }
 static int tourney_match_over(void) {
     if (!InterlockedExchange(&g_t_in_match, 0)) return 0;
+    InterlockedExchange(&g_t_stay, 0);                  /* (2026-12-18) a member of its room again: the map is next */
     g_t_wpend_gid = 0;                                  /* (lobby 2.7) a watched game: over too */
     InterlockedExchange64(&g_t_over_at, (LONG64)ms_now());
     g_t_ready_confirm = -1;                             /* (the next game: ready again) */
@@ -4740,6 +4801,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_TOURNEY_STN:
             if (g_joined) tourney_stations(buf + 4, n - 4);
+            break;
+        case T_TOURNEY_CHAT:
+            if (g_joined) tourney_chat(buf + 4, n - 4);
             break;
         case T_TOURNEY_DOC:
             if (g_joined) tourney_doc(buf + 4, n - 4);

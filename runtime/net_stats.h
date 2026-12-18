@@ -231,6 +231,12 @@ typedef struct {
      * who cut it (0 unknown, 1 this player, 2 the other), the stocks left (-1 unknown), the choices (0 none, 1 Play again,
      * 2 Dispute), why; the watchers of this player's set the game still waits for ("spw"; spw_n 0: none), seconds left */
     int cut_secs, cut_culprit, cut_mine, cut_theirs, cut_cmine, cut_ctheirs; char cut_why[80];
+    /* (2026-12-18, lobby 3.19, owner: the two players decide alone) the choices are now 1 play it again, 2 call a mod, 3 the
+     * game is mine, 4 it is the other's: the two the same = done. "cutk": cut_last 1 = it is about the game that just ENDED
+     * (a player reported it), cut_was its winner (1 me, 2 the other). The set's chat ("TOURNEY_CHAT", kept between states):
+     * its last lines (set, number, name, text); the organizer and the mods get those of the sets in review */
+    int cut_last, cut_was;
+    int nch; struct { int set, n; char name[16], text[84]; } ch[12];
     int spw_n, spw_secs;
     /* (2026-12-08) the main menu's banners (every game of the build, account or not), and the prizes of the tournament looked
      * at (rating points of the 1st, 2nd, 3rd places; nprizes 0: none) */
@@ -275,6 +281,9 @@ void net_tourney_on_stage(int tid, int set, int on);     /* (lobby 3.8) the orga
 void net_tourney_cut(int tid, int choice);               /* (2.9) a cut game of this player's set: 1 Play again, 2 Dispute */
 enum { NET_T_PROBLEM_LAG = 0, NET_T_PROBLEM_RULES, NET_T_PROBLEM_CHEAT, NET_T_PROBLEM_OTHER };
 void net_tourney_problem(int reason);                    /* (2.6) this player reports a problem with its set (NET_T_PROBLEM_*) */
+void net_tourney_agree(int reason);                      /* (3.19) between two games: the two players agree on the game that just ended */
+void net_tourney_chat(const char *text);                 /* (3.19) a line of this player's set's chat (80 bytes at most) */
+int net_tourney_staff_note(char *out, size_t n, int take);   /* (3.19) a set waits for a mod: its text (0: none); take 1: shown, forget it */
 void net_tourney_stage(int tid, int set, const char *stage);
 const char *net_tourney_stage_name(const char *stage);   /* "battle_field" -> "Battlefield" */
 int net_tourney_queued(void);                    /* (net_session.c) this player has a set to play now */
