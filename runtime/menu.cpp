@@ -149,7 +149,7 @@ static void mouse_back(const MouseOff *m) {
 }
 /* (2026-12-08, lobby 3.4, owner: "a chat in the Ranked Room") T (keyboard) asks to write a message; the right stick opens
  * the quick messages (hall_screen_tick) */
-static volatile LONG g_chat_type_req, g_chat_osk, g_chat_fail;
+static volatile LONG g_chat_type_req, g_chat_osk, g_chat_fail, g_tt_chat_req;      /* (g_tt_chat_req: 2026-12-18, T with the Tournament panel open: its set's chat) */
 static int g_chat_eat_t;                                 /* (window thread) the T's own character is not typed into the message */
 /* (2026-12-16, lobby 3.13) the voice chat (voice_screen.inc, voice.c): N turns this player's microphone on / off */
 #include "voice.h"
@@ -337,7 +337,7 @@ extern "C" int menu_wndproc(void *hwnd, unsigned m, uintptr_t w, intptr_t l) {
         if (m == WM_KEYDOWN || m == WM_KEYUP) return 1;
     }
     if (m == WM_KEYDOWN && w == 'T' && g_hall_open && !g_open && !osk_active() && !g_ct_on && !chat_t_bound()) {      /* (2026-12-08) the Ranked Room's chat */
-        if (!(l & (1 << 30))) { InterlockedIncrement(&g_chat_type_req); g_chat_eat_t = 1; }
+        if (!(l & (1 << 30))) { InterlockedIncrement(g_t_open ? &g_tt_chat_req : &g_chat_type_req); g_chat_eat_t = 1; }
         return 1;
     }
     if (m == WM_CHAR && g_chat_eat_t && (w == 't' || w == 'T')) { g_chat_eat_t = 0; return 1; }
@@ -468,7 +468,7 @@ static bool SDLCALL menu_sdl_watch(void *user, SDL_Event *e) {
         int down = e->type == SDL_EVENT_KEY_DOWN;
         if (down && e->key.scancode == SDL_SCANCODE_F1) { if (!e->key.repeat && menu_enabled()) menu_request_toggle(); return true; }
         if (down && e->key.scancode == SDL_SCANCODE_F2) { if (!e->key.repeat && menu_enabled()) InterlockedIncrement(&g_stats_req); return true; }      /* the stats overlay */
-        if (down && e->key.scancode == SDL_SCANCODE_T && g_hall_open && !g_open && !g_ct_on && !chat_t_bound()) { if (!e->key.repeat) InterlockedIncrement(&g_chat_type_req); return true; }      /* (2026-12-08) the Ranked Room's chat */
+        if (down && e->key.scancode == SDL_SCANCODE_T && g_hall_open && !g_open && !g_ct_on && !chat_t_bound()) { if (!e->key.repeat) InterlockedIncrement(g_t_open ? &g_tt_chat_req : &g_chat_type_req); return true; }      /* (2026-12-08) the Ranked Room's chat */
         if (down && e->key.scancode == SDL_SCANCODE_N && !e->key.repeat && !g_open && !g_ct_on && (g_hall_open || rbn_spectating())) InterlockedIncrement(&g_vc_key_req);      /* (2026-12-16) the voice chat's microphone */
         if (!g_open) {                                 /* (2026-12-15) the rooms' screens: J, + and - (see the Windows side) */
             int hv = g_hall_open && !osk_active() ? sdl_vk(e->key.scancode) : 0;
@@ -3319,7 +3319,9 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     if (!g_open && !g_hall_open && in && !fight) {
         if (!was_in) hall_screen_show(1, "entered a hall");
         else if (h.from && h.from != from_seen) hall_screen_show(1, "a challenge came");
-        else if (wait && !was_wait) hall_screen_show(1, "the game waits for this player's match");
+        /* (2026-12-18, owner: "se inicio la partida pero se puso la room enfrente") not for a tournament set played from
+         * the room: its fight is loaded and shows, with the notice, as a set's game always did */
+        else if (wait && !was_wait && !net_tourney_in_match()) hall_screen_show(1, "the game waits for this player's match");
         else if (pilot == 2 && was_pilot != 2) hall_screen_show(1, "the game gets ready by itself");
         else if (was_pilot && !pilot) hall_screen_show(1, "the results are over");      /* (2026-12-05) back to the main menu after a match: the hall's screen over it */
         if (b == BIT(B_MINUS) || b == BIT(B_ZR)) {        /* - (or a GameCube's Z) alone, held for 1 s */
@@ -3903,7 +3905,7 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 static void draw_hall_backdrop(void) {
     if (!(g_t_open || g_rs_open) || !g_hall_stay || !net_hall_member()) return;
     if (rbg_score_slot() >= 0 || rpl_play_active() || !match_start_on_main_menu()) return;
-    if (g_chat_osk && osk_active()) return;
+    if (osk_active()) return;                             /* (2026-12-18, owner: "la tecla V no pasa nada": the keyboard for a new tournament's name was open UNDER the map) */
     NetHall h; net_hall_get(&h);
     if (!(h.known && h.status == NET_HALL_IN)) return;
     ImGuiIO &io = ImGui::GetIO();

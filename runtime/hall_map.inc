@@ -521,7 +521,7 @@ static int hm_go_station(const char *why) {
     if (!g_hall_open) hall_screen_show(1, "this player's tournament set has a station");
     if (g_hm_view != 1) hm_set_view(1, "a tournament station");
     g_hm_auto_want = n;                                 /* (hm_tick: the walk there by itself) */
-    char m[120]; snprintf(m, sizeof m, "YOUR SET IS READY: walking to station %d (a direction or B: walk yourself)", n);
+    char m[120]; snprintf(m, sizeof m, "YOUR SET IS READY: walking to station %d", n);
     hs_toast(m, IM_COL32(255, 196, 60, 255));
     printf("menu: hall map: sent to tournament station %d (%s)\n", n, why); fflush(stdout);
     return 1;
@@ -643,8 +643,11 @@ static int hm_auto_step(const NetHall *h, uint64_t b, uint64_t down) {
     if (!g_hm_auto) return 0;
     const int n = g_hm_auto, goal = n > 0 ? 1 : HM_COLI;      /* (n -1: the Coliseo's ring) */
     if (n > 0 && (hm_tflow() != n || g_hm_tsit)) { hm_auto_stop("the set moved or this player sat"); return 0; }
-    if (down & BIT(B_B)) { hm_auto_stop("B"); return 1; }                  /* (B only stops the walk: not out of the room too) */
-    if (b & (BIT(B_LEFT) | BIT(B_RIGHT) | BIT(B_UP) | BIT(B_DOWN))) { hm_auto_stop("the player walks itself"); return 0; }
+    /* (2026-12-18, owner: "el avatar tiene que caminar solo hacia el set ... sin que el jugador pueda controlarlo, asi
+     * llegan todos de un solo") the walk to a tournament station is not the player's to stop; the Coliseo's still is */
+    if (n > 0 && (down & BIT(B_B))) return 1;
+    if (n < 0 && (down & BIT(B_B))) { hm_auto_stop("B"); return 1; }      /* (B only stops the walk: not out of the room too) */
+    if (n < 0 && (b & (BIT(B_LEFT) | BIT(B_RIGHT) | BIT(B_UP) | BIT(B_DOWN)))) { hm_auto_stop("the player walks itself"); return 0; }
     if (g_hm_aroom != g_hm_room) {                      /* (a path in this room: to the door, or to the seat) */
         g_hm_aroom = g_hm_room; g_hm_anp = 0;
         float tx, ty;

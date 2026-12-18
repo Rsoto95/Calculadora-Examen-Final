@@ -206,6 +206,24 @@ static DWORD WINAPI tt_create_thread(LPVOID) {
     return 0;
 }
 
+/* (2026-12-18, owner: "poner un chat para que los jugadores que estan jugando se puedan comunicar y resolver problemas
+ * entre ellos") the chat of this player's set (lobby 3.19): its box in MY SET, typed with T (keyboard) or the right stick's
+ * click on the on-screen keyboard */
+static int g_tt_test_reported;                         /* (test: SSBU_TOURNEY_TEST_PROBLEM reported its game once) */
+static volatile LONG g_tt_chat_busy;                   /* (g_tt_chat_req: menu.cpp, the T key) */
+static DWORD WINAPI tt_chat_thread(LPVOID) {
+    wchar_t out[100] = L""; char u[256] = "";
+    int r = osk_run(L"Chat del set", L"Mensaje para tu rival", L"", 80, 1, 0, out);
+    if (r == 1) { WideCharToMultiByte(CP_UTF8, 0, out, -1, u, sizeof u, NULL, NULL); u[80] = 0; if (u[0]) net_tourney_chat(u); }
+    InterlockedExchange(&g_tt_chat_busy, 0);
+    return 0;
+}
+static void tt_chat_type(void) {
+    if (osk_active() || InterlockedCompareExchange(&g_tt_chat_busy, 1, 0)) return;
+    HANDLE th = CreateThread(NULL, 0, tt_chat_thread, NULL, 0, NULL);
+    if (th) CloseHandle(th); else InterlockedExchange(&g_tt_chat_busy, 0);
+}
+
 /* ---- the bracket's layout: a column per round; winners above, losers below, the grand final at the right (bracket units) */
 #define TB_CW 230.0f
 #define TB_CH 58.0f
@@ -336,7 +354,7 @@ static void tt_room_arrive(int fight) {                /* (every frame) */
         g_tt_room_want = 0;
         NetTourney tn; net_tourney_peek(&tn);
         if (hm_troom_go("the Tournament screen: its room")) {
-            if (tn.known && tn.set >= 0 && hm_tflow() && hm_go_station("the Tournament screen")) return;      /* (a set to play: the map walks this player to its station, the panel opens there) */
+            if (tn.known && tn.set >= 0 && hm_tflow() && (hm_go_station("the Tournament screen") || g_hm_auto_want || g_hm_auto)) return;      /* (a set to play: the map walks this player to its station, the panel opens there) */
             hall_screen_show(0, "the Tournament panel"); g_hall_stay = 1; g_tt_from_map = 1;
         }
         tourney_screen_show(1, g_tt_room_why);
@@ -365,15 +383,46 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
     int asked = InterlockedExchange(&g_tt_req, 0) > 0, ask_now = InterlockedExchange(&g_t_open_ask, 0) != 0, toggle = 0;
     for (LONG k = InterlockedExchange(&g_tt_toggle, 0); k > 0; k--) toggle ^= 1;
     tt_room_arrive(fight);
+    int chat_key = InterlockedExchange(&g_tt_chat_req, 0) != 0;      /* (T: only this frame, never kept for later) */
+    if (!fight && match_start_on_main_menu() && !osk_active()) {      /* (2026-12-18, owner) "a set needs a mod": only out of a fight */
+        char note[200];
+        if (net_tourney_staff_note(note, sizeof note, 1)) {
+            char who[120], m[300]; const char *co = strstr(note, ": ");
+            snprintf(who, sizeof who, "%.*s", co ? (int)(co - note) : 110, note);
+            snprintf(m, sizeof m, "UN SET NECESITA UN MOD:\n%s\nAbre TORNEO > ORGANIZER para decidir.", who);
+            menu_popup("TORNEO", m);
+            printf("menu: tournament: a set waits for a mod: shown now (%s)\n", who); fflush(stdout);
+        }
+    }
     if (asked && !g_open) { if (g_hall_open) hall_screen_show(0, "the Tournament button"); tt_open("the Tournament button"); down = 0; }
     if (ask_now && !g_open && !g_hall_open && !fight) { tt_open("the start was cancelled"); down = 0; }
     if (toggle) { if (g_t_open) tourney_screen_show(0, "asked"); else if (!g_open && !g_hall_open && !fight) { tt_open("asked"); down = 0; } }
+    /* (2026-12-18, owner: the tournament started with his panel open and he walked about) a set to play and this player
+     * not at its station: the panel closes and the avatar walks there by itself (hm_go_station: once per game) */
+    if (g_t_open && !g_open && !fight && t.known && t.set >= 0 && net_hall_member() && hm_ready() && hm_tflow() && g_hm_tsit != hm_tflow()
+        && !rbn_hs_waiting() && !net_tourney_in_match() && match_start_on_main_menu() && hm_go_station("the set is ready: the panel closes")) {
+        tourney_screen_show(0, "walking to the set's station"); return;
+    }
     {   static int was_match;                           /* (a game just ended: the screen once the main menu is back) */
         int im = net_tourney_in_match();
         if (was_match && !im) g_tt_after_game = 1;
         was_match = im;
     }
     if (g_tt_after_game && g_tt_watch_room && g_hall_open) g_tt_after_game = g_tt_watch_room = 0;      /* (the rooms opened again by themselves) */
+    /* (2026-12-18, the two-bot test: after the first game both sat on the map for ever) a set's game played WITHOUT leaving
+     * the room: after the results the room's map is back by itself (menu.cpp: "the results are over"), and everything
+     * below waits for a closed room. The set goes on: to its station (the panel opens when the avatar sits), or the panel
+     * at once when it sits there already. The set over: the Tournament Room, its map. */
+    if (g_tt_after_game && !g_tt_watch_room && g_hall_open && !g_t_open && !g_open && !fight && t.known && net_hall_member() && hm_ready()
+        && !rbn_hs_waiting() && !net_tourney_in_match() && !nnhid_pilot_on() && match_start_on_main_menu()) {
+        g_tt_after_game = 0;
+        if (t.set >= 0) {
+            hm_troom_go("a tournament game is over: the set goes on");
+            if (!(hm_tflow() && g_hm_tsit != hm_tflow() && hm_go_station("the set's next game"))) tt_open("a tournament game is over: the set goes on");
+        } else if (!t.w_tid) {
+            if (hm_troom_go("a tournament set is over: back to the Tournament Room")) hs_toast("YOUR SET IS OVER: the BRACKET TV here shows what comes next", IM_COL32(255, 196, 60, 255));
+        }
+    }
     if (!g_t_open && !g_open && !g_hall_open && !fight && t.known && !rbn_hs_waiting() && !net_tourney_in_match() && match_start_on_main_menu()) {
         /* (2026-12-15, owner: "cuando inicia la view te manda a main menu y no te deja en las rooms, deberias aparecer en las
          * rooms") a game WATCHED from the rooms: the rooms again after it (where this player stood), not the Tournament screen */
@@ -396,7 +445,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             last = now;
             {   static const char *tc = getenv("SSBU_TOURNEY_TEST_COLOUR");      /* (test) a colour, as L / R in the grid would choose it (1..8) */
                 if (tc && *tc && net_pick_colour() != atoi(tc) - 1) { net_pick_colour_set(atoi(tc) - 1); printf("tourney test: colour %d%c", atoi(tc), 10); } }
-            if (!g_t_open && !g_open && match_start_on_main_menu() && !rbn_hs_waiting()) tourney_screen_show(1, "test");
+            if (!g_t_open && !g_open && !g_hall_open && !g_tt_room_want && match_start_on_main_menu() && !rbn_hs_waiting()) tt_open("test");
             static const char *torg = getenv("SSBU_TOURNEY_TEST_ORG");      /* (=1: this game organizes: makes one, starts it with 2 players) */
             if (torg && torg[0] == '1' && !t.n && t.can_create && !t.pending) { static const char *tar = getenv("SSBU_TOURNEY_TEST_ARENA"); net_tourney_create("Night Cup", 3, 5, 5, 3, 3, 10, tar && tar[0] == '1' ? 60 : 0); printf("tourney test: creating one%s%c", tar && tar[0] == '1' ? " (an arena)" : "", 10); }
             else if (torg && torg[0] == '1' && t.focus && t.is_arena && !strcmp(t.tstate, "signup") && !t.pending) { net_tourney_simple(NET_T_START, t.focus); printf("tourney test: starting the arena%c", 10); }
@@ -404,6 +453,20 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             else if (torg && torg[0] == '1' && t.focus && !strcmp(t.tstate, "signup") && t.nent >= 2 && t.me >= 0 && !t.pending) { net_tourney_simple(NET_T_START, t.focus); printf("tourney test: starting it%c", 10); }
             else if (!t.focus && t.n) { net_tourney_look(t.list[0].id); printf("tourney test: looking at %d%c", t.list[0].id, 10); }
             else if (t.focus && (!strcmp(t.tstate, "signup") || !strcmp(t.tstate, "checkin")) && t.me < 0 && !t.pending) { net_tourney_simple(NET_T_SIGNUP, t.focus); printf("tourney test: sign up%c", 10); }
+            else if (t.set >= 0 && !strcmp(t.phase, "cut") && !t.pending) {
+                /* (2026-12-18) the same as the rival (its choice comes as this game sees it: the same code agrees), after 20 s (the screen can be looked at); nobody chose in 45 s:
+                 * again. SSBU_TOURNEY_TEST_PROBLEM: this game writes in the set's chat, then chooses 1 again, 2 "it is
+                 * mine", 3 call a mod, after 30 s */
+                static const char *tpr = getenv("SSBU_TOURNEY_TEST_PROBLEM");
+                int rep_ = tpr && *tpr, age = t.cut_secs >= 0 ? 120 - t.cut_secs : 0;
+                int want = rep_ ? (age >= 30 ? (tpr[0] == '2' ? 3 : tpr[0] == '3' ? 2 : 1) : 0)
+                         : t.cut_ctheirs && age < 20 ? 0 : (t.cut_ctheirs == 1 || t.cut_ctheirs == 3 || t.cut_ctheirs == 4) ? t.cut_ctheirs : (!t.cut_ctheirs && !t.cut_cmine && age >= 45) ? 1 : 0;
+                if (rep_ && g_tt_test_reported != 2 && age >= 8) { g_tt_test_reported = 2; net_tourney_chat("fue lag, lo repetimos?"); }
+                else if (want && want != t.cut_cmine) { net_tourney_cut(t.focus, want); printf("tourney test: the game to agree on: choice %d (the rival's: %d)%c", want, t.cut_ctheirs, 10); }
+            }
+            else if (t.set >= 0 && t.mine + t.theirs > 0 && !t.pending && !strcmp(t.phase, "chars") && getenv("SSBU_TOURNEY_TEST_PROBLEM") && getenv("SSBU_TOURNEY_TEST_PROBLEM")[0] && !g_tt_test_reported) {
+                g_tt_test_reported = 1; net_tourney_agree(0); printf("tourney test: reporting the game that ended (the two agree on it)%c", 10);
+            }
             else if (t.set >= 0 && t.my_turn && (!strcmp(t.phase, "strike") || !strcmp(t.phase, "ban") || !strcmp(t.phase, "pick")) && !t.pending) {
                 for (int i = 0; i < t.npool; i++) { int s_ = 0; for (int k = 0; k < t.nstruck; k++) if (!strcmp(t.pool[i], t.struck[k])) s_ = 1;
                     if (!s_) { net_tourney_stage(t.focus, t.set, t.pool[i]); printf("tourney test: %s %s%c", t.phase, t.pool[i], 10); break; } }
@@ -520,7 +583,12 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
     if (g_tt_prob_open) {                               /* report a problem */
         if (down & BIT(B_UP)) g_tt_prob_at = (g_tt_prob_at + 3) % 4;
         if (down & BIT(B_DOWN)) g_tt_prob_at = (g_tt_prob_at + 1) % 4;
-        if (down & BIT(B_A)) { net_tourney_problem(g_tt_prob_at); g_tt_prob_open = 0; tt_toast("Sent: the organizer sees it. Keep playing unless they pause the set."); }
+        if (down & BIT(B_A)) {
+            int between = t.set >= 0 && t.mine + t.theirs > 0 && (!strcmp(t.phase, "strike") || !strcmp(t.phase, "ban") || !strcmp(t.phase, "pick") || !strcmp(t.phase, "chars"));
+            if (between) { net_tourney_agree(g_tt_prob_at); tt_toast("Listo: ahora tú y tu rival eligen qué pasa con ese juego."); }
+            else { net_tourney_problem(g_tt_prob_at); tt_toast("Enviado: el organizador lo ve. Sigue jugando."); }
+            g_tt_prob_open = 0;
+        }
         else if (down & (BIT(B_B) | BIT(B_Y))) g_tt_prob_open = 0;
         return;
     }
@@ -586,10 +654,12 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             if ((down & BIT(B_Y)) && t.me >= 0) g_tt_ask = TA_WITHDRAW;
         }
         if (t.set >= 0) {
-            if (!strcmp(t.phase, "cut")) {              /* (2026-12-06, lobby 2.9) a cut game: A play again, X dispute */
-                if ((down & BIT(B_A)) && t.cut_cmine != 1 && !t.pending) { net_tourney_cut(t.focus, 1); printf("menu: tournament screen: the cut game: play again\n"); fflush(stdout); }
-                if ((down & BIT(B_X)) && t.cut_cmine != 2 && !t.pending) { net_tourney_cut(t.focus, 2); printf("menu: tournament screen: the cut game: dispute\n"); fflush(stdout); }
-                if (down & BIT(B_Y)) { g_tt_prob_open = 1; g_tt_prob_at = 0; }
+            if ((down & BIT(B_RS)) || chat_key) { tt_chat_type(); return; }      /* (2026-12-18) the set's chat */
+            if (!strcmp(t.phase, "cut") || !strcmp(t.phase, "review")) {      /* (2026-12-18, lobby 3.19) the two players agree: A again, X mine, Y the other's, + a mod */
+                if (!strcmp(t.phase, "cut") && !t.pending) {
+                    int ch = (down & BIT(B_A)) ? 1 : (down & BIT(B_X)) ? 3 : (down & BIT(B_Y)) ? 4 : (down & BIT(B_PLUS)) ? 2 : 0;
+                    if (ch && t.cut_cmine != ch) { net_tourney_cut(t.focus, ch); printf("menu: tournament screen: the game to agree on: choice %d\n", ch); fflush(stdout); }
+                }
                 if (down & BIT(B_B)) tourney_screen_show(0, "B");
                 return;
             }
@@ -860,6 +930,31 @@ static void tt_fighter_card(ImDrawList *dl, ImFont *f, ImFont *F, int idx, ImVec
     dl->AddText(f, fs * 0.8f, ImVec2(a.x + k * 1.2f, n0.y + (b.y - n0.y) * 0.5f), ready ? IM_COL32(96, 220, 120, 255) : IM_COL32(180, 185, 210, 255), label);
 }
 static void draw_tourney_screen_(void);
+static void tt_draw_chat(ImDrawList *dl, ImFont *f, ImFont *F, const NetTourney *t, ImVec2 a, ImVec2 b, float H, int mine) {
+    const ImU32 white = IM_COL32(240, 240, 250, 255), dim = IM_COL32(170, 175, 205, 255), gold = IM_COL32(255, 200, 60, 255), blue = IM_COL32(120, 200, 255, 255);
+    int set = mine ? t->set : -1; char tx[200], cut[220];
+    dl->AddRectFilled(a, b, IM_COL32(12, 14, 40, 235), H * 0.012f);
+    dl->AddRect(a, b, IM_COL32(120, 130, 220, 200), H * 0.012f, 0, H * 0.002f);
+    float s = H * 0.022f, x = a.x + s * 0.6f, w = b.x - a.x - s * 1.2f;
+    snprintf(tx, sizeof tx, "CHAT CON %s", t->opp); hs_fit(cut, sizeof cut, F, s * 1.05f, w, mine ? tx : "LO QUE HABLARON");
+    dl->AddText(F, s * 1.05f, ImVec2(x, a.y + s * 0.4f), gold, cut);
+    float y0 = a.y + s * 2.0f, y1 = b.y - s * (mine ? 1.9f : 0.5f), lh = s * 1.25f;
+    int rows = (int)((y1 - y0) / (lh * 2)); if (rows < 1) rows = 1;      /* (a line: the name, then its text under it) */
+    int n = 0; for (int i = 0; i < t->nch; i++) if (set < 0 || t->ch[i].set == set) n++;
+    int skip = n > rows ? n - rows : 0, k = 0; float y = y0;
+    for (int i = 0; i < t->nch; i++) {
+        if (set >= 0 && t->ch[i].set != set) continue;
+        if (k++ < skip) continue;
+        int me = mine;                                  /* (the lobby's name: _ for a space, 14 characters; not the rival's = mine) */
+        if (mine) { int same = 1; const char *q = t->ch[i].name, *o = t->opp; for (int c = 0; c < 14 && (q[c] || o[c]); c++) if (q[c] != (o[c] == ' ' ? '_' : o[c])) { same = 0; break; } me = !same; }
+        snprintf(tx, sizeof tx, "%s:", me ? "TÚ" : t->ch[i].name);
+        dl->AddText(F, s * 0.85f, ImVec2(x, y), me ? gold : blue, tx);
+        hs_fit(cut, sizeof cut, f, s, w, t->ch[i].text); dl->AddText(f, s, ImVec2(x, y + lh * 0.85f), white, cut);
+        y += lh * 2;
+    }
+    if (!n) dl->AddText(f, s * 0.95f, ImVec2(x, y0), dim, mine ? "Nadie ha escrito todavía." : "No escribieron nada.");
+    if (mine) { float bx = x + s * 0.6f; hs_button(dl, f, s * 0.95f, &bx, b.y - s * 1.0f, "RS", "Escribir (teclado: T)"); }
+}
 /* (2026-12-18, owner: "porque no hacemos las views de torneo ... en el UI de los avatars ... nunca nos salimos de esas
  * views") a player in the rooms, on the map: the whole Tournament screen (my set, bracket, players, organizer: every
  * tab, nothing left out) is a PANEL over the live map, not a screen of its own. It is drawn as ever, at the size of
@@ -910,8 +1005,26 @@ static void draw_tourney_panel(void) {
         if (r.x < p0.x) r.x = p0.x; if (r.y < p0.y) r.y = p0.y; if (r.z > p1.x) r.z = p1.x; if (r.w > p1.y) r.w = p1.y;
     }
 }
+static void tt_mod_sign(void) {                        /* (2026-12-18) on the map, while a set waits for a mod: a fixed sign for the organizer / the mods */
+    if (g_t_open || g_open || !g_hall_open || osk_active() || !g_ts.known) return;
+    int n = 0, last = -1; for (int i = 0; i < g_ts.nflags; i++) if (g_ts.flags[i].review) { n++; last = i; }
+    if (!n) return;
+    ImGuiIO &io = ImGui::GetIO(); ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *f = g_font_game ? g_font_game : ImGui::GetFont();
+    float W = io.DisplaySize.x, H = io.DisplaySize.y, s = H * 0.026f; char tx[200], who[120];
+    const char *t0 = g_ts.flags[last].text, *co = strstr(t0, ": ");
+    snprintf(who, sizeof who, "%.*s", co ? (int)(co - t0) : 100, t0);
+    if (n == 1) snprintf(tx, sizeof tx, "UN SET NECESITA UN MOD: %s  (abre TORNEO > ORGANIZER)", who);
+    else snprintf(tx, sizeof tx, "%d SETS NECESITAN UN MOD  (abre TORNEO > ORGANIZER)", n);
+    float w = hs_w(f, s, tx); ImVec2 a((W - w) * 0.5f - s, H * 0.105f), b((W + w) * 0.5f + s, H * 0.105f + s * 1.9f);
+    dl->AddRectFilled(a, b, IM_COL32(110, 60, 0, 235), s * 0.5f);
+    dl->AddRect(a, b, hs_alpha(IM_COL32(255, 200, 60, 255), 0.6f + 0.4f * hs_pulse(4)), s * 0.5f, 0, H * 0.003f);
+    dl->AddText(f, s, ImVec2((W - w) * 0.5f, a.y + s * 0.42f), IM_COL32(255, 240, 200, 255), tx);
+}
 static void draw_tourney_screen(void) {
+    tt_mod_sign();
     if (!g_t_open) return;
+    if (osk_active()) return;                             /* (2026-12-18) the on-screen keyboard is drawn under this screen: it shows alone (a tournament's name) */
     if (tt_panel_on()) {
         if (g_open) { MouseOff m; mouse_off(&m); draw_tourney_panel(); mouse_back(&m); } else draw_tourney_panel();
         return;
@@ -1216,47 +1329,70 @@ static void draw_tourney_screen_(void) {
                 hs_spinner(dl, ImVec2(v0.x + H * 0.02f, py + H * 0.03f), H * 0.018f, green);
                 hs_text(dl, F, H * 0.035f, ImVec2(v0.x + H * 0.05f, py + H * 0.01f), white, tx);
                 dl->AddText(f, H * 0.022f, ImVec2(v0.x + H * 0.05f, py + H * 0.065f), dim, "Its result comes by itself from both games. If something went wrong, Y: report a problem.");
-            } else if (!strcmp(ph, "cut")) {           /* (2026-12-06, lobby 2.9) a cut game: Play again / Dispute */
-                float s = H * 0.03f; ImVec2 a(v0.x, py), b(v1.x, py + H * 0.30f);
-                hs_slant(dl, a, b, H * 0.02f, IM_COL32(120, 30, 20, 245), IM_COL32(50, 10, 5, 245));
-                snprintf(tx, sizeof tx, "GAME %d WAS CUT", t.game);
-                hs_text(dl, F, s * 1.2f, ImVec2(a.x + s, a.y + s * 0.4f), amber, tx);
-                if (t.cut_secs >= 0) { snprintf(tx, sizeof tx, "%d:%02d", t.cut_secs / 60, t.cut_secs % 60); hs_text(dl, F, s * 1.2f, ImVec2(b.x - s - hs_w(F, s * 1.2f, tx), a.y + s * 0.4f), t.cut_secs <= 30 ? red : white, tx); }
-                float ly = a.y + s * 2.0f, ls = s * 0.75f;
-                snprintf(tx, sizeof tx, "Why: %s.", t.cut_why[0] ? t.cut_why : "the connection was lost");
-                hs_fit(cut, sizeof cut, f, ls, b.x - a.x - s * 2, tx); dl->AddText(f, ls, ImVec2(a.x + s, ly), white, cut); ly += ls * 1.4f;
-                if (t.cut_culprit == 1) snprintf(tx, sizeof tx, "The lobby saw the cut on your side (your game or your controller).");
-                else if (t.cut_culprit == 2) snprintf(tx, sizeof tx, "The lobby saw the cut on %s's side.", t.opp);
-                else snprintf(tx, sizeof tx, "The lobby could not tell whose side cut the game.");
-                dl->AddText(f, ls, ImVec2(a.x + s, ly), t.cut_culprit == 1 ? red : white, tx); ly += ls * 1.4f;
-                if (t.cut_mine >= 0 && t.cut_theirs >= 0) snprintf(tx, sizeof tx, "Stocks when it was cut: you %d, %s %d.", t.cut_mine, t.opp, t.cut_theirs);
-                else snprintf(tx, sizeof tx, "The stocks when it was cut are not known.");
-                dl->AddText(f, ls, ImVec2(a.x + s, ly), white, tx); ly += ls * 1.4f;
-                static const char *chs[3] = {"not chosen yet", "play again", "dispute"};
-                snprintf(tx, sizeof tx, "You: %s     %s: %s", chs[t.cut_cmine >= 0 && t.cut_cmine <= 2 ? t.cut_cmine : 0], t.opp, chs[t.cut_ctheirs >= 0 && t.cut_ctheirs <= 2 ? t.cut_ctheirs : 0]);
-                dl->AddText(F, ls, ImVec2(a.x + s, ly), gold, tx); ly += ls * 1.6f;
-                dl->AddText(f, ls * 0.85f, ImVec2(a.x + s, ly), dim, "A: play it again (when both choose it).  X: dispute (the organizer or a mod decides; with nobody online, the lobby's rule).");
-                ly += ls * 1.2f;
-                dl->AddText(f, ls * 0.85f, ImVec2(a.x + s, ly), dim, "Nobody chooses in time: no stock lost yet = played again; else whoever cut it loses if not ahead; or more stocks wins.");
-                if (t.cut_cmine != 1) hs_button(dl, f, bs, &bx, by, "A", "Play again");
-                if (t.cut_cmine != 2) hs_button(dl, f, bs, &bx, by, "X", "Dispute");
-            } else if (!strcmp(ph, "review")) {
-                float s = H * 0.03f; ImVec2 a(v0.x, py), b(v1.x, py + H * 0.12f);
-                hs_slant(dl, a, b, H * 0.02f, IM_COL32(110, 70, 10, 245), IM_COL32(50, 30, 0, 245));
-                hs_text(dl, F, s * 1.2f, ImVec2(a.x + s, a.y + s * 0.4f), amber, "IN REVIEW BY THE ORGANIZER");
-                if (t.cut_secs >= 0) { snprintf(tx, sizeof tx, "%d:%02d", t.cut_secs / 60, t.cut_secs % 60); hs_text(dl, F, s * 1.2f, ImVec2(b.x - s - hs_w(F, s * 1.2f, tx), a.y + s * 0.4f), white, tx); }
-                if (t.cut_secs >= 0) snprintf(tx, sizeof tx, "%s. The organizer or a mod gives the game to one of you or has it played again; if nobody decides before the clock ends, the lobby's rule does.", t.review[0] ? t.review : "This game is disputed");
-                else snprintf(tx, sizeof tx, "%s. The organizer gives the game to one of you or has it played again: wait here.", t.review[0] ? t.review : "This game waits for the organizer");
-                hs_fit(cut, sizeof cut, f, s * 0.8f, b.x - a.x - s * 2, tx); dl->AddText(f, s * 0.8f, ImVec2(a.x + s, a.y + s * 2.0f), white, cut);
+            } else if (!strcmp(ph, "cut") || !strcmp(ph, "review")) {
+                /* (2026-12-18, owner: "darles la potestad ... si los dos estan de acuerdo puedan tomar esa decision solos. y
+                 * solo llamar un mod cuando una decision no se pueda tomar sola ... sencillo y claro en las pantallas como que
+                 * si fuera para ninos de 10 anios"; in Spanish, his choice) the two players choose what happens with the game
+                 * that was cut (or that one of them reported): the SAME choice = done. Else a mod. The set's chat beside it. */
+                int rev = !strcmp(ph, "review");
+                float s = H * 0.03f, bot = v1.y - H * 0.012f;
+                ImVec2 a(v0.x, py), b(v0.x + (v1.x - v0.x) * 0.60f, bot);
+                hs_slant(dl, a, b, H * 0.02f, rev ? IM_COL32(110, 70, 10, 245) : IM_COL32(120, 30, 20, 245), rev ? IM_COL32(50, 30, 0, 245) : IM_COL32(50, 10, 5, 245));
+                if (rev) snprintf(tx, sizeof tx, "UN MOD VA A DECIDIR");
+                else if (t.cut_last) snprintf(tx, sizeof tx, "PROBLEMA CON EL JUEGO ANTERIOR");
+                else snprintf(tx, sizeof tx, "EL JUEGO %d SE CORTÓ", t.game);
+                hs_text(dl, F, s * 1.25f, ImVec2(a.x + s, a.y + s * 0.4f), amber, tx);
+                if (!rev && t.cut_secs >= 0) { snprintf(tx, sizeof tx, "%d:%02d", t.cut_secs / 60, t.cut_secs % 60); hs_text(dl, F, s * 1.25f, ImVec2(b.x - s - hs_w(F, s * 1.25f, tx), a.y + s * 0.4f), t.cut_secs <= 30 ? red : white, tx); }
+                float ly = a.y + s * 2.1f, ls = s * 0.74f, iw = b.x - a.x - s * 2;
+                if (t.cut_last) snprintf(tx, sizeof tx, "Reportado por %s. Ese juego lo ganó %s.", t.cut_why[0] ? t.cut_why : "un jugador", t.cut_was == 1 ? "TÚ" : t.cut_was == 2 ? t.opp : "?");
+                else if (t.cut_mine >= 0 && t.cut_theirs >= 0) snprintf(tx, sizeof tx, "Vidas cuando se cortó: tú %d, %s %d.%s", t.cut_mine, t.opp, t.cut_theirs, t.cut_culprit == 1 ? " El corte fue de TU lado." : t.cut_culprit == 2 ? " El corte fue del lado del rival." : "");
+                else snprintf(tx, sizeof tx, "%s", t.cut_culprit == 1 ? "El corte fue de TU lado." : t.cut_culprit == 2 ? "El corte fue del lado del rival." : "No se sabe de qué lado se cortó.");
+                hs_fit(cut, sizeof cut, f, ls, iw, tx); dl->AddText(f, ls, ImVec2(a.x + s, ly), white, cut); ly += ls * 1.7f;
+                if (rev) {
+                    dl->AddText(F, s * 0.95f, ImVec2(a.x + s, ly), white, "ESPERA AQUÍ."); ly += s * 1.5f;
+                    dl->AddText(f, ls, ImVec2(a.x + s, ly), white, "Un mod va a ver este juego y decide quién lo gana"); ly += ls * 1.35f;
+                    dl->AddText(f, ls, ImVec2(a.x + s, ly), white, "o si se juega otra vez. No tienes que hacer nada."); ly += ls * 1.9f;
+                    dl->AddText(f, ls, ImVec2(a.x + s, ly), dim, "Mientras, pueden hablar en el chat: el mod lo lee."); ly += ls * 1.6f;
+                } else {
+                    dl->AddText(F, s * 0.95f, ImVec2(a.x + s, ly), white, "¿QUÉ HACEMOS? ELIGE UNA:"); ly += s * 1.6f;
+                    char o3[64]; snprintf(o3, sizeof o3, "GANÓ %s", t.opp);
+                    const struct { int code; const char *key, *what; } op[4] = {
+                        {1, "A", t.cut_last ? "NO CUENTA: JUGARLO OTRA VEZ" : "JUGARLO OTRA VEZ"}, {3, "X", "GANÉ YO"}, {4, "Y", o3}, {2, "+", "LLAMAR A UN MOD"}};
+                    float rh = (bot - ly - s * 3.4f) / 4; if (rh > H * 0.062f) rh = H * 0.062f;
+                    for (int k = 0; k < 4; k++) {
+                        ImVec2 r0(a.x + s, ly + rh * k), r1(b.x - s, ly + rh * k + rh * 0.88f);
+                        int mine = t.cut_cmine == op[k].code, theirs = t.cut_ctheirs == op[k].code;
+                        dl->AddRectFilled(r0, r1, mine ? IM_COL32(150, 110, 10, 235) : IM_COL32(20, 22, 60, 215), rh * 0.2f);
+                        if (mine || theirs) dl->AddRect(r0, r1, mine && theirs ? green : mine ? gold : IM_COL32(120, 200, 255, 255), rh * 0.2f, 0, H * 0.004f);
+                        float kx = r0.x + rh * 0.45f;
+                        hs_button(dl, F, rh * 0.42f, &kx, r0.y + rh * 0.44f, op[k].key, op[k].what);
+                        const char *tag = mine && theirs ? "LOS DOS" : mine ? "TÚ" : theirs ? t.opp : NULL;
+                        if (tag) { hs_fit(cut, sizeof cut, F, rh * 0.36f, iw * 0.3f, tag); dl->AddText(F, rh * 0.36f, ImVec2(r1.x - rh * 0.3f - hs_w(F, rh * 0.36f, cut), r0.y + rh * 0.24f), mine ? white : IM_COL32(120, 200, 255, 255), cut); }
+                    }
+                    ly += rh * 4 + s * 0.3f;
+                    int same = t.cut_cmine && t.cut_cmine == t.cut_ctheirs, diff = t.cut_cmine && t.cut_ctheirs && !same;
+                    const char *m1 = same ? "DE ACUERDO: se hace ahora..." : diff ? "NO ELIGIERON LO MISMO. Hablen en el chat y cambien," : "Si los dos eligen LO MISMO, se hace.";
+                    const char *m2 = same ? "" : diff ? "o llamen a un mod (+)." : "Si no se ponen de acuerdo, decide un mod.";
+                    dl->AddText(F, ls * 1.05f, ImVec2(a.x + s, ly), same ? green : diff ? red : gold, m1); ly += ls * 1.4f;
+                    dl->AddText(F, ls * 1.05f, ImVec2(a.x + s, ly), diff ? red : gold, m2);
+                }
+                tt_draw_chat(dl, f, F, &t, ImVec2(b.x + W * 0.012f, py), ImVec2(v1.x, bot), H, 1);
             } else {
                 snprintf(tx, sizeof tx, "Your set against %s is about to begin...", t.opp);
                 hs_text(dl, F, H * 0.035f, ImVec2(v0.x, py + H * 0.01f), white, tx);
             }
-            if (t.nlog) {                               /* the set's history */
+            if (strcmp(ph, "cut") && strcmp(ph, "review")) {      /* (2026-12-18) the set's chat: its last line, all through the set */
+                int last = -1; for (int i = 0; i < t.nch; i++) if (t.ch[i].set == t.set) last = i;
+                if (last >= 0) snprintf(tx, sizeof tx, "CHAT  %s: %s", t.ch[last].name, t.ch[last].text); else snprintf(tx, sizeof tx, "CHAT con %s: RS o tecla T para escribirle.", t.opp);
+                hs_fit(cut, sizeof cut, f, H * 0.021f, (v1.x - v0.x) * 0.55f, tx);
+                dl->AddText(f, H * 0.021f, ImVec2(v1.x - hs_w(f, H * 0.021f, cut), v1.y - H * 0.03f * (t.nlog + 1) - H * 0.004f), last >= 0 ? IM_COL32(120, 200, 255, 255) : dim, cut);
+            }
+            if (t.nlog && strcmp(ph, "cut") && strcmp(ph, "review")) {      /* the set's history (not under the agreement: it fills the panel) */
                 float ly = v1.y - H * 0.025f * t.nlog;
                 for (int i = 0; i < t.nlog; i++) { hs_fit(cut, sizeof cut, f, H * 0.019f, v1.x - v0.x, t.log[i]); dl->AddText(f, H * 0.019f, ImVec2(v0.x, ly + H * 0.025f * i), IM_COL32(190, 195, 220, 220), cut); }
             }
-            hs_button(dl, f, bs, &bx, by, "Y", "Report a problem");
+            if (strcmp(ph, "cut") && strcmp(ph, "review")) hs_button(dl, f, bs, &bx, by, "Y", "Problema");
+            hs_button(dl, f, bs, &bx, by, "RS", "Chat");
             if (t.leave_secs == 0 && strcmp(t.phase, "playing")) hs_button(dl, f, bs, &bx, by, "ZR", "Cancel this set");      /* (2026-12-12) a set nobody plays */
             else if (t.leave_secs > 0) { char lv[96]; snprintf(lv, sizeof lv, "Rival not playing? You can cancel this set in %d s (ZR).", t.leave_secs); dl->AddText(f, H * 0.02f, ImVec2(v0.x, v1.y - H * 0.03f), dim, lv); }
             if (!money) hs_button(dl, f, bs, &bx, by, "L/R", t.is_arena ? "Table" : "Bracket");
@@ -1444,11 +1580,11 @@ static void draw_tourney_screen_(void) {
         }
     }
     if (g_tt_prob_open) {
-        tt_box(dl, f, W, H, "Report a problem to the organizer", amber);
-        static const char *why[4] = {"Lag (the game ran badly)", "Wrong stage or rules", "Cheating", "Something else"};
+        tt_box(dl, f, W, H, "¿QUÉ PROBLEMA HUBO CON EL JUEGO?", amber);
+        static const char *why[4] = {"Lag (el juego iba mal)", "Escenario o reglas equivocadas", "Trampa", "Otra cosa"};
         for (int i = 0; i < 4; i++) dl->AddText(f, H * 0.028f, ImVec2(W * 0.32f, H * 0.42f + H * 0.045f * i), i == g_tt_prob_at ? gold : white, why[i]);
         dl->AddText(f, H * 0.028f, ImVec2(W * 0.295f, H * 0.42f + H * 0.045f * g_tt_prob_at), gold, ">");
-        float bx2 = W * 0.36f, by2 = H * 0.67f - H * 0.045f; hs_button(dl, f, H * 0.024f, &bx2, by2, "A", "Send"); hs_button(dl, f, H * 0.024f, &bx2, by2, "B", "Back");
+        float bx2 = W * 0.36f, by2 = H * 0.67f - H * 0.045f; hs_button(dl, f, H * 0.024f, &bx2, by2, "A", "Enviar"); hs_button(dl, f, H * 0.024f, &bx2, by2, "B", "Volver");
     }
     if (g_tt_dec >= 0 && g_tt_dec < t.nflags) {
         const NetTourneyFlag *fl = &t.flags[g_tt_dec];
@@ -1456,8 +1592,14 @@ static void draw_tourney_screen_(void) {
         char a_[80] = "side A", b_[80] = "side B";
         {   const char *vs = strstr(fl->text, " vs "), *co = vs ? strchr(vs + 4, ':') : NULL;
             if (vs) { snprintf(a_, sizeof a_, "%.*s", (int)(vs - fl->text), fl->text); if (co) snprintf(b_, sizeof b_, "%.*s", (int)(co - vs - 4), vs + 4); } }
-        char o0[120], o1[120]; snprintf(o0, sizeof o0, "The game to %s", a_); snprintf(o1, sizeof o1, "The game to %s", b_);
-        const char *opts[5] = {o0, o1, "Play the game again", "Hold the set (until you decide)", "Back"};
+        char o0[120], o1[120]; snprintf(o0, sizeof o0, "GAME PARA %s", a_); snprintf(o1, sizeof o1, "GAME PARA %s", b_);
+        const char *opts[5] = {o0, o1, "REPETIR EL JUEGO", "Detener el set (hasta que decidas)", "Volver"};
+        {   int nc = 0; for (int i = 0; i < t.nch; i++) if (t.ch[i].set == fl->set) nc++;      /* (2026-12-18) what the two said, beside the box */
+            if (nc) {
+                static NetTourney only; only = t; only.nch = 0;
+                for (int i = 0; i < t.nch; i++) if (t.ch[i].set == fl->set) only.ch[only.nch++] = t.ch[i];
+                tt_draw_chat(dl, f, F, &only, ImVec2(W * 0.77f, H * 0.33f), ImVec2(W * 0.985f, H * 0.67f), H, 0);
+            } }
         for (int i = 0; i < 5; i++) dl->AddText(f, H * 0.026f, ImVec2(W * 0.32f, H * 0.41f + H * 0.04f * i), i == g_tt_dec_at ? gold : white, opts[i]);
         dl->AddText(f, H * 0.026f, ImVec2(W * 0.295f, H * 0.41f + H * 0.04f * g_tt_dec_at), gold, ">");
     }

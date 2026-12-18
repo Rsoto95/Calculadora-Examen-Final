@@ -518,7 +518,8 @@ class FailureTest(unittest.TestCase):
 
 
 class CutTest(FailureTest):
-    """(2026-12-06, owner) a cut game: Play again / Dispute, the organizer or a mod, else the lobby's rule after 5 min"""
+    """(2026-12-06, owner) a cut game: Play again / Dispute, the organizer or a mod. (2026-12-18, owner) the two players
+    agree alone (again / the game is one's), 2 min; no agreement: a mod, never the lobby (its rule: Ranked Room matches only)"""
     def test_both_play_again(self):
         t, sid = self.t, self.sid
         self.to_playing()
@@ -553,20 +554,29 @@ class CutTest(FailureTest):
         t, sid = self.t, self.sid
         self.to_playing()
         t.cut(sid, "a disconnection", [3, 3], culprit=0)
+        self.assertIsNone(t.cut_rule(sid)[0])
         self.clock[0] += 301
-        t.sweep()
+        t.sweep()                                                # (2026-12-18: the lobby decides nothing: a mod does)
         self.assertEqual(t.score(sid), [0, 0])
-        self.assertEqual(t.proc(sid)["phase"], "chars")
+        self.assertEqual(t.proc(sid)["phase"], "review")
 
     def test_rule_culprit_behind_or_tied_loses(self):
         t, sid = self.t, self.sid
         self.to_playing()
         t.cut(sid, "a disconnection", [2, 2], culprit=1)
         self.assertEqual(t.cut_rule(sid)[0], 0)
-        self.clock[0] += 301
+        self.clock[0] += 119
         t.sweep()
+        self.assertEqual(t.proc(sid)["phase"], "cut")            # (2 minutes to agree)
+        self.clock[0] += 2
+        t.sweep()
+        self.assertEqual(t.proc(sid)["phase"], "review")         # (no agreement: a mod, never the lobby)
+        self.clock[0] += 3600
+        t.sweep()
+        self.assertEqual(t.score(sid), [0, 0])
+        self.assertEqual([x[0] for x in t.flags()], [sid])
+        t.decide(sid, 0)
         self.assertEqual(t.score(sid), [1, 0])
-        self.assertIn("lobby's rule", t.results[str(sid)]["games"][-1]["note"])
 
     def test_rule_culprit_ahead_replays(self):
         t, sid = self.t, self.sid
@@ -579,9 +589,11 @@ class CutTest(FailureTest):
         self.to_playing()
         t.cut(sid, "a desync", [1, 2])
         self.assertEqual(t.cut_rule(sid)[0], 1)
-        t.cut_choice(sid, 0, 2)                                  # (a dispute nobody decides: the rule too, after the time)
+        t.cut_choice(sid, 0, 2)                                  # (a mod called: it waits for the mod, whatever the time)
         self.clock[0] += 301
         t.sweep()
+        self.assertEqual(t.score(sid), [0, 0])
+        t.decide(sid, 1)
         self.assertEqual(t.score(sid), [0, 1])
         self.to_playing()
         t.cut(sid, "a desync", [2, 2])
@@ -594,6 +606,46 @@ class CutTest(FailureTest):
         self.to_playing()
         t.cut(sid, "no result from either game", None, culprit=1)
         self.assertIsNone(t.cut_rule(sid)[0])
+
+    def test_the_two_agree_alone(self):
+        """(2026-12-18, owner) the two players choosing the same decide the game without a mod"""
+        t, sid = self.t, self.sid
+        self.to_playing()
+        t.cut(sid, "a desync", [1, 3])
+        self.assertIsNone(t.cut_choice(sid, 0, 3))               # (side 0: "the game is side 0's")
+        self.assertIsNone(t.cut_choice(sid, 1, 4))               # (side 1: "it is mine": they do not agree, it waits)
+        self.assertEqual(t.proc(sid)["phase"], "cut")
+        self.assertEqual(t.cut_choice(sid, 0, 4), "game")        # (side 0 changes its mind: the same: done)
+        self.assertEqual(t.score(sid), [0, 1])
+        self.assertEqual(t.flags(), [])
+        self.assertIsNone(t.cut_left(sid))
+
+    def test_agree_on_the_game_that_ended(self):
+        """(2026-12-18) between two games either player reports the game that just ended: the same agreement"""
+        t, sid = self.t, self.sid
+        with self.assertRaises(T.Error):
+            t.agree_open(sid, 0, 0)                              # (no game ended yet)
+        t.game_result(sid, 0)
+        self.assertEqual(t.score(sid), [1, 0])
+        t.agree_open(sid, 1, 1)
+        self.assertEqual(t.proc(sid)["phase"], "cut")
+        self.assertEqual(t.cut_choice(sid, 1, 4), None)
+        self.assertEqual(t.cut_choice(sid, 0, 4), "game")        # (both: it was side 1's)
+        self.assertEqual(t.score(sid), [0, 1])
+        self.assertNotIn(t.proc(sid)["phase"], ("cut", "review"))
+        with self.assertRaises(T.Error):
+            t.agree_open(sid, 1, 1)                              # (once per player and game)
+        t.agree_open(sid, 0, 0)
+        t.cut_choice(sid, 0, 1)
+        self.assertEqual(t.cut_choice(sid, 1, 1), "replay")      # (both: it does not count)
+        self.assertEqual(t.score(sid), [0, 0])
+        self.assertEqual(t.proc(sid)["game"], 1)
+        t.game_result(sid, 0)
+        t.agree_open(sid, 1, 3)
+        self.assertEqual(t.cut_choice(sid, 1, 2), "review")      # (a mod called)
+        t.decide(sid, 1)                                         # (the mod: it was side 1's)
+        self.assertEqual(t.score(sid), [0, 1])
+        self.assertEqual(t.flags(), [])
 
     def test_second_cut_by_the_same_player_loses_at_once(self):
         t, sid = self.t, self.sid
@@ -612,11 +664,12 @@ class CutTest(FailureTest):
         t.cut(sid, "a desync", [1, 3])
         t2 = T.Tournament.from_dict(t.to_dict(), now=lambda: self.clock[0])
         self.assertEqual(t2.proc(sid)["phase"], "cut")
-        self.assertEqual(t2.cut_left(sid), 300)
+        self.assertEqual(t2.cut_left(sid), 120)
         self.assertTrue(t2.is_staff("mod1"))
         self.clock[0] += 301
         t2.sweep()
-        self.assertEqual(t2.score(sid), [0, 1])
+        self.assertEqual(t2.score(sid), [0, 0])                  # (2026-12-18: a mod decides, never the lobby)
+        self.assertEqual(t2.proc(sid)["phase"], "review")
 
     def test_mods_are_not_shared_between_tournaments(self):
         a = T.Tournament(2, "A", "org", None, salt=1)

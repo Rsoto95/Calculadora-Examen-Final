@@ -258,7 +258,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.18"
+LOBBY_VERSION = "3.19"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -416,7 +416,7 @@ ARENA_TURN_FOR, ARENA_PLAY_FOR, ARENA_WATCH_FOR, ARENA_LIST = 120.0, 900.0, 3.0,
 TOURNEY, TOURNEY_STATE, TOURNEY_DOC = 29, 30, 31   # 1.7 tournaments (tournament.py; 26 is the games' own RB_DIRECT, net_relay.c)
 (T_LOOK, T_SIGNUP, T_WITHDRAW, T_CREATE, T_START, T_CANCEL, T_SEEDMODE, T_MOVE, T_DQ, T_RESULT, T_STAGE, T_READY,
  T_UNREADY, T_CHECKIN, T_OPEN_CHECKIN, T_LADDER_JOIN, T_LADDER_LEAVE,
- T_DECIDE, T_PROBLEM, T_HOLD, T_WATCH, T_CUT, T_MOD, T_LEAVE_SET, T_ON_STAGE) = range(25)       # 2.6 (2026-12-05): the organizer decides a game (sid u16, side i8: -1 again) / holds a set (sid u16); a player reports a problem (reason u8)
+ T_DECIDE, T_PROBLEM, T_HOLD, T_WATCH, T_CUT, T_MOD, T_LEAVE_SET, T_ON_STAGE, T_CHAT) = range(26)       # 2.6 (2026-12-05): the organizer decides a game (sid u16, side i8: -1 again) / holds a set (sid u16); a player reports a problem (reason u8)
 # 2.7 (2026-12-05, owner: "pick a set in the bracket and watch it, as in the Ranked rooms"): T_WATCH (set u16; 0xFFFF stops)
 # any player of the tournament's build watches that set from its next game on (see t_watch_set)
 T_PLAY_FOR = 9 * 60.0            # 2.6: s a game is "playing" with no result from either game (7:00 + 2 min): it is played again
@@ -439,7 +439,15 @@ LADDER_DC_SILENT = 5.0          #   the player whose game lost the lobby too (go
 # ends by itself (no game played: cancelled; else the player still here, or the one ahead, wins it)
 LADDER_STALL_FOR = _LADDER_STALL_FOR = float(os.environ.get("SSBU_LADDER_STALL_FOR", "300"))
 LADDER_GONE_FOR = _LADDER_GONE_FOR = float(os.environ.get("SSBU_LADDER_GONE_FOR", "180"))   # s: a ladder player's game gone this long: the other wins the set (both gone: no set, no rating)
-T_PLAYER_OPS = (T_STAGE, T_READY, T_UNREADY, T_PROBLEM, T_CUT)
+T_PLAYER_OPS = (T_STAGE, T_READY, T_UNREADY, T_PROBLEM, T_CUT, T_CHAT)
+# 3.19 (2026-12-18, owner: "poner un chat para que los jugadores que estan jugando se puedan comunicar y resolver problemas
+# entre ellos ... y solo llamar un mod cuando una decision no se pueda tomar sola"): T_CUT takes 3 (the game is mine) and 4
+# (the other's) too: the two players choosing the same decide it alone; T_PROBLEM with a second byte 1 opens that agreement
+# on the game that just ended; T_CHAT (length u8 + UTF-8, 80 at most): a line of the set's chat. TOURNEY_CHAT (75), lobby to
+# game beside TOURNEY_STATE: lines "<set> <number> <name> <text>" of this player's set, and for the organizer and the mods
+# those of the sets in review. A review is never decided by the lobby any more: it waits for a mod.
+TOURNEY_CHAT = 75
+T_CHAT_KEEP = 8
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
 F_PEER_GONE, F_PAD_LOST, F_PEER_STALLED = 2, 8, 16        # (they act on the player's own set, whatever tournament it looks at)
 T_CHUNK, T_LIST, T_REPORT_WAIT, T_ERR_FOR = 1000, 8, 60.0, 8.0
@@ -564,6 +572,7 @@ class Client:
         self.chat_at = 0.0        # 3.4: when it last said something
         self.chat_sync_at = 0.0   # 3.4: when it was last sent the lines it missed
         self.chat_nonces = collections.deque(maxlen=8)
+        self.tc_sent = False      # 3.19: its last TOURNEY_CHAT had lines
         self.ts_sent = False      # 3.18: its last TOURNEY_STN had lines
         self.walk_last = None     # 3.18: (avatar, look code) of its last walker: its figure at a tournament station
         self.walk = None          # 3.6: its walker on the Ranked Room's map (x, y, look, avatar, code), None = not on it
@@ -1284,14 +1293,28 @@ class TourneyMixin:
                     return "that set is over"
                 t.stage_step(sid, e, args[3:3 + n].decode("ascii", "replace"))
             elif op == T_PROBLEM:
-                t.problem(sid, t.view[sid]["p"].index(e), args[0] if args else 3)
+                if len(args) > 1 and args[1] == 1:       # 3.19: the two players agree on the game that just ended
+                    t.agree_open(sid, t.view[sid]["p"].index(e), args[0])
+                else:
+                    t.problem(sid, t.view[sid]["p"].index(e), args[0] if args else 3)
                 self.say("tournament %d: set %d: %s reported a problem" % (t.id, sid, t.entrants[e]["name"]))
-            elif op == T_CUT:                          # 2.9: Play again / Dispute for a cut game
+            elif op == T_CUT:                          # 2.9: Play again / call a mod; 3.19: 3 the game is mine, 4 the other's
                 ch = args[0] if args else 0
-                res = t.cut_choice(sid, t.view[sid]["p"].index(e), ch)
-                self.say("tournament %d: set %d: %s chose %s for the cut game" % (t.id, sid, t.entrants[e]["name"], t.CHOICES[ch]))
-                if res == "review" and not self.t_staff_online(t, now):
-                    self.t_auto_cut(t, sid, "disputed, and no organizer or mod is online", now)
+                side = t.view[sid]["p"].index(e)
+                if ch in (3, 4):
+                    ch = 3 + (side if ch == 3 else 1 - side)
+                res = t.cut_choice(sid, side, ch)
+                self.say("tournament %d: set %d: %s chose: %s%s" % (t.id, sid, t.entrants[e]["name"], t.CHOICES[ch] if 0 <= ch < len(t.CHOICES) else "?",
+                                                                    "" if res in (None, "review") else " (the two agree: %s)" % res))
+            elif op == T_CHAT:                         # 3.19: the set's chat
+                text = chat_filter(chat_tidy(args[1:1 + (args[0] if args else 0)].decode("utf-8", "replace")))[:80]
+                if text and now - c.chat_at >= CHAT_EVERY:
+                    c.chat_at = now
+                    self.t_chat_n += 1
+                    lines = self.t_chat.setdefault((t.id, sid), [])
+                    lines.append((self.t_chat_n, t.entrants[e]["name"], text))
+                    del lines[:-T_CHAT_KEEP]
+                    self.say("tournament %d: set %d: chat: %s: %s" % (t.id, sid, t.entrants[e]["name"], text))
             elif op == T_READY:
                 chara, confirm = struct.unpack_from(">QB", args, 0)
                 t.seen_at_setup(sid, e)
@@ -1842,9 +1865,12 @@ class TourneyMixin:
         if c:
             st = c.get("stocks") or [-1, -1]
             cul = c.get("culprit")
+            rel = lambda ch: 0 if not ch else ch if ch < 3 else 3 if ch - 3 == side else 4      # (3 mine, 4 the other's)
             lines.append("cut %d %d %d %d %d %d %s" % (t.cut_left(sid) or 0, 0 if cul not in (0, 1) else 1 if cul == side else 2,
                                                        st[side] if st[side] is not None else -1, st[1 - side] if st[1 - side] is not None else -1,
-                                                       c["choice"][side] or 0, c["choice"][1 - side] or 0, c["why"]))
+                                                       rel(c["choice"][side]), rel(c["choice"][1 - side]), c["why"]))
+            was = c.get("was")
+            lines.append("cutk %d %d" % (1 if c.get("last") else 0, 0 if was not in (0, 1) else 1 if was == side else 2))      # 3.19: 1 = the game that ended (its winner: 1 me, 2 the other)
         # 2.6: "dcw <the disconnected one: 0 me / 1 the other> <seconds left>", "review <why>", "log <the set's last lines>"
         dl = t.dc_left(sid)
         if dl is not None:
@@ -1868,6 +1894,10 @@ class TourneyMixin:
         if stn or c.ts_sent:                            # (an empty one once: the last set is over)
             self.send(hdr(TOURNEY_STN) + t_bytes("\n".join(stn))[:1400], c.at)
         c.ts_sent = bool(stn)
+        ch = self.t_chat_lines(c)                       # 3.19: the set's chat
+        if ch or c.tc_sent:
+            self.send(hdr(TOURNEY_CHAT) + t_bytes("\n".join(ch))[:1400], c.at)
+        c.tc_sent = bool(ch)
         t = self.tourneys.get(c.t_focus) if self.tourneys is not None and c.t_focus else None
         if self.tourneys is not None:
             t = self.lq_ladder_match(c) or t        # (2026-12-13: t_state looks at the running ladder-kind set: its document)
@@ -1880,6 +1910,24 @@ class TourneyMixin:
             n = (len(doc) + T_CHUNK - 1) // T_CHUNK
             for i in range(n):
                 self.send(hdr(TOURNEY_DOC) + struct.pack(">IIBB", t.id, t.version, i, n) + doc[i * T_CHUNK:(i + 1) * T_CHUNK], c.at)
+
+    def t_chat_lines(self, c):
+        """3.19: "<set> <number> <name> <text>" lines for c: its own set's chat, and for the organizer and the mods the
+        chats of the sets in review (they decide seeing what the two said)"""
+        if self.tourneys is None or not self.t_chat:
+            return []
+        out = []
+        a = self.t_active(c)
+        pid = c.ladder_id.hex() if c.ladder_id is not None else None
+        for (tid, sid), lines in list(self.t_chat.items()):
+            t = self.tourneys.get(tid)
+            if t is None or sid >= len(t.view) or t.view[sid]["state"] not in ("ready", "playing"):
+                del self.t_chat[(tid, sid)]             # (the set is over: its chat too)
+                continue
+            mine = a is not None and a[0] is t and a[2] == sid
+            if mine or (t.is_staff(pid) and (t.procs.get(str(sid)) or {}).get("phase") == "review"):
+                out += ["%d %d %s %s" % (sid, n, name.replace(" ", "_")[:14], text) for n, name, text in lines[-(T_CHAT_KEEP if mine else 4):]]
+        return out[-12:]
 
     def t_playing(self, h, g, now):
         """the two games of a tournament set exchange rollback messages: that game is on (tournament.py playing)"""
@@ -2139,10 +2187,6 @@ class TourneyMixin:
                         self.t_dc(t, sid, gone.index(True), now)
                         moved = True
                         continue
-                if p.get("phase") == "review" and p.get("cut") and not t.is_ladder() and not self.t_staff_online(t, now):
-                    self.t_auto_cut(t, sid, "disputed, and no organizer or mod is online", now)      # 2.9
-                    moved = True
-                    continue
                 if t.go(sid) and key not in self.t_go_open and self.t_go(t, sid, now):              # 2.9: the watchers' wait is over
                     self.t_go_open.add(key)
                     moved = True
@@ -2519,6 +2563,7 @@ class Lobby(TourneyMixin):
         self.t_play_at = {}       # 2.6: (tournament, set, game) -> since when it is "playing" (no result at all: T_PLAY_FOR)
         self.rb_match = {}        # 3.2: RB_GROUP key -> (a fighter's MATCH as sent, build part, when): for late watchers
         self.t_go_at = {}         # 2.9: (tournament, set, game) -> since when both players are ready (the watchers' wait)
+        self.t_chat, self.t_chat_n = {}, 0      # 3.19: (tournament, set) -> [(number, name, text)] of its chat
         self.t_go_open = set()    # 2.9: those whose wait is over (their players were told "go 1")
         self.t_play_at = {}       # 3.17: (tournament, set) -> when its game was seen playing
         self.lq = {}              # (2026-11-03) the ladder queue: client -> when it began waiting (monotonic)
