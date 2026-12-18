@@ -23,6 +23,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+os.environ["SSBU_T_GO_KEEP"] = "0.5"     # (3.17: 8 s on the server; short here so a set's games follow each other; the lobby under test reads it too)
 import ssbu_lobby as L  # noqa: E402
 from test_ladder import RankedFake  # noqa: E402
 from test_ssbu_lobby import Fake, free_port, free_tcp_port  # noqa: E402
@@ -183,6 +184,9 @@ class TournamentLobbyTest(unittest.TestCase):
                 h.tx(L.RB, struct.pack(">QI", h.cookie, g.ip) + b"x")         # (the two games start the match: the lobby relays it)
                 g.tx(L.RB, struct.pack(">QI", g.cookie, h.ip) + b"x")
                 time.sleep(0.1)
+                _, v = h.view(tid)
+                self.assertEqual((v["phase"][0], v["go"]), ("playing", ["1"]))   # (3.17: "go" stays on T_GO_KEEP s: a game still searching must not read "no rival")
+                time.sleep(L.T_GO_KEEP)
                 _, v = h.view(tid)
                 self.assertEqual((v["phase"][0], v["go"]), ("playing", ["0"]))   # (a game pressing start again is not paired now)
                 seed = 0x5000 + searches                            # (every match has its own seed)

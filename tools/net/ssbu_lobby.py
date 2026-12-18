@@ -258,7 +258,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.16"
+LOBBY_VERSION = "3.17"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -442,6 +442,7 @@ T_PLAYER_OPS = (T_STAGE, T_READY, T_UNREADY, T_PROBLEM, T_CUT)
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
 F_PEER_GONE, F_PAD_LOST, F_PEER_STALLED = 2, 8, 16        # (they act on the player's own set, whatever tournament it looks at)
 T_CHUNK, T_LIST, T_REPORT_WAIT, T_ERR_FOR = 1000, 8, 60.0, 8.0
+T_GO_KEEP = float(os.environ.get("SSBU_T_GO_KEEP") or 8.0)                  # 3.17: s a set's "go" stays on after its game is seen playing (see t_state)
 T_WATCH_SEATS = 6                 # 2.7: watchers of a set player 1 waits for (seats 2..7 of the fight's group); more are fed, not waited for
 LD_UNRANKED, LD_RANKED, LD_UNKNOWN = 0, 1, 2
 LD_COPIED = 3       # (2026-11-09) the identity belongs to another PC (a copied game folder): the game makes a new one and joins again
@@ -1802,7 +1803,12 @@ class TourneyMixin:
         lines.append("ready %d %d %s %s" % (1 if mine else 0, 1 if theirs else 0, "%016x" % theirs["chara"] if reveal else "-",
                                             tournament_mod.chara_name(theirs["chara"]) if reveal else ""))
         now = time.monotonic()
-        lines.append("go %d" % (1 if self.t_go(t, sid, now) else 0))
+        # 3.17 (2026-12-18, owner vs N7 and Futabatata: game 2 of their sets never started): "playing" comes ~100 ms after the
+        # pairing (both games already send each other rollback messages) and took "go" away while the host's game was still
+        # asking: it read "no rival at the station", cancelled its search and waited for ever, the other game alone in the
+        # handshake. "go" stays on for T_GO_KEEP s after "playing": every game is past its search by then
+        keep = p["phase"] == "playing" and now - self.t_play_at.get((t.id, sid), -1e9) < T_GO_KEEP
+        lines.append("go %d" % (1 if keep or self.t_go(t, sid, now) else 0))
         ww = self.t_watch_wait(t, sid, now)              # 2.9: "spw <watchers not ready> <s left>"
         if ww[0]:
             lines.append("spw %d %d" % ww)
@@ -1852,6 +1858,7 @@ class TourneyMixin:
             t, e, sid = a
             other = t.view[sid]["p"][1 - t.view[sid]["p"].index(e)]
             if self.t_client(t, other) is g and t.playing(sid):
+                self.t_play_at[(t.id, sid)] = now
                 self.say("tournament %d: set %d: game %d on" % (t.id, sid, t.proc(sid)["game"]))
                 self.t_changed(t, now)
 
@@ -2483,6 +2490,7 @@ class Lobby(TourneyMixin):
         self.rb_match = {}        # 3.2: RB_GROUP key -> (a fighter's MATCH as sent, build part, when): for late watchers
         self.t_go_at = {}         # 2.9: (tournament, set, game) -> since when both players are ready (the watchers' wait)
         self.t_go_open = set()    # 2.9: those whose wait is over (their players were told "go 1")
+        self.t_play_at = {}       # 3.17: (tournament, set) -> when its game was seen playing
         self.lq = {}              # (2026-11-03) the ladder queue: client -> when it began waiting (monotonic)
         self.open_arenas = {}     # (2026-12-01) gid -> {"code", "members", "most", "ip", "since", "seen"}: ARENA_INFO
         self.lq_last = {}         # account id hex -> its last ladder set's result (the game shows it a few minutes)
