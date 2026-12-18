@@ -2654,7 +2654,14 @@ void net_hall_get(NetHall *o) {
 }
 /* 0 = not in a hall (or halls off); 1 = in one, no rival yet (a Smash match started now WAITS: the player sits or challenges
  * in the hall's screen meanwhile, owner 2026-11-21: "nothing outside that screen"); 2 = at a station with a rival */
+/* (2026-12-18, owner: "hay alguna manera en que no los haga salir de la sala los torneos?") a tournament set with a
+ * Tournament Room station is played WITHOUT leaving the room: the lobby keeps this game a member (the others still see
+ * it, it is back in the map after the game). g_t_stay: such a game is on, from net_tourney_start to tourney_match_over;
+ * meanwhile every flow choice here sees "no hall", exactly what it saw when the game left the room for the set (the
+ * handshake goes the tournament's way, the stage and the fighter are the set's, the results end the tournament's way) */
+static volatile LONG g_t_stay; static volatile LONG64 g_t_stay_at;
 static int hall_raw(void) {
+    if (g_t_stay) return 0;
     if (!gfx_hall() || !g_hall_in || !g_joined || ms_now() - (uint64_t)g_hall_rx > 5000) return 0;
     AcquireSRWLockShared(&g_hall_lock);
     int in = g_hall.known && g_hall.status == NET_HALL_IN, s = in ? g_hall.state : NET_HP_FREE;
@@ -3909,13 +3916,33 @@ int net_tourney_start(void) {                           /* (menu.cpp) both ready
      * Room and this game stayed a member of it: the handshake went the room's way (parked, waiting for a station: "lobby
      * joined, no other player in the room") and never searched the set's rival. A set's game is played out of the room,
      * as a tournament's. */
-    if (g_hall_in) { say("tournament: this game leaves the Ranked Room to play its set"); net_hall_op(NET_HALL_LEAVE, 0, ""); }
-    if (!match_start_now()) return 0;
+    AcquireSRWLockShared(&g_t_lock); int stn = g_t.station; ReleaseSRWLockShared(&g_t_lock);
+    int stay = g_hall_in && stn > 0;                    /* (2026-12-18) a set with a Tournament Room station: played from inside the room (g_t_stay) */
+    if (g_hall_in && !stay) { say("tournament: this game leaves the Ranked Room to play its set"); net_hall_op(NET_HALL_LEAVE, 0, ""); }
+    if (stay) { InterlockedExchange64(&g_t_stay_at, (LONG64)ms_now()); InterlockedExchange(&g_t_stay, 1); }
+    if (!match_start_now()) { InterlockedExchange(&g_t_stay, 0); return 0; }
     InterlockedExchange(&g_t_in_match, 1);
+    if (stay) say("tournament: the set is played without leaving the room (station %d)", stn);
     say("tournament: both ready: the game goes from the main menu straight to the fight");
     return 1;
 }
-int net_tourney_in_match(void) { return g_t_in_match != 0; }
+/* (2026-12-18) g_t_stay hides the room from this game's flow while its set's game is on: it must never outlive that game.
+ * A start that came to nothing (no fight, no handshake, no results pilot: the plain main menu for 15 s, 20 s or more
+ * after it was asked) is taken back here, so the room and the next start work again (menu thread: called every frame) */
+int net_tourney_in_match(void) {
+    static uint64_t idle_at;
+    if (g_t_stay && g_t_in_match) {
+        int match_start_on_main_menu(void), dm_fight_on(void); uint64_t now = ms_now();
+        int idle = now - (uint64_t)g_t_stay_at > 20000 && match_start_on_main_menu() && !dm_fight_on() && !rbn_hs_waiting() && !nnhid_pilot_on();
+        if (!idle) idle_at = 0;
+        else if (!idle_at) idle_at = now;
+        else if (now - idle_at > 15000) {
+            idle_at = 0; InterlockedExchange(&g_t_stay, 0); InterlockedExchange(&g_t_in_match, 0);
+            say("tournament: the set's game never started (the main menu for 15 s): this game is in its room again");
+        }
+    } else idle_at = 0;
+    return g_t_in_match != 0;
+}
 /* (2026-12-05, owner: "pick a set in the bracket and watch it, as in the Ranked rooms"; lobby 2.7) any player watches a set
  * being played from the Tournament screen (Bracket > the set > Y). When the set's next game starts (both its players
  * ready: "wt" go) this game goes from the main menu straight to a fight, as a tournament player's does, and its handshake
@@ -4028,6 +4055,7 @@ int net_tourney_my_set_on(char *opp, int n) {           /* (2026-12-10) this pla
 long long net_tourney_over_ms(void) { return g_t_over_at ? (long long)(ms_now() - (uint64_t)g_t_over_at) : -1; }
 static int tourney_match_over(void) {
     if (!InterlockedExchange(&g_t_in_match, 0)) return 0;
+    InterlockedExchange(&g_t_stay, 0);                  /* (2026-12-18) a member of its room again: the map is next */
     g_t_wpend_gid = 0;                                  /* (lobby 2.7) a watched game: over too */
     InterlockedExchange64(&g_t_over_at, (LONG64)ms_now());
     g_t_ready_confirm = -1;                             /* (the next game: ready again) */

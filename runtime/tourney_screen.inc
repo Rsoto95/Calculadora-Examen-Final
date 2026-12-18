@@ -308,6 +308,43 @@ static void tt_ctl_for_fighter(const char *fighter) {   /* the fighter's remembe
 }
 
 /* ---------------------------------------------------------------- the keys */
+/* (2026-12-18, owner: "para ir a torneos nunca nos salimos de esas views"; his choice: the main menu's Tournament screen
+ * is gone, one way in) the Tournament screen asked for by a player who is NOT in the rooms (its button, F3 / Capture, its
+ * set ready, a game over): this game joins the Ranked Room, goes to the Tournament Room and the screen opens there, a
+ * panel over the map. In the rooms' list view: the map first. tt_open: 1 = on its way (or open). A game that cannot use
+ * the rooms (offline, an old program, no map art, 8 s without getting in): the screen as before, nobody is locked out. */
+static ULONGLONG g_tt_room_want; static char g_tt_room_why[64];
+int ver_rr_blocked(void);                               /* menu.cpp: this game program is too old for the Ranked Room */
+static void tt_open(const char *why) {
+    if (net_hall_member()) {
+        if (g_hm_view != 1 && hm_ready()) hm_set_view(1, "the Tournament panel");
+        if (g_hall_open) hall_screen_show(0, "the Tournament panel");
+        if (hm_ready()) g_hall_stay = 1;
+        tourney_screen_show(1, why); return;
+    }
+    if (g_tt_room_want) return;
+    if (net_online() <= 0 || ver_rr_blocked() || !hm_ready() || !hm_troom_ready()) { tourney_screen_show(1, why); return; }
+    if (!gfx_hall()) gfx_set_hall(1);
+    net_hall_op(NET_HALL_MAKE, 0, "");
+    g_tt_room_want = GetTickCount64(); snprintf(g_tt_room_why, sizeof g_tt_room_why, "%s", why);
+    printf("menu: tournament: asked for outside the rooms (%s): joining the Ranked Room, then the Tournament Room%c", why, 10); fflush(stdout);
+}
+static void tt_room_arrive(int fight) {                /* (every frame) */
+    if (!g_tt_room_want) return;
+    if (fight || g_t_open) { g_tt_room_want = 0; return; }
+    if (net_hall_member() && hm_ready()) {
+        g_tt_room_want = 0;
+        NetTourney tn; net_tourney_peek(&tn);
+        if (hm_troom_go("the Tournament screen: its room")) {
+            if (tn.known && tn.set >= 0 && hm_tflow() && hm_go_station("the Tournament screen")) return;      /* (a set to play: the map walks this player to its station, the panel opens there) */
+            hall_screen_show(0, "the Tournament panel"); g_hall_stay = 1; g_tt_from_map = 1;
+        }
+        tourney_screen_show(1, g_tt_room_why);
+    } else if (GetTickCount64() - g_tt_room_want > 8000) {
+        g_tt_room_want = 0; printf("menu: tournament: not in the rooms after 8 s: the screen over the main menu%c", 10); fflush(stdout);
+        tourney_screen_show(1, g_tt_room_why);
+    }
+}
 static void tourney_screen_tick(uint64_t b, uint64_t down) {
     {   /* (2026-12-16, owner) F1 opens OVER the Tournament screen (it stays open behind F1): nothing of the pad reaches it,
          * and after F1 closes not until every button is up */
@@ -327,9 +364,10 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
     int fight = rbg_score_slot() >= 0 || (dm_fight_on() && nnro_fighter_modules() > 0);
     int asked = InterlockedExchange(&g_tt_req, 0) > 0, ask_now = InterlockedExchange(&g_t_open_ask, 0) != 0, toggle = 0;
     for (LONG k = InterlockedExchange(&g_tt_toggle, 0); k > 0; k--) toggle ^= 1;
-    if (asked && !g_open) { if (g_hall_open) hall_screen_show(0, "the Tournament button"); tourney_screen_show(1, "the Tournament button"); down = 0; }
-    if (ask_now && !g_open && !g_hall_open && !fight) { tourney_screen_show(1, "the start was cancelled"); down = 0; }
-    if (toggle) { if (g_t_open) tourney_screen_show(0, "asked"); else if (!g_open && !g_hall_open && !fight) { tourney_screen_show(1, "asked"); down = 0; } }
+    tt_room_arrive(fight);
+    if (asked && !g_open) { if (g_hall_open) hall_screen_show(0, "the Tournament button"); tt_open("the Tournament button"); down = 0; }
+    if (ask_now && !g_open && !g_hall_open && !fight) { tt_open("the start was cancelled"); down = 0; }
+    if (toggle) { if (g_t_open) tourney_screen_show(0, "asked"); else if (!g_open && !g_hall_open && !fight) { tt_open("asked"); down = 0; } }
     {   static int was_match;                           /* (a game just ended: the screen once the main menu is back) */
         int im = net_tourney_in_match();
         if (was_match && !im) g_tt_after_game = 1;
@@ -344,10 +382,10 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             g_tt_after_game = 0; g_tt_watch_room = 0;
             hs_toast("YOUR SET IS OVER: the BRACKET TV here shows what comes next", IM_COL32(255, 196, 60, 255));
         }
-        else if (g_tt_after_game && (tt_in(&t) || t.w_tid)) { g_tt_after_game = 0; g_tt_watch_room = 0; tourney_screen_show(1, "a tournament game is over: back on the main menu"); }
+        else if (g_tt_after_game && (tt_in(&t) || t.w_tid)) { g_tt_after_game = 0; g_tt_watch_room = 0; tt_open("a tournament game is over: back on the main menu"); }
         else if (t.set >= 0 && (t.set != g_tt_seen_set || t.game != g_tt_seen_game)) {
             if (hm_tflow() && g_hm_tsit != hm_tflow() && hm_go_station("the main menu")) {}      /* (2026-12-14) the Tournament Room: walk to the set's station and sit (once; then as before) */
-            else tourney_screen_show(1, "this player's set (or its next game) is ready");
+            else tt_open("this player's set (or its next game) is ready");
         }
     }
     {   /* (test) SSBU_TOURNEY_TEST=<fighter>: this game plays its tournament by itself: signs up to the first one, strikes
@@ -822,7 +860,62 @@ static void tt_fighter_card(ImDrawList *dl, ImFont *f, ImFont *F, int idx, ImVec
     dl->AddText(f, fs * 0.8f, ImVec2(a.x + k * 1.2f, n0.y + (b.y - n0.y) * 0.5f), ready ? IM_COL32(96, 220, 120, 255) : IM_COL32(180, 185, 210, 255), label);
 }
 static void draw_tourney_screen_(void);
+/* (2026-12-18, owner: "porque no hacemos las views de torneo ... en el UI de los avatars ... nunca nos salimos de esas
+ * views") a player in the rooms, on the map: the whole Tournament screen (my set, bracket, players, organizer: every
+ * tab, nothing left out) is a PANEL over the live map, not a screen of its own. It is drawn as ever, at the size of
+ * the whole window, and what it drew is then shrunk into the panel's place (its vertices and its clip rectangles);
+ * the mouse is given to it in its own coordinates meanwhile. The map stays behind, bright, the player at its left
+ * (hall_map.inc moves the camera: g_tt_panel_on). Not in the rooms, or in their list view: the screen as before. */
+static int g_tt_panel;                                  /* draw_tourney_screen_ is drawing the panel now (no veil of its own) */
+static int tt_panel_on(void) {
+    return g_t_open && g_hall_stay && net_hall_member() && g_hm_view == 1 && hm_ready() && rbg_score_slot() < 0 && !rpl_play_active() && match_start_on_main_menu();
+}
+static void tt_panel_place(float W, float H, ImVec2 *o, float *k) { *k = 0.80f; o->x = W - W * *k - W * 0.012f; o->y = (H - H * *k) * 0.5f; }
+static void draw_tourney_panel(void) {
+    ImGuiIO &io = ImGui::GetIO();
+    ImDrawList *dl = g_open ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+    ImVec2 o; float k; tt_panel_place(W, H, &o, &k);
+    const ImVec2 p0 = o, p1(o.x + W * k, o.y + H * k);
+    /* the panel's frame, under what the screen draws: the window of LimeZu's "Modern User Interface" pack (hall_ui.rgba,
+     * tools/hall_map/bake.py ui_pieces: 28 x 29 px, drawn in 9 parts with corners of 9 px) around a dark inside; a game
+     * without the file: a plain frame */
+    int uw = 0, uh = 0, ut = hall_art(ART_OURS, "hall_ui", &uw, &uh);
+    if (ut && uw >= 32 && uh >= 32) {
+        const float px = floorf(H / 270.0f) < 2 ? 2.0f : floorf(H / 270.0f), c = 9 * px, in = 4 * px;      /* (a pixel of the art; the frame's corner; how far the frame is over the panel's edge) */
+        const float xs[4] = {p0.x - c + in, p0.x + in, p1.x - in, p1.x + c - in}, ys[4] = {p0.y - c + in, p0.y + in, p1.y - in, p1.y + c - in};
+        const float us[4] = {0, 9.0f / uw, 19.0f / uw, 28.0f / uw}, vs[4] = {0, 9.0f / uh, 20.0f / uh, 29.0f / uh};
+        dl->AddRectFilled(ImVec2(xs[0] + px * 2, ys[0] + px * 4), ImVec2(xs[3] + px * 2, ys[3] + px * 3), IM_COL32(0, 0, 0, 90), c);      /* (its shadow) */
+        dl->AddRectFilled(ImVec2(xs[0] + px * 3, ys[0] + px * 3), ImVec2(xs[3] - px * 3, ys[3] - px * 3), IM_COL32(18, 16, 34, 248));
+        for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) if (!(i == 1 && j == 1))
+            dl->AddImage((ImTextureID)(intptr_t)ut, ImVec2(xs[i], ys[j]), ImVec2(xs[i + 1], ys[j + 1]), ImVec2(us[i], vs[j]), ImVec2(us[i + 1], vs[j + 1]));
+    } else {
+        const float b = H * 0.006f;
+        dl->AddRectFilled(ImVec2(p0.x - b * 2, p0.y - b * 2 + b), ImVec2(p1.x + b * 2, p1.y + b * 2 + b), IM_COL32(0, 0, 0, 110));      /* (its shadow) */
+        dl->AddRectFilled(ImVec2(p0.x - b * 2, p0.y - b * 2), ImVec2(p1.x + b * 2, p1.y + b * 2), IM_COL32(24, 20, 44, 255));
+        dl->AddRectFilled(ImVec2(p0.x - b, p0.y - b), ImVec2(p1.x + b, p1.y + b), IM_COL32(222, 214, 240, 255));
+        dl->AddRectFilled(p0, p1, IM_COL32(18, 16, 34, 246)); }
+    dl->PushClipRect(ImVec2(-1, -1), ImVec2(W + 1, H + 1), false);      /* (a draw command of its own: only what follows is moved) */
+    const int c0 = dl->CmdBuffer.Size - 1, v0 = dl->VtxBuffer.Size;
+    const ImVec2 mp = io.MousePos;
+    io.MousePos = ImVec2((mp.x - o.x) / k, (mp.y - o.y) / k);
+    g_tt_panel = 1; draw_tourney_screen_(); g_tt_panel = 0;
+    io.MousePos = mp;
+    const int c1 = dl->CmdBuffer.Size, v1 = dl->VtxBuffer.Size;
+    dl->PopClipRect();
+    for (int i = v0; i < v1; i++) { ImDrawVert &v = dl->VtxBuffer[i]; v.pos.x = o.x + v.pos.x * k; v.pos.y = o.y + v.pos.y * k; }
+    for (int i = c0 < 0 ? 0 : c0; i < c1 && i < dl->CmdBuffer.Size; i++) {
+        ImVec4 &r = dl->CmdBuffer[i].ClipRect;
+        r.x = o.x + r.x * k; r.y = o.y + r.y * k; r.z = o.x + r.z * k; r.w = o.y + r.w * k;
+        if (r.x < p0.x) r.x = p0.x; if (r.y < p0.y) r.y = p0.y; if (r.z > p1.x) r.z = p1.x; if (r.w > p1.y) r.w = p1.y;
+    }
+}
 static void draw_tourney_screen(void) {
+    if (!g_t_open) return;
+    if (tt_panel_on()) {
+        if (g_open) { MouseOff m; mouse_off(&m); draw_tourney_panel(); mouse_back(&m); } else draw_tourney_panel();
+        return;
+    }
     if (!(g_open && g_t_open)) { draw_tourney_screen_(); return; }
     MouseOff m; mouse_off(&m); draw_tourney_screen_(); mouse_back(&m);      /* (2026-12-16) under F1: without the mouse */
 }
@@ -836,7 +929,7 @@ static void draw_tourney_screen_(void) {
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(165, 170, 195, 255), gold = IM_COL32(255, 196, 60, 255), green = IM_COL32(96, 220, 120, 255),
                 amber = IM_COL32(255, 205, 60, 255), red = IM_COL32(240, 80, 80, 255), blue = IM_COL32(80, 160, 255, 255);
     char tx[256], cut[200];
-    hs_background(dl, W, H);
+    if (!g_tt_panel) hs_background(dl, W, H);          /* (the panel over the map: no veil, the map stays bright around it) */
     int org = t.focus && tt_is_org(&t), tabs = org || (t.focus && t.nflags) ? 4 : 3;      /* (lobby 2.9: a mod sees the tab while a set waits for it) */
     int mm_coins = 0; const int money = tt_money(&t, &mm_coins);      /* (2026-12-13) a moneymatch: its own screen */
     if (money) tabs = 1;

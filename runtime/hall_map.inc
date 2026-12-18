@@ -59,6 +59,7 @@ static double g_hm_zoom_t = -100;                       /* when it last changed 
  * choice: "la sala detras, oscurecida") g_hall_bg: draw_hall_map is drawing the room as the backdrop of the Tournament /
  * Replays / Shop screen (menu.cpp draw_hall_backdrop): a picture only, no click and no wheel reaches it */
 static int g_hall_bg;
+static int tt_panel_on(void);                           /* tourney_screen.inc: the Tournament screen is a panel over this map now */
 static int hm_clicked(void) { return !g_hall_bg && ImGui::IsMouseClicked(0); }
 static void hm_zoom_step(int d, const char *why) {
     int z = g_hm_zoom + d; if (z < 0) z = 0; if (z > 6) z = 6;
@@ -1143,6 +1144,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     }
     /* the camera: on this player, inside the map */
     float camx = meX * z - vw * 0.5f, camy = (meY - 12) * z - vh * 0.5f;
+    if (g_hall_bg && tt_panel_on()) camx = meX * z - vw * 0.095f;      /* (2026-12-18) the Tournament panel covers the right of the map: this player at the left of it, in sight */
     if (mw <= vw) camx = (mw - vw) * 0.5f; else { if (camx < 0) camx = 0; if (camx > mw - vw) camx = mw - vw; }
     if (mh <= vh) camy = (mh - vh) * 0.5f; else { if (camy < 0) camy = 0; if (camy > mh - vh) camy = mh - vh; }
     camx = floorf(camx); camy = floorf(camy);
@@ -1605,7 +1607,7 @@ static void hm_draw_intro(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H
     };
     float y = p0.y + H * 0.12f, s = H * 0.026f;
     for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) { hs_text(dl, f, s, ImVec2(p0.x + W * 0.045f, y), IM_COL32(235, 238, 248, 255), lines[i]); y += s * 1.5f; }
-    dl->AddText(f, H * 0.018f, ImVec2(p0.x + W * 0.045f, p1.y - H * 0.105f), IM_COL32(150, 160, 200, 230), "Pixel art: \"Modern Interiors\" and \"Character Generator\" by LimeZu (limezu.itch.io)");
+    dl->AddText(f, H * 0.018f, ImVec2(p0.x + W * 0.045f, p1.y - H * 0.105f), IM_COL32(150, 160, 200, 230), "Pixel art: \"Modern Interiors\", \"Modern User Interface\" and \"Character Generator\" by LimeZu (limezu.itch.io)");
     float bx = p0.x + W * 0.045f; hs_button(dl, f, H * 0.026f, &bx, p1.y - H * 0.05f, "A", "Got it");
 }
 /* the mirror: a big turning preview on the left, the rows on the right (up / down a row, left / right its value) */
