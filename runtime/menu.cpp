@@ -3565,6 +3565,13 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         if (g_hs_col == 0) hs_station_a(&h, g_hs_row[0] + 1, can);
         else if (g_hs_row[1] < h.nmembers) hs_member_a(&h, &h.members[g_hs_row[1]], can);
     }
+    {   /* (2026-12-17, TEST ONLY) SSBU_HALL_TEST_REPLAYS=<s>: s seconds in the room, the Replays screen opens as Y does */
+        static const char *tr = getenv("SSBU_HALL_TEST_REPLAYS"); static ULONGLONG t0; static int done;
+        if (tr && *tr && !done && h.state == NET_HP_FREE && match_start_on_main_menu()) {
+            if (!t0) t0 = GetTickCount64();
+            else if (GetTickCount64() - t0 > (ULONGLONG)(atof(tr) * 1000.0)) { done = 1; hall_screen_show(0, "the Replays screen"); rs_show(1, "test"); return; }
+        }
+    }
     if ((down & BIT(B_Y)) && h.state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "Y in the Ranked Room"); return; }      /* (2026-12-05, owner: a Replays button in the Ranked Room) */
     if ((down & BIT(B_Y)) && h.state == NET_HP_QUEUED) g_hs_ask_unqueue = h.sp_station ? h.sp_station : 1;      /* (asked first) */
     else if ((down & BIT(B_Y)) && h.state != NET_HP_FREE) { net_hall_op(NET_HALL_STAND, 0, ""); printf("menu: hall screen: stood up\n"); fflush(stdout); }
