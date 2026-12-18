@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -77,6 +78,10 @@ class ClubTest(unittest.TestCase):
         self.assertEqual(sh.streamer_lines(self.a), ["cap 1"])                   # (case and spaces do not matter)
 
     def test_link_limits_and_code(self):
+        with mock.patch.object(S, "INV_DAILY", 3), mock.patch.object(S, "INV_OPEN_MAX", 5):      # (the rule, with small numbers)
+            self.link_limits_and_code()
+
+    def link_limits_and_code(self):
         self.assertIsNotNone(self.shop.invite_issue(self.a, SECRET)[1])          # (not a member yet)
         self.member(self.a)
         self.assertIn("no estan activas", self.shop.invite_issue(self.a, None)[1])

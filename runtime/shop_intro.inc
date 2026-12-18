@@ -101,7 +101,7 @@ static const GdPage k_gd_inv[] = {
       "También en F1 > Online > Invite a friend.",
       "A crea tu enlace y se copia solo (o el botón COPIAR ENLACE): pégalo en WhatsApp por privado.",
       "Ahí mismo ves a tus invitados: esperando, ya entró, ya cobraron.",
-      "", "Puedes tener 3 enlaces sin usar y crear 1 por día.", NULL},
+      "", "Puedes tener hasta 20 enlaces sin usar.", NULL},
      "Shop > Y (or F1 > Online): A makes a link and copies it. Send it privately.", 2},
 };
 static const GdPage *gd_pages(int g, int *n) {
