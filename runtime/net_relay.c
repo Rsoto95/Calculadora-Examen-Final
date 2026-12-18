@@ -2556,7 +2556,10 @@ void net_hall_parked(uint64_t chara, int by_pilot) {
 
 static int tourney_match_over(void);
 void net_hall_match_over(void) {                        /* a rollback match ended: in a hall the game goes back to waiting by itself */
-    if (!hall_raw() && tourney_match_over()) return;    /* (2026-12-05) a tournament game: back to the main menu (its Tournament screen) */
+    /* (2026-12-05) a tournament game: back to the main menu (its Tournament screen). (2026-12-18, Kaine: "it says watching
+     * but does not let me") whatever the room says: a set watched from inside the rooms left this game "in a tournament
+     * game" for ever (the room's way below ended it), and every later watch was refused in silence */
+    if (tourney_match_over()) return;
     {   int rbn_spectating(void); int r = hall_raw();
         AcquireSRWLockShared(&g_hall_lock); int queued = g_hall.state == NET_HP_QUEUED; ReleaseSRWLockShared(&g_hall_lock);
         if (rbn_spectating() && r == 2) {                /* (2026-12-04, owner: froze after the 2nd match) watched from the line, and seated at the station meanwhile:
@@ -3715,6 +3718,7 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
         menu_popup("TOURNAMENT: YOUR TURN", m);
     }
     if (!now.w_go) g_t_watched_gid = 0;                 /* (lobby 2.7) the watched game's start is over: its next start may be watched */
+    if (!now.w_go && !now.w_on) g_t_entered_gid = 0;    /* (2026-12-18) that game is over for the lobby: a game cut and played again has the same group */
     if (now.w_tid && (old.w_tid != now.w_tid || old.w_set != now.w_set)) {      /* (lobby 2.7) watching a set now: the steps */
         say("tournament: watching set %d of tournament %d (%s; seat %d)", now.w_set, now.w_tid, now.w_names, now.w_seat);
         if (now.w_on && net_tourney_late_on()) snprintf(m, sizeof m, "You are watching %s.\nTheir game %d is already on: your game joins it now and plays it fast\nuntil it reaches them (a few seconds behind, as in the Ranked Room).\nTo stop: hold B, or Tournament > Bracket > the set > Y.", now.w_names, now.w_game);
@@ -3915,7 +3919,25 @@ int net_tourney_start(void) {                           /* (menu.cpp) both ready
     say("tournament: both ready: the game goes from the main menu straight to the fight");
     return 1;
 }
-int net_tourney_in_match(void) { return g_t_in_match != 0; }
+/* (2026-12-18) "in a tournament game" must never outlive that game: a start that came to nothing, or an end nobody told
+ * (the plain main menu for 15 s, 20 s or more after it was asked: no fight, no handshake, no results pilot), is taken
+ * back here, so the next game can be played or watched (menu thread: the Tournament screen's frame calls it) */
+static volatile LONG64 g_t_in_at;
+int net_tourney_in_match(void) {
+    static uint64_t idle_at;
+    if (g_t_in_match) {
+        int match_start_on_main_menu(void), dm_fight_on(void); uint64_t now = ms_now();
+        if (!g_t_in_at) InterlockedExchange64(&g_t_in_at, (LONG64)now);
+        int idle = now - (uint64_t)g_t_in_at > 20000 && match_start_on_main_menu() && !dm_fight_on() && !rbn_hs_waiting() && !nnhid_pilot_on();
+        if (!idle) idle_at = 0;
+        else if (!idle_at) idle_at = now;
+        else if (now - idle_at > 15000) {
+            idle_at = 0; g_t_wpend_gid = 0; InterlockedExchange(&g_t_in_match, 0);
+            say("tournament: the game this one was in is over or never started (the main menu for 15 s): free again");
+        }
+    } else { idle_at = 0; if (g_t_in_at) InterlockedExchange64(&g_t_in_at, 0); }
+    return g_t_in_match != 0;
+}
 /* (2026-12-05, owner: "pick a set in the bracket and watch it, as in the Ranked rooms"; lobby 2.7) any player watches a set
  * being played from the Tournament screen (Bracket > the set > Y). When the set's next game starts (both its players
  * ready: "wt" go) this game goes from the main menu straight to a fight, as a tournament player's does, and its handshake
@@ -3926,6 +3948,7 @@ void net_tourney_watch(int tid, int set) {
     uint8_t a[4] = {20, 0, 0, (uint8_t)g_t_wready}; s16(a + 1, (uint16_t)(set < 0 ? 0xFFFF : set));
     if (set < 0) { AcquireSRWLockExclusive(&g_t_lock); tid = g_t.w_tid ? g_t.w_tid : tid; g_t.w_go = g_t.w_on = 0; ReleaseSRWLockExclusive(&g_t_lock); InterlockedExchange(&g_t_watch_stop, 1); }      /* (2026-12-10: go / on cleared here, so the main menu does not take this game back to the set's game before the lobby answers) */
     say("tournament: %s", set < 0 ? "stop watching" : "watch a set");
+    if (set >= 0) g_t_entered_gid = g_t_watched_gid = 0;    /* (2026-12-18) asked again by the player: the game on now may be tried again */
     t_request(tid, a, sizeof a);
 }
 /* (2026-12-06, lobby 2.9, owner: "the others have to wait 1 min for the spectators") the watched set's players wait (up
@@ -3947,10 +3970,19 @@ int net_tourney_watch_start(void) {
     int ok = g_joined && g_t.known && g_t.w_tid && (g_t.w_go || late) && g_t.w_gid && g_t.set < 0;
     uint32_t gid = g_t.w_gid; int seat = g_t.w_seat, game = g_t.w_game; char names[80]; snprintf(names, sizeof names, "%s", g_t.w_names);
     ReleaseSRWLockShared(&g_t_lock);
-    if (!ok || g_t_in_match || gid == g_t_watched_gid || gid == g_t_entered_gid || rbn_hs_waiting() || nnhid_pilot_on()) return 0;
+    {   /* (2026-12-18) why this game does not go to the watched game: said once per game and reason */
+        const char *why = !ok ? NULL : g_t_in_match ? "this game is still in a tournament game" : gid == g_t_watched_gid || gid == g_t_entered_gid ? "this game was gone to already (Y again tries it once more)"
+                        : rbn_hs_waiting() ? "a handshake is waiting" : nnhid_pilot_on() ? "the results are being passed" : NULL;
+        static uint32_t said_gid; static const char *said_why;
+        if (why && (said_gid != gid || said_why != why)) { said_gid = gid; said_why = why; say("tournament: the watched game %d of %s (group %08x) is not gone to: %s", game, names, gid, why); }
+        if (!ok || why) return 0;
+    }
     g_t_wpend_gid = gid; g_t_wpend_seat = seat;
     g_t_late_gid = late ? gid : 0;
-    if (!match_start_now()) { g_t_wpend_gid = 0; g_t_late_gid = 0; return 0; }
+    if (!match_start_now()) {
+        static uint32_t said2; if (said2 != gid) { said2 = gid; say("tournament: the watched game %d of %s (group %08x) is not gone to: the main menu cannot start a fight now", game, names, gid); }
+        g_t_wpend_gid = 0; g_t_late_gid = 0; return 0;
+    }
     g_t_watched_gid = g_t_entered_gid = gid;
     InterlockedExchange(&g_t_in_match, 1);
     if (late) say("tournament: game %d of %s is on already: this game goes from the main menu to join it in progress (group %08x, seat %d; it plays fast until it reaches the players)", game, names, gid, seat);

@@ -350,6 +350,18 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
             else tourney_screen_show(1, "this player's set (or its next game) is ready");
         }
     }
+    {   /* (test, 2026-12-18) SSBU_TOURNEY_TEST_WATCH=1: this game watches the first set being played, by itself */
+        static const char *tw = getenv("SSBU_TOURNEY_TEST_WATCH"); static ULONGLONG wlast;
+        ULONGLONG now = GetTickCount64();
+        if (tw && tw[0] == '1' && t.known && now - wlast > 4000 && !fight && !net_tourney_in_match()) {
+            wlast = now;
+            if (!t.focus && t.n) { net_tourney_look(t.list[0].id); printf("tourney test: watcher: looking at %d%c", t.list[0].id, 10); }
+            else if (t.focus && !t.w_tid && !t.pending) {
+                for (int i = 0; i < t.nsets; i++) if (!strcmp(t.sets[i].state, "ready") || !strcmp(t.sets[i].state, "playing")) { net_tourney_watch(t.focus, t.sets[i].id); printf("tourney test: watcher: watching set %d%c", t.sets[i].id, 10); break; }
+            }
+            fflush(stdout);
+        }
+    }
     {   /* (test) SSBU_TOURNEY_TEST=<fighter>: this game plays its tournament by itself: signs up to the first one, strikes
          * / bans / picks the first stage left, readies with that fighter (the two-game test of the whole plumbing) */
         static const char *tst = getenv("SSBU_TOURNEY_TEST"); static ULONGLONG last;
