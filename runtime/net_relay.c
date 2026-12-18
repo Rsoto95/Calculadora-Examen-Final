@@ -3475,6 +3475,7 @@ static void arena_state(const uint8_t *p, int n) {      /* (client thread) an AR
 #define strtok_s strtok_r                              /* (Linux / Mac: the same, by another name) */
 #endif
 #define T_TOURNEY_STATE 30
+#define T_TOURNEY_STN 74                                 /* (lobby 3.18) the "ts" lines: who plays at each station of the Tournament Room */
 #define T_TOURNEY_DOC 31
 #define TD_CHUNKS 64
 #define TD_CHUNK 1000
@@ -3548,6 +3549,24 @@ static void t_rest(const char *line, int skip, char *out, int n) {   /* the text
     const char *p = line;
     for (int k = 0; k < skip && p; k++) { p = strchr(p, ' '); if (p) p++; }
     snprintf(out, (size_t)n, "%s", p ? p : "");
+}
+/* (2026-12-18, lobby 3.18, owner: "todos se deberian de ver ahi y quienes estan jugando") a TOURNEY_STN body: lines
+ * "ts <station> <tid> <set> <phase> <a> <b> <av1> <look1> <av2> <look2> <A>|<B>", the whole list each time (kept in g_t
+ * between the states: tourney_state does not touch it) */
+static void tourney_stations(const uint8_t *p, int n) {
+    static char text[1600]; int len = n < (int)sizeof text - 1 ? (n < 0 ? 0 : n) : (int)sizeof text - 1;
+    memcpy(text, p, (size_t)len); text[len] = 0;
+    AcquireSRWLockExclusive(&g_t_lock);
+    NetTourney *a = &g_t; a->nts = 0; char *ctx = NULL;
+    for (char *line = strtok_s(text, "\n", &ctx); line; line = strtok_s(NULL, "\n", &ctx)) {
+        if (strncmp(line, "ts ", 3) || a->nts >= (int)(sizeof a->ts / sizeof a->ts[0])) continue;
+        const char *rest = line + 3; int k = a->nts; unsigned l1 = 0, l2 = 0;
+        if (sscanf(rest, "%d %d %d %7s %d %d %d %x %d %x", &a->ts[k].station, &a->ts[k].tid, &a->ts[k].set, a->ts[k].phase, &a->ts[k].a, &a->ts[k].b,
+                   &a->ts[k].av[0], &l1, &a->ts[k].av[1], &l2) != 10 || a->ts[k].station <= 0) continue;
+        a->ts[k].look[0] = l1; a->ts[k].look[1] = l2;
+        t_rest(rest, 10, a->ts[k].names, sizeof a->ts[k].names); a->nts++;
+    }
+    ReleaseSRWLockExclusive(&g_t_lock);
 }
 static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOURNEY_STATE body */
     if (n < 2) return;
@@ -4686,6 +4705,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_TOURNEY_STATE:
             if (g_joined) tourney_state(buf + 4, n - 4);
+            break;
+        case T_TOURNEY_STN:
+            if (g_joined) tourney_stations(buf + 4, n - 4);
             break;
         case T_TOURNEY_DOC:
             if (g_joined) tourney_doc(buf + 4, n - 4);

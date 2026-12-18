@@ -406,10 +406,26 @@ static const NetTourneySet *hm_tset_at(int n) {        /* the set the lobby put 
     for (int k = 0; k < t->nsets && k < NET_T_SETS; k++) if (t->sets[k].station == n && (!strcmp(t->sets[k].state, "ready") || !strcmp(t->sets[k].state, "playing") || t->sets[k].live)) return &t->sets[k];
     return NULL;
 }
+/* (2026-12-18, lobby 3.18, owner: "todos se deberian de ver ahi y quienes estan jugando") the set at station n as the lobby
+ * tells everyone in the room ("ts"): who plays whom, the score, the step; NULL: none (or an older lobby) */
+static const auto *hm_ts_at(int n) {
+    const NetTourney *t = hm_tour();
+    for (int k = 0; k < t->nts; k++) if (t->ts[k].station == n) return &t->ts[k];
+    return (decltype(&t->ts[0]))NULL;
+}
+static const char *hm_ts_step(const char *ph) {
+    return !strcmp(ph, "playing") ? "PLAYING" : !strcmp(ph, "strike") || !strcmp(ph, "ban") || !strcmp(ph, "pick") ? "BANNING STAGES"
+         : !strcmp(ph, "chars") ? "PICKING FIGHTERS" : !strcmp(ph, "go") ? "STARTING" : !strcmp(ph, "cut") || !strcmp(ph, "review") ? "PAUSED" : "GETTING READY";
+}
+static void hm_ts_vs(const char *names, char *out, size_t sz) {      /* "A|B" -> "A vs B" */
+    const char *bar = strchr(names, '|');
+    if (bar) snprintf(out, sz, "%.*s vs %s", (int)(bar - names), names, bar + 1); else snprintf(out, sz, "%s", names);
+}
 static void hm_tstation_label(int n, char *out, size_t sz) {
     int mine = hm_tflow();
     if (mine == n) { snprintf(out, sz, g_hm_tsit == n ? "Your set: the stage bans" : "Sit here: YOUR SET (station %d)", n); return; }
     const NetTourneySet *s = hm_tset_at(n);
+    if (const auto *x = hm_ts_at(n)) { char vs[80]; hm_ts_vs(x->names, vs, sizeof vs); snprintf(out, sz, "Station %d: %s (%d-%d) - watch this set", n, vs, x->a, x->b); return; }
     if (s && s->live) { snprintf(out, sz, "Station %d: watch this set", n); return; }
     snprintf(out, sz, s ? "Station %d: a set about to start" : "Station %d: free", n);
 }
@@ -567,6 +583,13 @@ static void hm_tseat_a(int n) {                         /* A at a Tournament Roo
         net_tourney_watch(t->focus, s->id);
         hs_toast(s->live ? "Watching this set: your game joins it now, then every game of it by itself" : "Watching this set: your game goes to each of its games by itself", IM_COL32(110, 200, 255, 255));
         printf("menu: hall map: watch tournament set %d at station %d\n", s->id, n); fflush(stdout);
+        return;
+    }
+    if (const auto *x = hm_ts_at(n)) {                  /* (2026-12-18) known from the room's list: no bracket read needed */
+        if (t->set >= 0) { hs_toast("You have a set to play: watch the others after it", IM_COL32(255, 200, 90, 255)); return; }
+        net_tourney_watch(x->tid, x->set);
+        hs_toast(!strcmp(x->phase, "playing") ? "Watching this set: your game joins it now, then every game of it by itself" : "Watching this set: your game goes to each of its games by itself", IM_COL32(110, 200, 255, 255));
+        printf("menu: hall map: watch tournament set %d (tournament %d) at station %d\n", x->set, x->tid, n); fflush(stdout);
         return;
     }
     hs_toast("A free station: when your set is ready the lobby gives you one", IM_COL32(200, 210, 240, 255));
@@ -1094,6 +1117,30 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         if (m->ip == h.me) { meX = e.x; meY = e.y; }
         if (nents < NET_HALL_MEMBERS) ents[nents++] = e;
     }
+    /* (2026-12-18, owner: "se desaparecen cuando entran a la sala de torneos y estan baneando o estan jugando") a set's two
+     * players at their station's seats, from the lobby's "ts" list: a game in a fight (or with the Tournament screen open
+     * and not seated) is no member here and sends no walker. Not where somebody already sits (the player itself, seated) */
+    if (room == 1) {
+        const NetTourney *tt = hm_tour();
+        for (int k = 0; k < tt->nts; k++) {
+            int n = tt->ts[k].station; if (n < 1 || n > HM_STATIONS || !g_hm.st[n].on) continue;
+            for (int side = 0; side < 2; side++) {
+                float sx = (float)(side ? g_hm.st[n].s2x : g_hm.st[n].s1x), sy = (float)(side ? g_hm.st[n].s2y : g_hm.st[n].s1y); int taken = 0;
+                for (int j = 0; j < nents; j++) if (fabsf(ents[j].x - sx) < 8 && fabsf(ents[j].y - sy) < 8) taken = 1;
+                {   /* (this player is in the room itself, walking or seated elsewhere: no second figure of it; the list's names are cut to 14) */
+                    const char *bar = strchr(tt->ts[k].names, '|'); char nm[16];
+                    if (side == 0) snprintf(nm, sizeof nm, "%.*s", bar ? (int)(bar - tt->ts[k].names > 14 ? 14 : bar - tt->ts[k].names) : 14, tt->ts[k].names);
+                    else snprintf(nm, sizeof nm, "%.14s", bar ? bar + 1 : "");
+                    for (int j = 0; j < nents && nm[0]; j++) { const NetHallMember *m = hm_member(&h, ents[j].ip); if (m && !strncmp(m->name, nm, 14) && strlen(nm) == (strlen(m->name) > 14 ? 14 : strlen(m->name))) taken = 1; }
+                }
+                if (taken || nents >= NET_HALL_MEMBERS) continue;
+                HmEnt e; memset(&e, 0, sizeof e); e.x = sx; e.y = sy; e.sit = 1; e.dir = 1;
+                e.av = tt->ts[k].av[side] == 255 ? 0 : (tt->ts[k].av[side] & 31); e.code = tt->ts[k].look[side]; e.rdy = !strcmp(tt->ts[k].phase, "go");
+                if (g_hmr[0].chars > 0) e.av = ((e.av % g_hmr[0].chars) + g_hmr[0].chars) % g_hmr[0].chars;
+                ents[nents++] = e;
+            }
+        }
+    }
     /* the camera: on this player, inside the map */
     float camx = meX * z - vw * 0.5f, camy = (meY - 12) * z - vh * 0.5f;
     if (mw <= vw) camx = (mw - vw) * 0.5f; else { if (camx < 0) camx = 0; if (camx > mw - vw) camx = mw - vw; }
@@ -1111,7 +1158,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         ImU32 c; int live = 0, mine = 0;
         const NetHallStation *st = room == 0 ? hall_slot(&h, n) : NULL;
         if (room == 0) { c = !st ? IM_COL32(70, 72, 100, 230) : st->playing ? IM_COL32(220, 50, 60, 240) : st->p2 ? IM_COL32(230, 150, 30, 240) : IM_COL32(50, 130, 230, 240); live = st && st->playing; mine = st && (st->p1 == h.me || st->p2 == h.me); }
-        else { const NetTourneySet *ts = hm_tset_at(n); live = ts && ts->live; mine = my_t == n; c = mine ? IM_COL32(230, 160, 20, 250) : live ? IM_COL32(220, 50, 60, 240) : ts ? IM_COL32(230, 150, 30, 240) : IM_COL32(70, 72, 100, 230); }
+        else { const NetTourneySet *ts = hm_tset_at(n); const auto *tx = hm_ts_at(n); live = (ts && ts->live) || (tx && !strcmp(tx->phase, "playing")); mine = my_t == n; c = mine ? IM_COL32(230, 160, 20, 250) : live ? IM_COL32(220, 50, 60, 240) : (ts || tx) ? IM_COL32(230, 150, 30, 240) : IM_COL32(70, 72, 100, 230); }
         char t[16]; snprintf(t, sizeof t, "%d", n);
         ImVec2 p = S((float)g_hm.st[n].tvx, (float)g_hm.st[n].tvy - 15);
         float s = 5.0f * z, w = hs_w(F, s, t) + s * 0.9f;
@@ -1133,6 +1180,19 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
                 dl->AddRectFilled(ImVec2(p.x - yw * 0.5f, yy - ss * 0.65f), ImVec2(p.x + yw * 0.5f, yy + ss * 0.65f), IM_COL32(255, 196, 60, 245), ss * 0.65f);
                 dl->AddText(F, ss, ImVec2(p.x - hs_w(F, ss, ys) * 0.5f, yy - ss * 0.55f), IM_COL32(40, 20, 0, 255), ys);
                 dl->AddTriangleFilled(ImVec2(p.x - ss * 0.4f, yy + ss * 0.65f), ImVec2(p.x + ss * 0.4f, yy + ss * 0.65f), ImVec2(p.x, yy + ss * 1.1f), IM_COL32(255, 196, 60, 245));
+            }
+            if (const auto *tx = hm_ts_at(n)) {         /* (2026-12-18) who plays whom, the set's score, what they are doing */
+                char vs[80], l1[112]; hm_ts_vs(tx->names, vs, sizeof vs); snprintf(l1, sizeof l1, "%s   %d - %d", vs, tx->a, tx->b);
+                const char *l2 = hm_ts_step(tx->phase); const int playing = !strcmp(tx->phase, "playing");
+                float ls = 3.0f * z; if (ls < H * 0.014f) ls = H * 0.014f;
+                char fit[112]; hs_fit(fit, sizeof fit, F, ls, 92 * z, l1);
+                float w1 = hs_w(F, ls, fit) + ls, w2 = hs_w(F, ls * 0.85f, l2) + ls * 1.6f, by = p.y + s * 0.62f + ls * 0.9f;
+                dl->AddRectFilled(ImVec2(p.x - w1 * 0.5f, by - ls * 0.62f), ImVec2(p.x + w1 * 0.5f, by + ls * 0.62f), IM_COL32(14, 16, 30, 225), ls * 0.4f);
+                dl->AddText(F, ls, ImVec2(p.x - hs_w(F, ls, fit) * 0.5f, by - ls * 0.52f), white, fit);
+                float by2 = by + ls * 1.3f;
+                dl->AddRectFilled(ImVec2(p.x - w2 * 0.5f, by2 - ls * 0.55f), ImVec2(p.x + w2 * 0.5f, by2 + ls * 0.55f), playing ? IM_COL32(60, 10, 16, 230) : IM_COL32(40, 32, 8, 230), ls * 0.55f);
+                if (playing) dl->AddCircleFilled(ImVec2(p.x - w2 * 0.5f + ls * 0.55f, by2), ls * 0.2f, hs_alpha(IM_COL32(255, 60, 70, 255), 0.5f + 0.5f * hs_pulse(2)), 10);
+                dl->AddText(F, ls * 0.85f, ImVec2(p.x - w2 * 0.5f + ls * 1.0f, by2 - ls * 0.45f), playing ? IM_COL32(255, 220, 225, 255) : IM_COL32(255, 226, 150, 255), l2);
             }
             continue;
         }

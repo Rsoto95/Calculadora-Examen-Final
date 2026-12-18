@@ -252,6 +252,10 @@ typedef struct {
      * there), its score, "A|B" */
     char tv_sid[16], tv_name[33];
     int onst_tid, onst_set, onst_station, onst_a, onst_b; char onst_names[80];
+    /* (2026-12-18, lobby 3.18) "ts": every set at a station of the Tournament Room, for everyone in it: who plays whom, the
+     * set's score, the step of its next game (strike / ban / pick / chars / go / playing / cut / review; "-" none yet) and the
+     * two players' figures (avatar 255: never seen on the map). The fighters' games are no members of the room meanwhile */
+    int nts; struct { int station, tid, set, a, b, av[2]; uint32_t look[2]; char phase[8], names[80]; } ts[16];
     int can_stage;                                 /* ("stg 1") this player may choose the set on the stage of the tournament looked at */
 } NetTourney;
 void net_tourney_get(NetTourney *out);           /* never blocks; while the Tournament screen asks, the lobby is asked every second. (big: keep it static) */

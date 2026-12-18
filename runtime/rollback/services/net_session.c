@@ -686,14 +686,35 @@ hs_loop:
             if (pc >= 0 && pc != mine->colour[0] && !g_hs_have_prop) { ((RbhMatch *)mine)->colour[0] = (uint8_t)pc; printf("[rbnet] handshake %ld: this player's colour is the one chosen in the screen (%d)\n", (long)round, pc + 1); fflush(stdout); }
             if (hc && hc != mine->chara[0] && !g_hs_have_prop) { ((RbhMatch *)mine)->chara[0] = hc; printf("[rbnet] handshake %ld: hall: this player's fighter is the one chosen in the hall's screen (ui_chara %016llx)\n", (long)round, (unsigned long long)hc); fflush(stdout); } }
         if (hall && phase == 0 && net_hall_watch(&watch_gid, &watch_seat, &watch_nq, &watch_go) && watch_seat >= 2 && watch_go && watch_gid != g_hall_watched) { spec_now = 1; break; }      /* (2.2) in line: the station's match starts: watch it */
+        /* (2026-12-18, tournament 10: Danteh and ShawnFox, set 51: both games in the fight's wait, "Pick your fighter and press
+         * +" as a text only, neither knew the Tournament screen was one button away and both closed the game) a set's game
+         * that waits here for 3 s shows the Tournament screen by itself, once per wait: the players get ready again there */
+        {   static uint64_t tq_wait_at; static int tq_shown;
+            if (!(ar_wait && g_hs_tq)) { tq_wait_at = 0; tq_shown = 0; }
+            else if (!tq_wait_at) tq_wait_at = now;
+            else if (!tq_shown && now - tq_wait_at > 3000) {
+                void menu_tourney_open_now(void); tq_shown = 1; menu_tourney_open_now();
+                printf("[rbnet] handshake %ld: tournament: no start after 3 s of waiting: the Tournament screen opens by itself\n", (long)round); fflush(stdout);
+            } }
         if (ar_wait) {                                  /* (room) waiting for the turn */
             if (!net_arena_queued()) { snprintf(g_hs_why, sizeof g_hs_why, "you are not in the room's queue any more"); break; }
             if (net_arena_turn()) { ar_wait = 0; t0 = now; net_match_find_rb(); printf("[rbnet] handshake %ld: the room's turn came: asking the lobby for the opponent of the turn\n", (long)round); fflush(stdout); }
         }
+        /* (2026-12-18, tournament 10: N7, Futabatata, Chino: game 2 of their sets never started) a tournament set: the lobby
+         * took "go" away ~100 ms after it paired the two games (the set was "playing" for it) while this game still asked:
+         * it cancelled its search and waited for ever, the other game alone in the handshake. Now a set's search is not
+         * cancelled once the lobby has paired it, and only after 1.5 s in a row without the turn (a Ranked Room station: at
+         * once, as before) */
+        static uint64_t noturn_at;
         if (hall && phase == 0 && !ar_wait && !net_arena_turn()) {      /* (2026-11-22) the rival stood up, or the rematch is not said yet: wait again */
-            net_match_get(&mm); if (mm.kind == 2 && (mm.state == MM_ASKING || mm.state == MM_SEARCHING || mm.state == MM_MATCHED)) net_match_cancel();
-            ar_wait = 1; printf("[rbnet] handshake %ld: hall: no rival at the station (or no rematch yet): waiting again\n", (long)round); fflush(stdout);
-        }
+            net_match_get(&mm);
+            if (!noturn_at) noturn_at = now;
+            if (g_hs_tq && ((mm.kind == 2 && mm.state == MM_MATCHED) || now - noturn_at < 1500)) { }
+            else {
+                if (mm.kind == 2 && (mm.state == MM_ASKING || mm.state == MM_SEARCHING || mm.state == MM_MATCHED)) net_match_cancel();
+                ar_wait = 1; noturn_at = 0; printf("[rbnet] handshake %ld: hall: no rival at the station (or no rematch yet): waiting again\n", (long)round); fflush(stdout);
+            }
+        } else noturn_at = 0;
         if (hall && phase == 0 && !ar_wait && (double)(now - t0) > limit) { t0 = now; net_match_find_rb(); printf("[rbnet] handshake %ld: hall: the rival's game is not searching yet: asking the lobby again\n", (long)round); fflush(stdout); }
         if (hall && phase == 1 && g_hs_have_peer && !g_hs_have_prop && (double)(now - t0) <= 310000.0) { }      /* (2026-12-04) a hall: both fighters are here; player 1 waits for its line (above, 5 min at most): no 2-min limit */
         else if (!ar_wait && (double)(now - t0) > limit) { snprintf(g_hs_why, sizeof g_hs_why, phase ? "no answer from the other player after %.0f s" : "no opponent found in %.0f s", limit / 1000.0); break; }
