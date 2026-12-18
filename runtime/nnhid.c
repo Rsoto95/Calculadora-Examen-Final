@@ -263,7 +263,7 @@ static int seq_key(int vk) {
  * from save to save): hand up and left, A (a stage on the stage select, a fighter on the character select; the hall's
  * match takes the fighter of the hall's screen anyway), A, A, +. While it runs the real pads and keyboard do not reach the
  * game. It ends when the game is parked, when a fight begins, when the player is in no hall any more, or after 75 s. */
-int rbn_hs_waiting(void), gfx_hall(void), net_hall_member(void), dm_fight_on(void);
+int rbn_hs_waiting(void), gfx_hall(void), net_hall_member(void), net_hall_asked(void), dm_fight_on(void);
 void menu_popup(const char *title, const char *text);
 enum { PL_OFF = 0, PL_RESULTS, PL_MAIN1, PL_MAIN2, PL_RULES, PL_SETTLE, PL_STAGE, PL_UP, PL_LEFT, PL_PICK, PL_A1, PL_PLUS, PL_WAIT };
 static volatile LONG g_pilot_req, g_pilot_state;
@@ -301,7 +301,7 @@ static void pilot_tick(void) {                           /* once per poll of pla
     if (rbn_hs_waiting()) { pilot_end("the game waits for the hall's match", 0); return; }
     {   long long net_tourney_over_ms(void);          /* (2026-12-05) a tournament game's results (the set's last one too): the pilot runs outside a hall */
         long long tov = net_tourney_over_ms();
-        if ((!gfx_hall() || !net_hall_member()) && !(g_pilot_state == PL_RESULTS && tov >= 0 && tov < 90000)) { pilot_end("in no hall any more", 0); return; } }
+        if ((!gfx_hall() || !net_hall_asked()) && !(g_pilot_state == PL_RESULTS && tov >= 0 && tov < 90000)) { pilot_end("in no hall any more", 0); return; } }
     if (GetTickCount64() - g_pilot_t0 > 75000) { pilot_end("time limit", 1); return; }
     LONG d = g_frame_draws_seen;
     int st = g_pilot_state, n = ++g_pilot_n, gap = d <= 60;

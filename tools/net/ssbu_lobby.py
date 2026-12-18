@@ -258,7 +258,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.15"
+LOBBY_VERSION = "3.16"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -572,6 +572,7 @@ class Client:
         self.hall_chara = 0       # 2.8: its fighter in the hall (CRC-32 of "ui_chara_<name>", HALL op 1's argument; 0 none)
         self.hall_back = True     # 2.3: its game is back in the hall after its last match (HALL op 14); the station's next match waits for it
         self.hall_back_at = 0.0
+        self.hall_late = False    # 3.16: away because it watched its line's match from late (3.2): its next room op brings it back
         self.hall_to_at = 0.0
         self.t_seq = None         # 1.7: the last TOURNEY op done (its seq), its outcome, the tournament it looks at
         self.t_err = ""
@@ -2688,6 +2689,7 @@ class Lobby(TourneyMixin):
             if joined and getattr(c, "hall", None) is not None:   # 2.3: a line's spectator came (the hall screens show it)
                 ln = c.hall.line_of(c) if key else None
                 if ln is not None and ln.playing and ln.gid == key and c not in ln.watchers and c.hall_back:
+                    c.hall_late = True                            # 3.16: (see on_hall)
                     c.hall_back, c.hall_back_at = False, now      # 3.2: in line to play, it watches the match on from late: its next match waits for it (HALL_BACK_FOR)
                 self.hall_changed(c.hall, now)
             if key:
@@ -4608,6 +4610,15 @@ class Lobby(TourneyMixin):
         if o is not None and (o is c or o.hall is not h):
             o = None
         changed = False
+        if c.hall_late and not c.hall_back and op in (H_SIT, H_STAND, H_READY, H_QUEUE, H_UNQUEUE):
+            # 3.16 (2026-12-17, owner vs SUKO: both pressed +, nothing started on three stations): a line's late watcher whose
+            # game never said H_BACK (its results pilot ended early) kept every station it went to waiting HALL_BACK_FOR s.
+            # Sitting, standing or pressing + is done in the room's screen: its game is back.
+            c.hall_back, c.hall_late, changed = True, False, True
+            st_ = h.station_of(c) or h.line_of(c)
+            self.say("hall %s: %s taken as back (it acts in the room)" % (h.code, c.name))
+            if st_ is not None and self.hall_gate(st_):
+                self.hall_try_pair(st_, now)
         if op == H_STAY and (arg or 0) != c.hall_chara:  # 2.8: its fighter (shown on its station to everyone)
             c.hall_chara, changed = arg or 0, True
             h.roster_dirty = True                       # 3.7: and beside its name on the map (HALL_ROSTER's FC block)
@@ -4716,7 +4727,7 @@ class Lobby(TourneyMixin):
             for x in st.players:                    # (2.1: the next match is asked for again, by + or the rematch word)
                 x.hall_ready = False
             for x in list(st.players) + [q for q in st.queue if q.rb_group == st.gid]:      # 2.3: away (in the match) until their game says it is back
-                x.hall_back, x.hall_back_at = False, now
+                x.hall_back, x.hall_back_at, x.hall_late = False, now, False
             self.say("hall %s: station %d: %s and %s are playing" % (h.code, st.n, st.players[0].name, st.players[1].name))
             self.hall_changed(h, now)
 

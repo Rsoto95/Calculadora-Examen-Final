@@ -468,6 +468,44 @@ def run_many(lob):
     time.sleep(0.2)
 
 
+def run_late_back(lob):
+    """3.16 (2026-12-17, owner vs SUKO): in line from late, watching the match on, and its game never says H_BACK: sitting /
+    pressing + in the room brings it back (the station does not wait HALL_BACK_FOR s for it)"""
+    X, C = b"ssbu-recomp-ldn1-13.0.5", b"public"
+    h, i, j = (P(lob, n, X, T.mods(), C) for n in ("Hana", "Ivo", "Jose"))
+    for x in (h, i, j):
+        x.join()
+    code = h.ask(L.H_MAKE)["code"]
+    for x in (i, j):
+        x.ask(L.H_STAY, 0, code)
+    h.ask(L.H_SIT, 1)
+    i.ask(L.H_SIT, 1)
+    play(h, i, 1990)
+    s = j.ask(L.H_QUEUE, 1)
+    gid = s["sp"][0]
+    j.tx(L.RB_GROUP, struct.pack(">QQ", j.cookie, gid) + b"\x50hello")      # (its late view joins the match's group)
+    time.sleep(0.3)
+    st1 = h.ask()["st"][1]
+    check("late back: the late watcher in line is away", st1[1][0] & 4, st1)
+    h.result(7301, i.ip, 0, 2, 0)
+    i.result(7301, h.ip, 1, 2, 0)
+    time.sleep(0.3)
+    h.match(0, 1990), i.match(0, 1991)
+    h.ask(L.H_BACK)
+    i.ask(L.H_BACK)
+    s = h.ask(L.H_READY)
+    check("late back: Hana stays, Jose sits", s["stations"][1][1:3] == (h.ip, j.ip), s["stations"])
+    h.match(2, 2001)
+    time.sleep(0.4)
+    check("late back: Jose's game never said it is back: not paired yet", h.state()[1] != L.MS_MATCHED)
+    j.ask(L.H_READY)                                # (pressed in the room's screen: its game is back)
+    j.match(2, 2002)
+    check("late back: Jose pressed +: taken as back, the two are paired", h.until(L.MS_MATCHED)[4] == j.ip)
+    for x in (h, i, j):
+        x.tx(L.LEAVE, struct.pack(">Q", x.cookie))
+    time.sleep(0.2)
+
+
 def run_late(lob):
     """3.2: a game that joins a match's group late gets the MATCH its player 1 sent at the start (kept by the lobby)"""
     X, C = b"ssbu-recomp-ldn1-13.0.5", b"public"
@@ -751,7 +789,7 @@ def main():
     tmp = tempfile.mkdtemp()
     with open(os.path.join(tmp, "chat_muted.json"), "w", encoding="utf-8") as f:
         f.write('["malo"]')                          # (no ladder here: the lobby keeps the file in its folder)
-    for t in (run_arc, run_walk, run_chat, run, run_line, run_watch, run_many, run_late):
+    for t in (run_arc, run_walk, run_chat, run, run_line, run_watch, run_many, run_late, run_late_back):
         proc, lines, lob = lobby_up(tmp if t is run_chat else None)
         try:
             t(lob)

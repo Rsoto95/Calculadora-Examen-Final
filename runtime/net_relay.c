@@ -2661,6 +2661,10 @@ static int hall_raw(void) {
     ReleaseSRWLockShared(&g_hall_lock);
     return !in ? 0 : s == NET_HP_MATCHED || s == NET_HP_PLAYING ? 2 : 1;
 }
+/* (2026-12-17, Suko: its room state went stale for a moment while its late view caught up, the results pilot ended "in no
+ * hall any more" and NET_HALL_BACK never went: the station waited 180 s for it) this game asked to be in a room and is still
+ * joined to the lobby, whatever the age of the last HALL_STATE */
+int net_hall_asked(void) { return gfx_hall() && g_hall_in && g_joined; }
 static int hall_seat(void) { int r = hall_raw(); return r == 2 && !hall_word() ? 1 : r; }      /* (2026-11-22) after a match: the rematch only once this player said so */
 static NetHallList g_hall_list;                         /* (g_hall_lock) the lobby's last HALL_LIST */
 static volatile LONG64 g_hall_list_rx;
@@ -2691,7 +2695,7 @@ void net_hall_op(int op, uint32_t arg, const char *code) {
             char m[300]; snprintf(m, sizeof m, "Your tournament match against %s is ready: play it first (the Tournament screen).\nYou can play here again while you wait for your next rival.", opp);
             menu_popup("Tournament", m); say("hall: not now: this player's tournament set is ready"); return;
         } }
-    if (op == NET_HALL_BACK && !hall_raw()) return;    /* (2026-12-05) a tournament game's results pilot: not in a hall, nothing to tell it */
+    if (op == NET_HALL_BACK && !net_hall_asked()) return;    /* (2026-12-05) a tournament game's results pilot: not in a hall, nothing to tell it */
     if (op == NET_HALL_ENTER || op == NET_HALL_MAKE) {
         AcquireSRWLockExclusive(&g_hall_lock);
         memset(g_hall_want, 0, sizeof g_hall_want);
