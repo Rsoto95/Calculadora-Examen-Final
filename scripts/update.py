@@ -84,6 +84,42 @@ def http(url, accept=None, timeout=60):
         return r.read()
 
 
+def http_big(url, tries=3):
+    """(2026-12-17, a friend's window stayed at "Downloading ..." with nothing else: the 27 MB ZIP comes at under 1 MB/s
+    through the server's public way, slower when many update at once) a big download in pieces, with a line of progress
+    every 3 s; no byte for 60 s, or a cut connection, starts it again (tries times)"""
+    import time
+    last = None
+    for k in range(tries):
+        try:
+            with acceso.urlopen(url, headers=dict(UA), timeout=60) as r:
+                total = int(r.headers.get('Content-Length') or 0)
+                parts, got, t0, t_say = [], 0, time.time(), time.time()
+                while True:
+                    b = r.read(256 * 1024)
+                    if not b:
+                        break
+                    parts.append(b)
+                    got += len(b)
+                    now = time.time()
+                    if now - t_say >= 3:
+                        t_say = now
+                        mb, rate = got / 1048576.0, got / 1048576.0 / max(now - t0, 0.1)
+                        say('   %.1f MB' % mb + (' of %.1f MB (%d%%)' % (total / 1048576.0, got * 100 // total) if total else '')
+                            + ', %.1f MB/s' % rate + (' (slow: many may be updating at once; it goes on)' if rate < 0.2 else ''))
+                if total and got != total:
+                    raise OSError('the download was cut at %d of %d bytes' % (got, total))
+                say('   downloaded: %.1f MB in %d s' % (got / 1048576.0, time.time() - t0))
+                return b''.join(parts)
+        except urllib.error.HTTPError:
+            raise                                   # (the server refused: trying again does not help)
+        except (urllib.error.URLError, OSError) as e:
+            last = e
+            if k + 1 < tries:
+                say('   the download stopped (%s): starting it again (%d of %d)...' % (e, k + 2, tries))
+    raise last
+
+
 def api_json(url):
     return json.loads(http(url, 'application/json').decode('utf-8'))
 
@@ -368,7 +404,7 @@ def update_zip(a):
         url = api_url(repo, 'archive/%s.zip' % (ref if sha else urllib.request.quote(branch, safe='')))
         say('Downloading ' + url)
         try:
-            data = http(url, timeout=300)
+            data = http_big(url)
         except (urllib.error.URLError, OSError) as e:
             die('download failed (%s); nothing was changed.' % e)
         with open(zp, 'wb') as f:
