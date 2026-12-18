@@ -3178,6 +3178,10 @@ static void hall_test(uint64_t t) {
     static int init, step, readied; static const char *e, *sit, *re, *rd; static uint64_t at, unready, looked, matched;
     if (!init) { init = 1; e = getenv("SSBU_HALL_TEST"); sit = getenv("SSBU_HALL_TEST_SIT"); re = getenv("SSBU_HALL_TEST_REMATCH"); rd = getenv("SSBU_HALL_TEST_READY"); }
     if (!e || !e[0] || !gfx_hall()) return;
+    {   int match_start_on_main_menu(void);          /* (2026-12-17, test) SSBU_HALL_TEST_MENU=1: not before the game is on its main menu */
+        static int wait = -1; if (wait < 0) wait = getenv("SSBU_HALL_TEST_MENU") != NULL;
+        if (wait && step == 0) { if (!match_start_on_main_menu()) { at = 0; return; } if (!at) at = t; if (t - at < 3000) return; }
+    }
     AcquireSRWLockShared(&g_hall_lock); int in = g_hall.known && g_hall.status == NET_HALL_IN, st = g_hall.state; ReleaseSRWLockShared(&g_hall_lock);
     if (step == 0 && !strcmp(e, "list")) {           /* (the list first: the first open hall) */
         NetHallList l; net_hall_list(&l);

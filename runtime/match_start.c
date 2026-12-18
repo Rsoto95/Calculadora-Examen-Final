@@ -199,7 +199,7 @@ static int idle_title(Ctx *c) {
     /* (test only, 2026-12-18) SSBU_TOURNEY_TEST: a game that plays its tournament by itself has nobody to press A at the
      * title: the title's demo fight, asked for after its idle time, is the main menu instead */
     int test_title = 0;
-    {   static int tt = -1; if (tt < 0) { const char *t = getenv("SSBU_TOURNEY_TEST"); tt = t && *t; }
+    {   static int tt = -1; if (tt < 0) { const char *t = getenv("SSBU_TOURNEY_TEST"); tt = (t && *t) || getenv("SSBU_HALL_TEST_MENU") != NULL; }      /* (SSBU_HALL_TEST_MENU: the room tests too) */
         test_title = tt && !strcmp(to, "HowToPlayScene") && !strcmp(g_last_scene, "TitleScene"); }
     if (!test_title && ((strcmp(to, "TitleScene") && strcmp(to, "HowToPlayScene")) || strcmp(g_last_scene, "MainMenuScene"))) return 0;
     unsigned long long nnhid_idle_ms(void); unsigned long long idle = nnhid_idle_ms();

@@ -59,7 +59,7 @@ static double g_hm_zoom_t = -100;                       /* when it last changed 
  * choice: "la sala detras, oscurecida") g_hall_bg: draw_hall_map is drawing the room as the backdrop of the Tournament /
  * Replays / Shop screen (menu.cpp draw_hall_backdrop): a picture only, no click and no wheel reaches it */
 static int g_hall_bg;
-static int tt_panel_on(void);                           /* tourney_screen.inc: the Tournament screen is a panel over this map now */
+static int room_panel_any(void);                        /* tourney_screen.inc: the Tournament or the Replays / Shop screen is a panel over this map now */
 static int hm_clicked(void) { return !g_hall_bg && ImGui::IsMouseClicked(0); }
 static void hm_zoom_step(int d, const char *why) {
     int z = g_hm_zoom + d; if (z < 0) z = 0; if (z > 6) z = 6;
@@ -869,7 +869,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         else if (!strcmp(nm, "colidesk")) cl_open(1, nm);
         else if (!strncmp(nm, "soon", 4)) hs_toast("Coming soon: more places for Smash Town", IM_COL32(200, 210, 240, 255));
         else if (!strcmp(nm, "replays")) {
-            if (h->state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "the map's replays"); }
+            if (h->state == NET_HP_FREE) rs_open(0, "the map's replays");
             else hs_toast("Leave your station or line first (B), then the replays", IM_COL32(255, 200, 90, 255));
         }
         else if (!strcmp(nm, "ranking")) lr_open("the map's RANKING");
@@ -1147,7 +1147,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     }
     /* the camera: on this player, inside the map */
     float camx = meX * z - vw * 0.5f, camy = (meY - 12) * z - vh * 0.5f;
-    if (g_hall_bg && tt_panel_on()) camx = meX * z - vw * 0.095f;      /* (2026-12-18) the Tournament panel covers the right of the map: this player at the left of it, in sight */
+    if (g_hall_bg && room_panel_any()) camx = meX * z - vw * 0.095f;      /* (2026-12-18) the Tournament panel covers the right of the map: this player at the left of it, in sight */
     if (mw <= vw) camx = (mw - vw) * 0.5f; else { if (camx < 0) camx = 0; if (camx > mw - vw) camx = mw - vw; }
     if (mh <= vh) camy = (mh - vh) * 0.5f; else { if (camy < 0) camy = 0; if (camy > mh - vh) camy = mh - vh; }
     camx = floorf(camx); camy = floorf(camy);

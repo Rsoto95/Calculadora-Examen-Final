@@ -122,6 +122,7 @@ static volatile LONG g_rs_open;                         /* (2026-12-05) the Repl
 extern "C" int rpl_play_paused(void);                   /* (replay.c) a replay paused: the redraw thread keeps the bar (its keys) alive */
 extern "C" int rpl_play_active(void);                   /* (replay.c) 2: a replay plays */
 static void rs_show(int on, const char *why);
+static void rs_open(int tab, const char *why);          /* (2026-12-18) replay_screen.inc: the Replays / Shop / Locker screen, a panel over the room's map (tab 0 / 1 / 2) */
 static int guide_on(void);
 static int daily_on(void);                               /* (2026-12-14) daily.inc: the daily's chip or celebration is up */                               /* (2026-12-10) shop_intro.inc: a guide is up */
 extern "C" void menu_guide_open(int g);
@@ -3567,7 +3568,14 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         if (g_hs_col == 0) hs_station_a(&h, g_hs_row[0] + 1, can);
         else if (g_hs_row[1] < h.nmembers) hs_member_a(&h, &h.members[g_hs_row[1]], can);
     }
-    if ((down & BIT(B_Y)) && h.state == NET_HP_FREE) { hall_screen_show(0, "the Replays screen"); rs_show(1, "Y in the Ranked Room"); return; }      /* (2026-12-05, owner: a Replays button in the Ranked Room) */
+    {   /* (2026-12-17, TEST ONLY) SSBU_HALL_TEST_REPLAYS=<s>: s seconds in the room, the Replays screen opens as Y does */
+        static const char *tr = getenv("SSBU_HALL_TEST_REPLAYS"); static ULONGLONG t0; static int done;
+        if (tr && *tr && !done && h.state == NET_HP_FREE && match_start_on_main_menu()) {
+            if (!t0) t0 = GetTickCount64();
+            else if (GetTickCount64() - t0 > (ULONGLONG)(atof(tr) * 1000.0)) { done = 1; rs_open(atof(tr) < 0 ? 0 : getenv("SSBU_HALL_TEST_TAB") ? atoi(getenv("SSBU_HALL_TEST_TAB")) : 0, "test"); return; }
+        }
+    }
+    if ((down & BIT(B_Y)) && h.state == NET_HP_FREE) { rs_open(0, "Y in the Ranked Room"); return; }      /* (2026-12-05, owner: a Replays button in the Ranked Room) */
     if ((down & BIT(B_Y)) && h.state == NET_HP_QUEUED) g_hs_ask_unqueue = h.sp_station ? h.sp_station : 1;      /* (asked first) */
     else if ((down & BIT(B_Y)) && h.state != NET_HP_FREE) { net_hall_op(NET_HALL_STAND, 0, ""); printf("menu: hall screen: stood up\n"); fflush(stdout); }
     if (down & BIT(B_R)) hall_stage_list();              /* the stage list, at the stage chosen now */
@@ -3902,12 +3910,22 @@ static void hs_background(ImDrawList *dl, float W, float H) {
  * and were drawn, see-through, over the game's main menu. A player in the rooms (g_hall_stay) has the room behind them
  * instead: its map as a picture (no key, no click: g_hall_bg), under those screens' own dark veil; the list view (no
  * map) gets a plain dark screen. Never while a fight, a replay or the game off its main menu is what there is to see. */
-static void draw_hall_backdrop(void) {
-    if (!(g_t_open || g_rs_open) || !g_hall_stay || !net_hall_member()) return;
-    if (rbg_score_slot() >= 0 || rpl_play_active() || !match_start_on_main_menu()) return;
-    if (osk_active()) return;                             /* (2026-12-18, owner: "la tecla V no pasa nada": the keyboard for a new tournament's name was open UNDER the map) */
+static int hall_behind(void) {                          /* the room is what there is behind the Tournament / Replays / Shop screen */
+    if (g_hall_open || !(g_t_open || g_rs_open) || !g_hall_stay || !net_hall_member()) return 0;
+    if (rbg_score_slot() >= 0 || rpl_play_active() || !match_start_on_main_menu()) return 0;
     NetHall h; net_hall_get(&h);
-    if (!(h.known && h.status == NET_HALL_IN)) return;
+    return h.known && h.status == NET_HALL_IN;
+}
+static void draw_hall_backdrop(void) {
+    static int kept;
+    if (!hall_behind()) { kept = 0; return; }
+    NetHall h; net_hall_get(&h);
+    /* (2026-12-17, owner: "cuando abris el menu de torneo la musica de la ranked room se va o cualquier otro menu como
+       el de las replays y demas eso no deberia pasar") the room's song is fed by the room's screen every frame
+       (jk_frame); behind these screens nobody fed it: it stopped and the game's own menu music came back. Fed here too */
+    jk_frame(&h);
+    if (!kept) { kept = 1; printf("menu: hall: music kept behind the %s screen%c", g_t_open ? "Tournament" : "Replays / Shop", 10); fflush(stdout); }
+    if (osk_active()) return;                             /* (2026-12-18: any on-screen keyboard is drawn UNDER the map: it shows alone) */
     ImGuiIO &io = ImGui::GetIO();
     ImDrawList *dl = g_open ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();      /* (F1 over the Tournament / Replays screen: they are drawn behind its window, and so is this) */
     ImFont *f = g_font_game ? g_font_game : ImGui::GetFont(), *F = g_font_game_big ? g_font_game_big : f;
@@ -5872,6 +5890,21 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
     /* (2026-12-08, owner) the keyboard steers the Ranked Room, Tournament and Replays screens too (its own keys); not the
      * settings menu (F1), which reads the keyboard itself, nor the on-screen keyboard */
     uint64_t kb = !g_open && !osk_active() && !g_ct_on ? nnhid_menu_kb_buttons() : 0;
+    {   /* (2026-12-18, TEST ONLY) SSBU_MENU_SCRIPT="<second>[+<length>]:<button number> ...": buttons for these screens by
+         * the clock (B_A = 0, B_B = 1, B_X = 2, B_Y = 3, B_L = 6, B_R = 7 ...), from the game's start. SSBU_SCRIPT's keys
+         * reach the GAME, never these screens */
+        static const char *ms = getenv("SSBU_MENU_SCRIPT"); static ULONGLONG t0;
+        if (ms && *ms) {
+            if (!t0) t0 = GetTickCount64();
+            double t = (double)(GetTickCount64() - t0) / 1000.0;
+            for (const char *q = ms; *q; ) {
+                double at = 0, len = 0.15; int bit = 0, used = 0;
+                if (sscanf(q, " %lf+%lf:%d%n", &at, &len, &bit, &used) < 3 && (len = 0.15, sscanf(q, " %lf:%d%n", &at, &bit, &used) < 2)) break;
+                if (t >= at && t < at + len && bit >= 0 && bit < 32) kb |= BIT(bit);
+                q += used;
+            }
+        }
+    }
     uint64_t b = nnhid_menu_buttons() | kb, down = b & ~g_pad_prev;
     if (down & 0xffff) g_menu_kb = (down & kb & 0xffff) != 0;
     {   static int osk_was; int osk_now = osk_active();      /* (2026-12-08) the Enter that sent a chat message was not "+ ready" */

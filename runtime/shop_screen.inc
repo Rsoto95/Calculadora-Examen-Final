@@ -226,7 +226,7 @@ static void draw_shop_screen(void) {
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), amber = IM_COL32(255, 205, 60, 255), gold = IM_COL32(255, 191, 64, 255),
                 green = IM_COL32(110, 230, 140, 255), panel = IM_COL32(30, 28, 62, 235), edge = IM_COL32(110, 96, 200, 255), sel_fill = IM_COL32(120, 70, 215, 255);
-    hs_background(dl, W, H);
+    if (!g_tt_panel) hs_background(dl, W, H);          /* (2026-12-18: a panel over the room's map) */
     {   char ttl[64]; snprintf(ttl, sizeof ttl, "%s", g_ss_tab == SS_LOCKER ? "LOCKER" : g_ss_fig[0] ? ss_fighter_name(g_ss_fig) : "SHOP");
         float z = H * 0.07f; while (z > H * 0.035f && hs_w(f, z, ttl) > W * 0.36f) z *= 0.92f;      /* (a long fighter name: smaller) */
         hs_text_outline(dl, f, z, ImVec2(W * 0.035f, H * 0.04f + (H * 0.07f - z) * 0.5f), white, IM_COL32(110, 0, 10, 255), ttl); }

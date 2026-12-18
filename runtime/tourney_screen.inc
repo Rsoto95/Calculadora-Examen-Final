@@ -974,11 +974,17 @@ static void tt_draw_chat(ImDrawList *dl, ImFont *f, ImFont *F, const NetTourney 
  * the mouse is given to it in its own coordinates meanwhile. The map stays behind, bright, the player at its left
  * (hall_map.inc moves the camera: g_tt_panel_on). Not in the rooms, or in their list view: the screen as before. */
 static int g_tt_panel;                                  /* draw_tourney_screen_ is drawing the panel now (no veil of its own) */
-static int tt_panel_on(void) {
-    return g_t_open && g_hall_stay && net_hall_member() && g_hm_view == 1 && hm_ready() && rbg_score_slot() < 0 && !rpl_play_active() && match_start_on_main_menu();
+/* (2026-12-18, owner: "todo quede dentro de la hall asi como los torneos ... las replays y la tienda todavia abren
+ * aparte") the same panel for every screen opened from the rooms: room_panel_on (a screen may be one now),
+ * room_panel_draw (its frame, the screen drawn whole and shrunk into it). The Replays / Shop / Locker screen too */
+static int room_panel_on(void) {
+    return g_hall_stay && net_hall_member() && g_hm_view == 1 && hm_ready() && rbg_score_slot() < 0 && !rpl_play_active() && match_start_on_main_menu();
 }
+static int tt_panel_on(void) { return g_t_open && room_panel_on(); }
+static int room_panel_any(void) { return (g_t_open || g_rs_open) && room_panel_on(); }      /* (hall_map.inc: the camera leaves this player in sight) */
 static void tt_panel_place(float W, float H, ImVec2 *o, float *k) { *k = 0.80f; o->x = W - W * *k - W * 0.012f; o->y = (H - H * *k) * 0.5f; }
-static void draw_tourney_panel(void) {
+static void draw_tourney_screen_(void);
+static void room_panel_draw(void (*draw)(void)) {
     ImGuiIO &io = ImGui::GetIO();
     ImDrawList *dl = g_open ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
@@ -993,7 +999,7 @@ static void draw_tourney_panel(void) {
         const float xs[4] = {p0.x - c + in, p0.x + in, p1.x - in, p1.x + c - in}, ys[4] = {p0.y - c + in, p0.y + in, p1.y - in, p1.y + c - in};
         const float us[4] = {0, 9.0f / uw, 19.0f / uw, 28.0f / uw}, vs[4] = {0, 9.0f / uh, 20.0f / uh, 29.0f / uh};
         dl->AddRectFilled(ImVec2(xs[0] + px * 2, ys[0] + px * 4), ImVec2(xs[3] + px * 2, ys[3] + px * 3), IM_COL32(0, 0, 0, 90), c);      /* (its shadow) */
-        dl->AddRectFilled(ImVec2(xs[0] + px * 3, ys[0] + px * 3), ImVec2(xs[3] - px * 3, ys[3] - px * 3), IM_COL32(18, 16, 34, 248));
+        dl->AddRectFilled(ImVec2(xs[0] + px * 3, ys[0] + px * 3), ImVec2(xs[3] - px * 3, ys[3] - px * 3), IM_COL32(18, 16, 34, 255));      /* (opaque: a dark veil over the bright map reads far lighter on screen than its alpha says) */
         for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) if (!(i == 1 && j == 1))
             dl->AddImage((ImTextureID)(intptr_t)ut, ImVec2(xs[i], ys[j]), ImVec2(xs[i + 1], ys[j + 1]), ImVec2(us[i], vs[j]), ImVec2(us[i + 1], vs[j + 1]));
     } else {
@@ -1001,12 +1007,12 @@ static void draw_tourney_panel(void) {
         dl->AddRectFilled(ImVec2(p0.x - b * 2, p0.y - b * 2 + b), ImVec2(p1.x + b * 2, p1.y + b * 2 + b), IM_COL32(0, 0, 0, 110));      /* (its shadow) */
         dl->AddRectFilled(ImVec2(p0.x - b * 2, p0.y - b * 2), ImVec2(p1.x + b * 2, p1.y + b * 2), IM_COL32(24, 20, 44, 255));
         dl->AddRectFilled(ImVec2(p0.x - b, p0.y - b), ImVec2(p1.x + b, p1.y + b), IM_COL32(222, 214, 240, 255));
-        dl->AddRectFilled(p0, p1, IM_COL32(18, 16, 34, 246)); }
+        dl->AddRectFilled(p0, p1, IM_COL32(18, 16, 34, 255)); }
     dl->PushClipRect(ImVec2(-1, -1), ImVec2(W + 1, H + 1), false);      /* (a draw command of its own: only what follows is moved) */
     const int c0 = dl->CmdBuffer.Size - 1, v0 = dl->VtxBuffer.Size;
     const ImVec2 mp = io.MousePos;
     io.MousePos = ImVec2((mp.x - o.x) / k, (mp.y - o.y) / k);
-    g_tt_panel = 1; draw_tourney_screen_(); g_tt_panel = 0;
+    g_tt_panel = 1; draw(); g_tt_panel = 0;
     io.MousePos = mp;
     const int c1 = dl->CmdBuffer.Size, v1 = dl->VtxBuffer.Size;
     dl->PopClipRect();
@@ -1017,6 +1023,7 @@ static void draw_tourney_panel(void) {
         if (r.x < p0.x) r.x = p0.x; if (r.y < p0.y) r.y = p0.y; if (r.z > p1.x) r.z = p1.x; if (r.w > p1.y) r.w = p1.y;
     }
 }
+static void draw_tourney_panel(void) { room_panel_draw(draw_tourney_screen_); }
 static void tt_mod_sign(void) {                        /* (2026-12-18) on the map, while a set waits for a mod: a fixed sign for the organizer / the mods */
     if (g_t_open || g_open || !g_hall_open || osk_active() || !g_ts.known) return;
     int n = 0, last = -1; for (int i = 0; i < g_ts.nflags; i++) if (g_ts.flags[i].review) { n++; last = i; }

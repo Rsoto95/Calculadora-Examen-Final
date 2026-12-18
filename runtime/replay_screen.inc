@@ -251,6 +251,36 @@ static void rs_show(int on, const char *why) {
     printf("menu: replays screen %s (%s)\n", on ? "opened" : "closed", why); fflush(stdout);
     if (!on && why[0] == 'B' && g_hall_stay && net_hall_member()) hall_screen_show(1, "the Replays / Shop screen closed: back to the room");      /* (2026-12-16) left with B by a player in the rooms: the room at once, never the main menu */
 }
+/* (2026-12-18, owner: "las replays y la tienda todavia abren aparte ... que abra dentro para evitar bugs") one way in,
+ * as the Tournament's (tt_open): a member of the rooms gets the screen as a PANEL over the map (room_panel_on); asked
+ * from outside the rooms (the side panel's Shop item, the shop's guide), this game joins the Ranked Room first and the
+ * panel opens there. A game that cannot use the rooms (offline, an old program, no map art, 8 s without getting in):
+ * the whole screen as before, nobody is locked out. tab: SS_REPLAYS / SS_SHOP / SS_LOCKER */
+static ULONGLONG g_rs_room_want; static int g_rs_room_tab; static char g_rs_room_why[64];
+static void rs_open_now(int tab, const char *why) { rs_show(1, why); if (tab != SS_REPLAYS) ss_show(tab, why); }
+static void rs_open(int tab, const char *why) {
+    if (net_hall_member()) {
+        if (g_hm_view != 1 && hm_ready()) hm_set_view(1, "the Replays / Shop panel");
+        if (g_hall_open) hall_screen_show(0, "the Replays screen");
+        if (hm_ready()) g_hall_stay = 1;
+        rs_open_now(tab, why); return;
+    }
+    if (g_rs_room_want) return;
+    if (net_online() <= 0 || ver_rr_blocked() || !hm_ready()) { rs_open_now(tab, why); return; }
+    if (!gfx_hall()) gfx_set_hall(1);
+    net_hall_op(NET_HALL_MAKE, 0, "");
+    g_rs_room_want = GetTickCount64(); g_rs_room_tab = tab; snprintf(g_rs_room_why, sizeof g_rs_room_why, "%s", why);
+    printf("menu: replays / shop: asked for outside the rooms (%s): joining the Ranked Room first\n", why); fflush(stdout);
+}
+static void rs_room_arrive(void) {                      /* (every frame) */
+    if (!g_rs_room_want) return;
+    if (g_rs_open || g_t_open || dm_fight_on()) { g_rs_room_want = 0; return; }
+    if (net_hall_member() && hm_ready()) { g_rs_room_want = 0; rs_open(g_rs_room_tab, g_rs_room_why); }
+    else if (GetTickCount64() - g_rs_room_want > 8000) {
+        g_rs_room_want = 0; printf("menu: replays / shop: not in the rooms after 8 s: the screen over the main menu\n"); fflush(stdout);
+        rs_open_now(g_rs_room_tab, g_rs_room_why);
+    }
+}
 static DWORD WINAPI rs_search_thread(LPVOID) {
     wchar_t out[48] = L"", init[48]; MultiByteToWideChar(CP_UTF8, 0, g_rs_q_for ? g_rf_vs : g_rs_q, -1, init, 48);
     int r = g_rs_q_for ? osk_run(L"Filter: the rival", L"The rival's name (empty: any rival)", init, 32, 0, 0, out)
@@ -276,7 +306,7 @@ static int replay_screen_tick(uint64_t b, uint64_t down) {
             if (!rpl_play_start_again(err, sizeof err)) { printf("menu: replay: not played again: %s\n", err); fflush(stdout); rs_show(1, "the replay could not be played again"); snprintf(g_rs_msg, sizeof g_rs_msg, "Could not play it again: %s.", err); } }
         return 0;
     }
-    if (g_rs_reopen && !rpl_play_active() && match_start_on_main_menu() && !g_open) { g_rs_reopen = 0; rs_show(1, "the replay is over"); }
+    if (g_rs_reopen && !rpl_play_active() && match_start_on_main_menu() && !g_open) { g_rs_reopen = 0; rs_open(SS_REPLAYS, "the replay is over"); }      /* (2026-12-18: through rs_open, the panel over the room again) */
     {   /* (TEST ONLY) SSBU_REPLAY_TEST=<file>: played once from the main menu by itself; SSBU_REPLAY_TEST_ACTS=<frame>:<act>,...
          * acts: x1..x4 (speed), p<ms> (pause that long), r<frames> (back), q (leave) */
         static const char *rt = getenv("SSBU_REPLAY_TEST"); static int started; static ULONGLONG t0;
@@ -348,9 +378,16 @@ static int replay_screen_tick(uint64_t b, uint64_t down) {
         else g_rs_b_t0 = 0;
         return 0;                                        /* (the game's pads are the file's: nothing to keep from it) */
     }
-    if (InterlockedExchange(&g_ss_req, 0) && !g_open) {      /* (2026-12-10) the side panel's Shop item */
-        if (g_hall_open) hall_screen_show(0, "the shop");
-        rs_show(1, "the side panel's Shop item"); ss_show(SS_SHOP, "the side panel's Shop item");
+    {   /* (2026-12-18, TEST ONLY) SSBU_SHOP_TEST=<s>: s seconds on the main menu outside the rooms, the side panel's Shop item */
+        static const char *ts = getenv("SSBU_SHOP_TEST"); static ULONGLONG t0; static int done;
+        if (ts && *ts && !done && !net_hall_member() && match_start_on_main_menu()) {
+            if (!t0) t0 = GetTickCount64();
+            else if (GetTickCount64() - t0 > (ULONGLONG)(atof(ts) * 1000.0)) { done = 1; menu_shop_open(); }
+        }
+    }
+    rs_room_arrive();
+    if (InterlockedExchange(&g_ss_req, 0) && !g_open) {      /* (2026-12-10) the side panel's Shop item (2026-12-18: through the rooms, a panel there) */
+        rs_open(SS_SHOP, "the side panel's Shop item");
         return 1;
     }
     if (!g_rs_open) return 0;
@@ -593,6 +630,11 @@ static void draw_replay_filters(ImDrawList *dl, ImFont *f, float W, float H) {
 }
 static void draw_replay_screen_(void);
 static void draw_replay_screen(void) {
+    if (g_rs_open && osk_active()) return;              /* (2026-12-18) the on-screen keyboard (a search) is drawn under this screen: it shows alone */
+    if (g_rs_open && room_panel_on()) {                 /* (2026-12-18) in the rooms: a panel over the map, as the Tournament's */
+        if (g_open) { MouseOff m; mouse_off(&m); room_panel_draw(draw_replay_screen_); mouse_back(&m); } else room_panel_draw(draw_replay_screen_);
+        return;
+    }
     if (!(g_open && g_rs_open)) { draw_replay_screen_(); return; }
     MouseOff m; mouse_off(&m); draw_replay_screen_(); mouse_back(&m);      /* (2026-12-16) under F1: without the mouse */
 }
@@ -604,7 +646,7 @@ static void draw_replay_screen_(void) {
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(160, 165, 185, 255), amber = IM_COL32(255, 205, 60, 255), gold = IM_COL32(255, 191, 64, 255),
                 panel = IM_COL32(30, 28, 62, 235), edge = IM_COL32(110, 96, 200, 255), sel_fill = IM_COL32(120, 70, 215, 255);
-    hs_background(dl, W, H);
+    if (!g_tt_panel) hs_background(dl, W, H);          /* (the panel over the map: no veil, the map stays bright around it) */
     hs_text_outline(dl, f, H * 0.07f, ImVec2(W * 0.035f, H * 0.04f), white, IM_COL32(110, 0, 10, 255), "REPLAYS");
     if (!g_rf_open) ss_draw_tabs(dl, f, W, H);          /* (2026-12-10) L / R: SHOP, LOCKER */
     {   char t[260], s[200]; rf_summary(s, sizeof s);      /* (2026-12-07) the filters in use */
