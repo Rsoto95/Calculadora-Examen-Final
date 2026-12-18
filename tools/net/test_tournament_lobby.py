@@ -365,6 +365,14 @@ class TournamentLobbyTest(unittest.TestCase):
         self.assertEqual(vb["stn"], ["1"])
         d = a.doc(tid)
         self.assertIn("K %s 1" % va["me"][1], d.split("\n"), d)
+        # 3.18: everyone in the room is told who plays at each station (a third game that reads no bracket too)
+        c = self.fake("Sta3")
+        c.t(L.T_LOOK, 0, b"")
+        vc = {"ts": c.rx(L.TOURNEY_STN, 3).decode().split("\n")[0].split(" ")[1:]}
+        self.assertEqual(vc["ts"][:3], ["1", str(tid), va["me"][1]], vc["ts"])            # (station, tournament, set)
+        self.assertEqual(vc["ts"][4:6], ["0", "0"], vc["ts"])                             # (the set's score)
+        self.assertEqual(vc["ts"][6], "255", vc["ts"])                                    # (a player never seen on the map: no figure)
+        self.assertIn("|", " ".join(vc["ts"][10:]), vc["ts"])                             # ("A|B")
 
     def test_finished_one_does_not_hide_the_next(self):
         """(2026-12-16, owner: "se queda mamado el torneo viejo") a player signed up for a tournament, with another one of

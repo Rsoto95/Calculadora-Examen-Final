@@ -258,7 +258,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.17"
+LOBBY_VERSION = "3.18"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -369,6 +369,7 @@ COLI_RULES = {"kind": "ladder", "coli": 1, "checkin": False, "bans": 3, "stocks"
 # than stations the rest get none (0: the game shows the Tournament screen as before). TOURNEY_STATE "stn <n>" (this
 # player's set), TOURNEY_DOC "K <set> <n>". Kept in memory only (a restart gives them again, in the same order).
 T_STATIONS = 15
+TOURNEY_STN = 74      # 3.18: lobby -> game, with every TOURNEY_STATE: the "ts" lines (see ts_lines), a packet of their own (the state is cut at 1400 bytes)
 # 3.8 (2026-12-15, owner: "una tarima con el set up del stream, los dos jugadores jugando, luces ... el stream seria una
 # pantalla gigante"): station T_STAGE_STATION is the STAGE of the Tournament Room, under its giant screen. The set put on the
 # stage (TOURNEY op 24 T_ON_STAGE: set u16 + on u8; the organizer, a mod or a streamer of streamers.txt; tournament.py
@@ -563,6 +564,8 @@ class Client:
         self.chat_at = 0.0        # 3.4: when it last said something
         self.chat_sync_at = 0.0   # 3.4: when it was last sent the lines it missed
         self.chat_nonces = collections.deque(maxlen=8)
+        self.ts_sent = False      # 3.18: its last TOURNEY_STN had lines
+        self.walk_last = None     # 3.18: (avatar, look code) of its last walker: its figure at a tournament station
         self.walk = None          # 3.6: its walker on the Ranked Room's map (x, y, look, avatar, code), None = not on it
         self.walk_at = 0.0        # 3.6: when its last HALL_POS was taken
         self.walk_ok = False      # 3.6: its game sent HALL_POS (it has the map)
@@ -1189,6 +1192,9 @@ class TourneyMixin:
             self.t_go_at.pop(key, None)
             self.t_go_open.discard(key)
             return False
+        if key in self.t_go_open:
+            return True     # 3.18 (2026-12-18: starts cancelled 6 times in a row, ShawnFox's set 51): once the players were told
+                            # "go", a watcher sitting down inside the watchers' minute no longer takes it back
         at = self.t_go_at.setdefault(key, now)
         return not self.t_watch_wait(t, sid, now, at)[0]
 
@@ -1435,6 +1441,26 @@ class TourneyMixin:
             self.say("tv: the giant screen shows %s" % ("%s (%s)" % (self._tv[1], self._tv[0]) if self._tv else "nothing"))
             self._tv_said = self._tv
         return self._tv
+
+    def ts_lines(self):
+        out = []
+        # 3.18 (2026-12-18, owner: "se desaparecen cuando ... estan baneando o estan jugando; todos se deberian de ver ahi y
+        # quienes estan jugando"): every set at a station of the Tournament Room, for everyone: "ts <station> <tid> <set> <phase>
+        # <a> <b> <avatar 1> <look code 1> <avatar 2> <look code 2> <A>|<B>" (the players' last walkers: a game in a fight or in
+        # the Tournament screen is no member of the room and sends none; avatar 255: never seen on the map). Sent in
+        # TOURNEY_STN, beside every TOURNEY_STATE (t_send); the names cut to 14 letters so 16 stations fit a packet
+        for (tid, sid), n in sorted(self.t_station_of.items(), key=lambda kv: kv[1]):
+            t = self.tourneys.get(tid) if self.tourneys is not None else None
+            if t is None or not n or not 0 <= sid < len(t.view) or None in t.view[sid]["p"]:
+                continue
+            sc, pr, looks = t.score(sid), t.procs.get(str(sid)) or {}, []
+            for e in t.view[sid]["p"]:
+                x = self.t_client(t, e)
+                wl = x.walk_last if x is not None else None
+                looks.append("%d %08x" % ((wl[0], wl[1]) if wl else (255, 0)))
+            out.append("ts %d %d %d %s %d %d %s %s %s|%s" % (n, tid, sid, pr.get("phase") or "-", sc[0] or 0, sc[1] or 0, looks[0], looks[1],
+                                                           t.side_name(sid, 0)[:14], t.side_name(sid, 1)[:14]))
+        return out
 
     def tv_lines(self, ts):
         out = []
@@ -1838,6 +1864,10 @@ class TourneyMixin:
     def t_send(self, c, now):
         body = t_bytes(self.t_state(c))[:1400]
         self.send(hdr(TOURNEY_STATE) + struct.pack(">H", c.t_seq or 0) + body, c.at)
+        stn = self.ts_lines()                           # 3.18: who plays at each station of the Tournament Room
+        if stn or c.ts_sent:                            # (an empty one once: the last set is over)
+            self.send(hdr(TOURNEY_STN) + t_bytes("\n".join(stn))[:1400], c.at)
+        c.ts_sent = bool(stn)
         t = self.tourneys.get(c.t_focus) if self.tourneys is not None and c.t_focus else None
         if self.tourneys is not None:
             t = self.lq_ladder_match(c) or t        # (2026-12-13: t_state looks at the running ladder-kind set: its document)
@@ -4518,6 +4548,8 @@ class Lobby(TourneyMixin):
         first = not c.walk_view and look != 0xFF
         c.walk_ok, c.walk_view, c.walk_at = True, look != 0xFF, now
         new = None if look == 0xFF else (x, y, look, av, code)
+        if new is not None:
+            c.walk_last = (av, code)
         if new != c.walk:
             c.walk = new
             h.walk_dirty.add(c)
