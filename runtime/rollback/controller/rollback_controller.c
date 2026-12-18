@@ -788,7 +788,8 @@ static void rbg_step_body(Ctx *c) {
             } else {
                 static long long seen = -1; double lead; long long rbn_ts_decision(double *lead_ms); long long nd = rbn_ts_decision(&lead);
                 if (seen < 0 || g_rbg_disp_n == 0 || nd < seen) seen = nd;       /* (a new match: its own count from 0) */
-                if (nd != seen) { seen = nd; if (lead >= tper * 0.75) { tick += tper; g_rbg_disp_held++; } }
+                double rbn_ts_hold_part(void);                                 /* (2026-12-18) 0.5 for the game whose opponent's pads come late, 1.0 for that opponent */
+                if (nd != seen) { seen = nd; if (lead >= tper * rbn_ts_hold_part()) { tick += tper; g_rbg_disp_held++; } }
             }
             /* (2026-11-19) the first real pass after a rollback ended after its tick: the display moved that tick for its
              * picture (display.c g_slip_n). The next pass starts at the moved tick and the schedule goes on from there, the

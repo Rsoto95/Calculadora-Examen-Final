@@ -1409,6 +1409,16 @@ static double g_ts_lead;                                /* (2026-11-07) the lead
 /* (2026-11-07) rollback_controller.c, pacing on the display's ticks: the number of corrections decided so far in this match
  * and the lead of the last one; it holds one whole tick for a lead of 3/4 of a tick or more and lets smaller ones be */
 long long rbn_ts_decision(double *lead_ms) { *lead_ms = g_ts_lead; return g_ts_n; }
+/* (2026-12-18) the part of a display tick this game's lead must reach for one tick to be held (rollback_controller.c): 0.75;
+ * 0.5 for the game that asked for more delay in the last 15 s while the other one did not (the other player's pads come
+ * late HERE: this game goes behind sooner, each ms is a ms more for those pads); 1.0 for the other game (this one's pads
+ * come late THERE and the other's come early here: its lead is let be longer). After a hold at half a tick the other
+ * game leads by half a tick at most, under an older game's 0.75: the two never correct each other */
+static long long g_ask_last_f, g_peer_ask_f;
+double rbn_ts_hold_part(void) {
+    long long cur = g_cur; int mine = cur - g_ask_last_f < 900, theirs = cur - g_peer_ask_f < 900;
+    return mine && !theirs ? 0.5 : theirs && !mine ? 1.0 : 0.75;
+}
 static int g_ts_left;
 static uint64_t g_hacc = 0xcbf29ce484222325ull; static int g_hlines;
 #define HR 512
@@ -1819,6 +1829,7 @@ void rbn_put_mismatch(int m) { rb_input_put_mismatch(m); if (m) g_stat_mis--; } 
  * SSBU_RB_NET_RAISE=0: neither. */
 static long long g_ask_win0_f, g_ask_win0_mis, g_ask_last_f = -100000, g_raise_last_f = -100000; static int g_asks, g_raises, g_peer_ask_prev = 1;
 static int g_base_delay = -1;                           /* (2026-12-11) the delay this match started with (the floor of a lowering) */
+static long long g_peer_ask_f = -100000;                /* (2026-12-18) the newest frame the other game's ask (0x40) was seen on */
 static void spike_end(long long cur) {
     if (!g_spk.on) return;
     g_spk.on = 0;
@@ -1842,7 +1853,7 @@ static void delay_adjust(long long cur) {
      * ~1 s and the calm takes it back:
      *   - ASK: SSBU_RB_NET_ASK_MIS (4) wrong guesses in the last second (from frame 240 on, asks 2 s apart). An older game, which
      *     never takes a delay back, is asked the old way: 10 in 5 s twice in a row, SSBU_RB_NET_RAISE_MAX times a match.
-     *   - ANSWER: the other game's 0x40 coming on raises this game's delay by one, at most SSBU_RB_NET_RAISE_MAX (1) above the
+     *   - ANSWER: the other game's 0x40 coming on raises this game's delay by one, at most SSBU_RB_NET_RAISE_MAX (3 since 2026-12-18, 1 before) above the
      *     delay the match started with.
      *   - HOLD (0x20): while any of the other player's pads of the last SSBU_RB_NET_CALM_S (15) s came with less than a frame +
      *     4 ms to spare, one frame less would make them late: "keep it". With a round trip near the table's edge (Radiant's
@@ -1851,7 +1862,7 @@ static void delay_adjust(long long cur) {
      *     last change at the earliest, at a frame where the local pad is the same as the frame before (input_history.c: the
      *     one pad dropped is a copy: nothing pressed is lost). */
     static int cap = -1, ask_mis, calm_f;
-    if (cap < 0) { const char *e = getenv("SSBU_RB_NET_RAISE_MAX"); cap = e && *e ? atoi(e) : 1; if (cap < 0) cap = 0;
+    if (cap < 0) { const char *e = getenv("SSBU_RB_NET_RAISE_MAX"); cap = e && *e ? atoi(e) : 3; if (cap < 0) cap = 0;
                    e = getenv("SSBU_RB_NET_ASK_MIS"); ask_mis = e && atoi(e) > 0 ? atoi(e) : 4;
                    e = getenv("SSBU_RB_NET_CALM_S"); calm_f = (e && atoi(e) > 0 ? atoi(e) : 15) * 60; }
     if (g_base_delay < 0) g_base_delay = g_delay;
@@ -1879,8 +1890,15 @@ static void delay_adjust(long long cur) {
         g_ask_win0_f = cur; g_ask_win0_mis = g_stat_mis;
     }
     int ask = g_peer_mode >= 0 && (g_peer_mode & 0x40);
+    if (ask && cur >= 240) g_peer_ask_f = cur;
+    /* (2026-12-18, owner vs ELBOXERHN: "el gana por tener lag") the other game's passes hitched (1 % low 31 fps, 251 of 9296
+     * passes late at their tick): its pads came late here in bursts (428 wrong guesses, 29 s of spikes in a match) and the
+     * owner's pads reached it 28 ms early (0 wrong guesses there). It raised its delay by the one frame allowed, 16 more asks
+     * went unanswered. Now up to 3 frames (SSBU_RB_NET_RAISE_MAX) above the match's delay: the game whose pads come late
+     * pays with its own input delay. The 2nd and 3rd frame only on an ask 5 s or more after the last change (the raise
+     * before it was not enough); the calm takes them back one at a time, as before */
     /* (2026-11-30) never in the first 4 s: a real ask comes after 300 frames, and a 2defedc game sends the bit at its start */
-    if (ask && !g_peer_ask_prev && cur >= 240 && g_delay - g_base_delay < cap && cur - g_raise_last_f >= 60) {
+    if (ask && !g_peer_ask_prev && cur >= 240 && g_delay - g_base_delay < cap && cur - g_raise_last_f >= (g_delay > g_base_delay ? 300 : 60)) {
         int was = g_delay; g_raises++; g_raise_last_f = cur; g_delay++; rb_input_raise_delay(g_delay);
         printf("[rbnet] frame %lld: the other game got this game's pads late: input delay %d -> %d frames (at most %d above this match's %d)\n", cur, was, g_delay, cap, g_base_delay); fflush(stdout);
     }
@@ -2055,7 +2073,7 @@ void rbn_match_reset(void) {
     if (g_spk.on) spike_end(0);                        /* (2026-12-11) a spike still open at the match's end: its line */
     g_base_delay = -1; InterlockedExchange(&g_hold, 0);
     g_stat_pred = g_stat_padget = g_stat_mis = 0; g_ts_n = 0; g_ts_extra = 0; g_ts_left = 0; lt_reset();
-    g_ask_until = 0; g_ask_win0_f = g_ask_win0_mis = 0; g_ask_last_f = g_raise_last_f = -100000; g_asks = g_raises = 0; g_peer_ask_prev = 1;
+    g_ask_until = 0; g_ask_win0_f = g_ask_win0_mis = 0; g_ask_last_f = g_raise_last_f = g_peer_ask_f = -100000; g_asks = g_raises = 0; g_peer_ask_prev = 1;
     g_hacc = 0xcbf29ce484222325ull; g_hlines = 0; g_lacc_n = 0;
     memset(g_hash, 0, sizeof g_hash); memset(g_hframe, 0, sizeof g_hframe); g_hfinal_upto = 0;
     g_desync = 0; g_check_ok = 0; g_desync_first = -1; g_peer_check_f = 0; g_peer_check = 0; memset(g_pcq_f, 0, sizeof g_pcq_f); g_pcq_i = 0;
