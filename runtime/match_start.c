@@ -82,7 +82,7 @@ static uint64_t g_root_owner, g_root_requests;        /* seen when BootSequenceS
 static enum { MS_OFF, MS_WAITING, MS_COUNTING, MS_ASKED, MS_JUMPED, MS_DONE } g_state;
 static volatile long long g_count, g_wait = 120;
 static volatile int g_again;                          /* the hall's rematch: Smash's next Stage screen is skipped too */
-static volatile int g_home, g_home_now;               /* (2026-12-05) the room was left: at Smash's next Stage screen, back to the main menu */
+static volatile int g_home, g_home_now, g_home_going;      /* (g_home_going, 2026-12-18: Smash ended, the main menu not up yet) */               /* (2026-12-05) the room was left: at Smash's next Stage screen, back to the main menu */
 static int g_trace, g_hooks_on;
 static char g_last_scene[64];                         /* the last scene asked for (game thread) */
 
@@ -126,7 +126,7 @@ static void trace_request(Ctx *c, const char *how) {
 static void on_request(Ctx *c) {
     char to[64]; name_read(c->x[1], to, sizeof to);
     memcpy(g_last_scene, to, sizeof g_last_scene);
-    if (!strcmp(to, "MainMenuScene")) { g_again = 0; g_home = 0; g_home_now = 0; }
+    if (!strcmp(to, "MainMenuScene")) { g_again = 0; g_home = 0; g_home_now = 0; g_home_going = 0; }
     if (g_trace && !strcmp(to, "MeleeScene")) { uint64_t sel = GA(0x71053097c0ULL); uint32_t cur = 0, sid = 0; uint64_t ui = 0; safe_read(GA(0x7105309968ULL), &cur, 4); if (cur > 2) cur = 0;
         safe_read(sel + 0x20ull * cur, &ui, 8); safe_read(MATCH_BLOCK + 0x420, &sid, 4);      /* (trace) the stage of this fight: its ui_stage choice and the stage id the game made of it */
         printf("[scene] the fight's stage: ui_stage %016llx, stage id 0x%x (match block + 0x420)%c", (unsigned long long)ui, sid, 10);
@@ -247,7 +247,7 @@ static void sequence_update_hook(Ctx *c, void *user) {
     g_orig_sequence_update(c);
     if (g_state == MS_COUNTING && ++g_count >= g_wait) start_smash(c);
     if (g_home_now && g_root_owner) {                   /* (2026-12-05) the room was left: Smash ends, the menu queued behind it comes back */
-        g_home_now = 0;
+        g_home_now = 0; g_home_going = 1;      /* (2026-12-18, Porky: both ready in the moment between Smash's end and the main menu: neither "on the way back" nor "on the main menu" was true, the menus were walked from a screen that was not there and the game stayed on the bare main menu) */
         if (!sr64(g_root_requests + LIST_COUNT)) ask_root(c, "MenuSequenceScene", 0);
         Ctx k = *c; k.x[31] = (c->x[31] - 0x800) & ~15ull; k.x[0] = g_root_owner; k.x[1] = 0;
         call_guest(&k, GA(FN_SCENE_END));
@@ -326,7 +326,7 @@ int match_start_now(void) {
      * FIRST: a game that watched a match from the line keeps the state "jumped to the fight" until it is back on the
      * main menu, so the test below answered "already starting" and nothing started: Kaine's game sat on the main menu
      * while the owner's waited for it for 192 s */
-    if (g_home || g_home_now) {                         /* (2026-12-05) on its way back to the main menu after a match: the fight starts once it is there */
+    if (g_home || g_home_now || g_home_going) {         /* (2026-12-05) on its way back to the main menu after a match: the fight starts once it is there */
         g_wait = 1; g_count = 0; g_state = MS_WAITING;
         printf("[match start] asked by the hall on the way back to the main menu: Smash's fight once it is up\n"); fflush(stdout);
         return 1;
@@ -355,8 +355,8 @@ void match_start_home(void) {
  * after a hall's match the game goes back to the main menu (not straight into the next fight's handshake, where it had to
  * play a fight to get out): the hall's screen is over it, and the next fight starts from there when both are ready
  * (match_start_now). SSBU_HALL_HOME=0: as before (the rematch skips the Stage screen, the game waits in the next fight). */
-int match_start_home_pending(void) { return g_home || g_home_now; }
-int match_start_on_main_menu(void) { return g_root_owner && !strcmp(g_last_scene, "MainMenuScene") && !g_home && !g_home_now && g_state != MS_COUNTING && g_state != MS_ASKED; }      /* (2026-12-05) the Tournament screen opens here by itself */
+int match_start_home_pending(void) { return g_home || g_home_now || g_home_going; }
+int match_start_on_main_menu(void) { return g_root_owner && !strcmp(g_last_scene, "MainMenuScene") && !g_home && !g_home_now && !g_home_going && g_state != MS_COUNTING && g_state != MS_ASKED; }      /* (2026-12-05) the Tournament screen opens here by itself */
 int match_start_back(void) {
     int match_start_again(void);
     const char *e = getenv("SSBU_HALL_HOME");
