@@ -1330,17 +1330,27 @@ static long rtt_p75_us(int *n) {
  * of its range and badly after it (rollbacks a minute / matches whose delay had to be raised in the match): 20-24 ms at 1:
  * 19.9 / 80%, at 2: 2.5 / 14%; 30-39 at 2: 8-10 / 30%, at 3: 1.5 / 10%; 50-54 at 2: 14 / 55%, at 3: 2.2 / 4%; 70-74 at 3:
  * 11.2 / 48%, at 4: 1.6 / 8%; 105-119 at 4: 13-15 / 62-82%. Delay 1 was never good (0-4 ms: 6.0 a minute, 38% raised; at
- * 2: 0.3-1.6). So: the one-way trip + 18 ms (was + 5), never under 2: round trip up to 30 ms -> 2, 64 -> 3, 97 -> 4,
- * 130 -> 5, 164 -> 6, above -> 7; the "5 up to 175 ms" rule is gone with it (135-154 ms at 5: 12-17 a minute). Over the
+ * 2: 0.3-1.6). First answer (replaced below before it was published): the one-way trip + 18 ms (was + 5), never under 2:
+ * round trip up to 30 ms -> 2, 64 -> 3, 97 -> 4, 130 -> 5, 164 -> 6, above -> 7; the "5 up to 175 ms" rule is gone with it (135-154 ms at 5: 12-17 a minute). Over the
  * same matches: 9.1 rollbacks a minute -> an estimated 3.3, delay raised in a match 40% -> 12%; 7 matches in 10 play one
  * frame higher. Above 105 ms nobody had played the higher delay: there the table follows the pattern, unmeasured. */
-#define RB_DELAY_MARGIN_MS 18.0
-#define RB_DELAY_FLOOR 2
+/* (2026-12-19, later the same day: owner, "con porky se sintio bien 1f ... eso no lo quisiera perder", "saca bien el %")
+ * the same matches again, counted right (6 042 different fights = 10 627 player sides, 94 players, 30 190 minutes) and by
+ * the DEPTH of the rollbacks: one frame is hardly seen, two or more is the jump players feel. Sides with under 2 a minute
+ * of 2+ frames ("no jumps"), start delay d against d + 1: 4-9 ms at 1: 54-61%, at 2: 89%; 16-19 at 1: 47%, at 2: 95%;
+ * 20-23 at 1: 22%, at 2: 92%; 24-27 at 2: 76%; 28-39 at 2: 59-63%, at 3: 83-93%; 50-54 at 2: 38%, at 3: 88%; 55-64 at
+ * 3: 74-75%; 65-74 at 3: 52-59%, at 4: 85-97%; 75-94 at 3: 29-47%, at 4: 74-77%; 95-104 at 4: 70%; 105-119 at 4: 49%;
+ * 120-139 at 5: 73-82%; 140-164 at 5: 40%. The table is the lowest delay with 70% of sides without jumps: round trip up
+ * to 27 ms -> 2, 64 -> 3, 104 -> 4, 139 -> 5, 170 -> 6, above -> 7 (the last two cuts follow the pattern: nobody played
+ * 6 or 7 on Auto). Delay 1 stays up to 9 ms, under the 70% (54-66%), by the owner's wish: there its rollbacks are of one
+ * frame (3-5 a minute; of 3+ frames 0.7-1.5), and a pair it does not hold for starts its next game at 2 (g_keep_delay).
+ * This replaces the formula above (one-way + 18 ms, never under 2), which was never published. */
 static int delay_for_rtt(long rtt_us) {
+    static const long cut_us[] = { 9500, 27500, 64500, 104500, 139500, 170500 };      /* (round trips are shown rounded: "up to 9 ms" is under 9.5) */
     if (rtt_us <= 0) return 3;
-    double ms = rtt_us / 2000.0 + RB_DELAY_MARGIN_MS;
-    int d = (int)ceil(ms / (1000.0 / 60.0) - 0.001);
-    return d < RB_DELAY_FLOOR ? RB_DELAY_FLOOR : d > 7 ? 7 : d;
+    int d = 1;
+    while (d < 7 && rtt_us > cut_us[d - 1]) d++;
+    return d;
 }
 /* (2026-12-19) the delay a match ENDED with, against whom: the next game against the same opponent starts with it (it
  * started again at the measured one, and every game of a set began with seconds of rollbacks until the raise came:
