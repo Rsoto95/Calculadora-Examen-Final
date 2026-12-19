@@ -33,7 +33,7 @@ nothing (once only, above).
 
 WEB ACCOUNTS (2026-12-18, owner: "que la persona pueda crear una cuenta de sotosmash desde la pagina de rankings con usuario
 y contrasena ... y un boton dentro del juego de Link account"). Someone without the game makes an account on the partner's
-page: a user name and a password (register), WEB_COINS coins to start with, no place on the ladder, one account for an address (WEB_PER_IP). The partner's server
+page: a user name and a password (register), WEB_COINS coins to start with, no place on the ladder, one account for a device (its browser's fingerprint) and WEB_PER_IP for an address. The partner's server
 sends both in its signed call; only a salted scrypt of the password is kept, and it is never logged. Later, with the game:
 F1 > Online > Link account sends that user name and password to the lobby's own /api/link_web with the game account's
 proof (link_web): the web account's coins and coins set aside become the game account's, for good. One web account for a
@@ -59,7 +59,8 @@ LINK_CODES_MOST = 1000
 SIGN_WINDOW_S = 120.0
 BODY_MOST = 256 * 1024            # a call's body (a settlement of SETTLE_MOST reservations fits)
 WEB_COINS = 1000                  # coins a web account starts with (owner 2026-12-18)
-WEB_PER_IP = 1                    # web accounts made from one address, ever (owner 2026-12-18: "una sola cuenta por ip")
+WEB_PER_IP = 5                    # web accounts made from one address, ever (owner 2026-12-19: 5, a venue shares one address)
+DEVICE_RE = re.compile(r"^[a-f0-9]{64}$")      # the browser's fingerprint, as the partner's page works it out: one account each, ever
 WEB_PER_DAY = 200                 # web accounts made in a day, all addresses
 WEB_PW_MIN, WEB_PW_MAX = 8, 128   # a password's length
 WEB_FAILS, WEB_LOCK_S = 8, 900.0  # wrong passwords in a row -> the account takes no password for this long
@@ -138,6 +139,8 @@ class Partner:
         self.pause_file = pause_file      # a file that exists: no new coins are set aside (the rest keeps working)
         self.codes = {}                   # link code -> (account, state, until): memory only
         self.db.executescript(SCHEMA)
+        if "device" not in [r[1] for r in self.db.execute("PRAGMA table_info(web_users)")]:      # (2026-12-19)
+            self.db.execute("ALTER TABLE web_users ADD COLUMN device TEXT NOT NULL DEFAULT ''")
         self.db.commit()
 
     # ---- who
@@ -241,23 +244,26 @@ class Partner:
         return u, pw
 
     def register(self, a):
-        """{"username", "password", "ip"} -> {"subject", "name"}: a new web account with its WEB_COINS coins"""
+        """{"username", "password", "ip", "device"} -> {"subject", "name"}: a new web account with its WEB_COINS coins"""
         u, _ = self.web_fields(a)
         ip = a.get("ip") if isinstance(a.get("ip"), str) else ""
         ip, t = ip.strip()[:64], self.now()
-        if not ip:
-            raise Refused("bad_request")              # (the partner's server always says the visitor's address)
+        dev = a.get("device") if isinstance(a.get("device"), str) else ""
+        if not ip or not DEVICE_RE.match(dev):
+            raise Refused("bad_request")              # (the partner's server always says the visitor's address and device)
         if self.db.execute("SELECT 1 FROM web_users WHERE username = ?", (u.lower(),)).fetchone() \
                 or self.db.execute("SELECT 1 FROM players WHERE name = ?", (u,)).fetchone():
             raise Refused("name_taken")               # (a player's name in the game too: nobody passes for another)
+        if self.db.execute("SELECT 1 FROM web_users WHERE device = ?", (dev,)).fetchone():
+            raise Refused("device_used")              # (owner 2026-12-19: one account for a device)
         if self.db.execute("SELECT COUNT(*) FROM web_users WHERE ip = ?", (ip,)).fetchone()[0] >= WEB_PER_IP \
                 or self.db.execute("SELECT COUNT(*) FROM web_users WHERE created > ?", (t - 86400.0,)).fetchone()[0] >= WEB_PER_DAY:
             raise Refused("too_many")
         salt = a["_salt"] if isinstance(a.get("_salt"), bytes) and len(a["_salt"]) == 16 else os.urandom(16)
         acc, sub = os.urandom(16), None
         with self.db:
-            self.db.execute("INSERT INTO web_users (username, shown, salt, hash, account, created, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                            (u.lower(), u, salt, self.hashed(a, salt), acc, t, ip))
+            self.db.execute("INSERT INTO web_users (username, shown, salt, hash, account, created, ip, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            (u.lower(), u, salt, self.hashed(a, salt), acc, t, ip, dev))
             sub = self.subject_of(acc)
             self.db.execute("INSERT INTO partner_links (subject, account, created) VALUES (?, ?, ?)", (sub, acc, t))
             self.shop.move(acc, WEB_COINS, "web_welcome", u.lower(), "cuenta web")

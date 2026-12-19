@@ -93,14 +93,16 @@ server sends both in a signed call. Never store or log the password, and never p
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `register` | `username`, `password`, `ip` | `subject`, `name`, `created`, `available`, `currency` |
+| `register` | `username`, `password`, `ip`, `device` | `subject`, `name`, `created`, `available`, `currency` |
 | `login` | `username`, `password` | `subject`, `name`, `username`, `linked_game` |
 
 - `username`: 3 to 20 of `A-Z a-z 0-9 _`. Case is kept for display and ignored for uniqueness. A name a player of
   the game already uses is taken too.
 - `password`: 8 to 128 characters. SotoSmash keeps only a salted scrypt of it.
-- `ip`: the visitor's own address as your edge saw it (`CF-Connecting-IP`). It is required. One web account per
+- `ip`: the visitor's own address as your edge saw it (`CF-Connecting-IP`). It is required. Five web accounts per
   address, ever.
+- `device`: the fingerprint of the visitor's browser, 64 lowercase hex characters (a SHA-256 your page works out from
+  the browser's own traits). It is required. One web account per device, ever.
 - A new web account starts with 1000 SotoCoins. Its `subject` works with `balance`, `reserve`, `release`, `settle`
   and `correct` like any other.
 - Later the person can link the web account from the game (F1 > Online > Link account). From then on the same
@@ -113,8 +115,9 @@ Errors (`{"error": code}`, HTTP 200, nothing kept, the call can be made again):
 | `bad_name` | the user name does not fit the rule |
 | `weak_password` | the password is shorter than 8 or longer than 128 |
 | `name_taken` | a web account or a player has that name |
-| `too_many` | that address already made its account, or today's total (200) is reached |
-| `bad_request` | `ip` is missing |
+| `too_many` | that address already made its 5 accounts, or today's total (200) is reached |
+| `device_used` | that device already made its account |
+| `bad_request` | `ip` or `device` is missing or malformed |
 | `bad_login` | wrong user name or password (the same answer for both) |
 | `locked` | 8 wrong passwords in a row: no password is taken for 15 minutes |
 | `no_account` | the linked game account is banned |

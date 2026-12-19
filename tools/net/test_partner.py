@@ -258,9 +258,9 @@ class PartnerTest(unittest.TestCase):
 
 
     # ---- web accounts (2026-12-18): a user name and a password from the partner's page, linked from the game later
-    def web(self, call, user="Carla_9", pw="clave-larga-1", ip=None):
-        self.ips = getattr(self, "ips", 0) + 1        # (one account for an address: a new address every time, unless told)
-        return self.pt.handle(call, {"username": user, "password": pw, "ip": ip or "190.1.2.%d" % self.ips})
+    def web(self, call, user="Carla_9", pw="clave-larga-1", ip=None, device=None):
+        self.ips = getattr(self, "ips", 0) + 1        # (one account for a device: a new device and address every time, unless told)
+        return self.pt.handle(call, {"username": user, "password": pw, "ip": ip or "190.1.2.%d" % self.ips, "device": device or "%064x" % self.ips})
 
     def test_web_account_made_once_with_its_coins(self):
         made = self.web("register")
@@ -284,14 +284,21 @@ class PartnerTest(unittest.TestCase):
         self.assertEqual(self.pt.handle("balance", {"subject": sub})["available"], P.WEB_COINS - 400)
 
     def test_web_accounts_limits(self):
-        self.assertTrue(self.web("register", user="uno_1", ip="200.1.1.1")["created"])
-        self.assertEqual(self.web("register", user="uno_2", ip="200.1.1.1"), {"error": "too_many"})      # one for an address
+        self.assertEqual(P.WEB_PER_IP, 5)
+        for i in range(P.WEB_PER_IP):                  # (a venue's one address: its 5)
+            self.assertTrue(self.web("register", user="uno_%d" % i, ip="200.1.1.1")["created"])
+        self.assertEqual(self.web("register", user="uno_9", ip="200.1.1.1"), {"error": "too_many"})
         self.clock.t += 40 * 86400.0
-        self.assertEqual(self.web("register", user="uno_2", ip="200.1.1.1"), {"error": "too_many"})      # (ever)
-        self.assertTrue(self.web("register", user="otra_ip", ip="200.9.9.9")["created"])
-        self.assertEqual(self.pt.handle("register", {"username": "sin_ip", "password": "clave-larga-1"}), {"error": "bad_request"})
-        self.assertEqual(self.pt.handle("register", {"username": "sin_ip", "password": "clave-larga-1", "ip": " "}), {"error": "bad_request"})
+        self.assertEqual(self.web("register", user="uno_9", ip="200.1.1.1"), {"error": "too_many"})      # (ever)
+        self.assertTrue(self.web("register", user="otra_ip", ip="200.9.9.9", device="ab" * 32)["created"])
+        self.assertEqual(self.web("register", user="mismo_d", ip="200.8.8.8", device="ab" * 32), {"error": "device_used"})      # one for a device
+        self.clock.t += 40 * 86400.0
+        self.assertEqual(self.web("register", user="mismo_d", ip="200.7.7.7", device="ab" * 32), {"error": "device_used"})      # (ever)
+        ok = {"username": "sin_ip", "password": "clave-larga-1", "ip": "200.6.6.6", "device": "cd" * 32}
+        for bad in ({"ip": None}, {"ip": " "}, {"device": None}, {"device": "corto"}, {"device": "AB" * 32}, {"device": 5}):
+            self.assertEqual(self.pt.handle("register", dict(ok, **bad)), {"error": "bad_request"}, bad)
         with mock.patch.object(P, "WEB_PER_DAY", 2):
+            self.assertTrue(self.web("register", user="dia_0", ip="a")["created"])
             self.assertTrue(self.web("register", user="dia_1", ip="a")["created"])
             self.assertEqual(self.web("register", user="dia_2", ip="b"), {"error": "too_many"})
 
@@ -315,7 +322,7 @@ class PartnerTest(unittest.TestCase):
         self.assertEqual(self.pt.handle("login", a)["subject"], sub)
         self.assertEqual(self.pt.handle("login", dict(a, _hash=b"x" * 32)), {"error": "bad_login"})
         new = self.pt.with_hash({"username": "Elena", "password": "clave-larga-2"}, lambda fn: self.fail("no loop for a new one"), new=True)
-        self.assertTrue(self.pt.handle("register", dict(new, ip="201.7.7.7"))["created"])
+        self.assertTrue(self.pt.handle("register", dict(new, ip="201.7.7.7", device="ee" * 32))["created"])
         self.assertTrue(self.web("login", user="Elena", pw="clave-larga-2")["subject"])
 
     def test_link_from_the_game(self):
@@ -446,7 +453,7 @@ class LobbyPartnerTest(unittest.TestCase):
 
     def test_web_account_and_the_games_link(self):
         """the partner's page makes a web account; the game (its account's proof) links it with user name and password"""
-        code, made = self.call("register", {"username": "Carla_9", "password": "clave-larga-1", "ip": "190.1.2.3"})
+        code, made = self.call("register", {"username": "Carla_9", "password": "clave-larga-1", "ip": "190.1.2.3", "device": "0f" * 32})
         self.assertEqual((code, made.get("name"), made.get("available")), (200, "Carla_9", P.WEB_COINS), made)
         self.assertEqual(self.post("/api/partner/register", {"username": "Otra_1", "password": "clave-larga-1"})[0], 401)
         self.assertEqual(self.call("login", {"username": "Carla_9", "password": "clave-larga-1"})[1]["subject"], made["subject"])
