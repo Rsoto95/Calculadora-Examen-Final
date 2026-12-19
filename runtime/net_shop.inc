@@ -722,3 +722,127 @@ int net_tv_url(const char *key, const char *mine, char *out, int n) {
     snprintf(out, (size_t)n, "%s://%s:%d/tv/p/%s%s%s", secure ? "https" : "http", host, port, key, mine && mine[0] ? "/" : "", mine && mine[0] ? mine : "");
     return 1;
 }
+
+/* ---- (2026-12-18) F1 > Online > Link account (owner: "un boton dentro del juego que sea de Link account y que para linkear
+ * pongan su usuario y contrasena que hicieron desde fgc-hn-ranks"). A web account (tools/net/partner.py: a user name and a
+ * password made on the rankings page) becomes part of this game account: one wallet. The game proves its account as the web
+ * pages' login does (POST /api/nonce, then its id and HMAC(key, nonce)) and sends the user name and the password to the
+ * lobby's own /api/link_web over https, from a thread of its own. The password is never written to a file or to the log,
+ * and its copies are wiped when the answer is here. */
+#ifdef _WIN32
+static int sk_post_json(const char *path, const char *body, char *out, int outn) {
+    static HMODULE w; if (!w) w = LoadLibraryA("winhttp.dll");
+    if (outn > 0) out[0] = 0;
+    if (!w) return -1;
+    ShOpen o_ = (ShOpen)GetProcAddress(w, "WinHttpOpen"); ShConnect c_ = (ShConnect)GetProcAddress(w, "WinHttpConnect");
+    ShOpenRequest q_ = (ShOpenRequest)GetProcAddress(w, "WinHttpOpenRequest"); ShSend s_ = (ShSend)GetProcAddress(w, "WinHttpSendRequest");
+    ShReceive r_ = (ShReceive)GetProcAddress(w, "WinHttpReceiveResponse"); ShRead d_ = (ShRead)GetProcAddress(w, "WinHttpReadData");
+    ShQuery h_ = (ShQuery)GetProcAddress(w, "WinHttpQueryHeaders"); ShClose x_ = (ShClose)GetProcAddress(w, "WinHttpCloseHandle");
+    ShTimeouts t_ = (ShTimeouts)GetProcAddress(w, "WinHttpSetTimeouts");
+    if (!(o_ && c_ && q_ && s_ && r_ && d_ && h_ && x_)) return -1;
+    char host[256]; int port, secure; sk_web(host, sizeof host, &port, &secure);
+    wchar_t wh[256], wp[128]; mbstowcs(wh, host, 255); wh[255] = 0; mbstowcs(wp, path, 127); wp[127] = 0;
+    int status = -1; DWORD blen = (DWORD)strlen(body);
+    void *s = o_(L"ssbu-shop", 0, NULL, NULL, 0);
+    if (s && t_) t_(s, 10000, 10000, 15000, 20000);
+    void *c = s ? c_(s, wh, (WORD)port, 0) : NULL;
+    void *r = c ? q_(c, L"POST", wp, NULL, NULL, NULL, secure ? 0x00800000 : 0) : NULL;
+    if (r && s_(r, L"Content-Type: application/json\r\n", (DWORD)-1, (void *)body, blen, blen, 0) && r_(r, NULL)) {
+        DWORD code = 0, sz = sizeof code, got = 0; int all = 0;
+        if (h_(r, 19 | 0x20000000, NULL, &code, &sz, NULL)) status = (int)code;
+        while (all < outn - 1 && d_(r, out + all, (DWORD)(outn - 1 - all), &got) && got) all += (int)got;
+        if (outn > 0) out[all] = 0;
+    }
+    if (r) x_(r);
+    if (c) x_(c);
+    if (s) x_(s);
+    return status;
+}
+#else
+static int sk_post_json(const char *path, const char *body, char *out, int outn) {      /* (the body through curl's stdin: never on its command line) */
+    char host[256], cmd[1024], tmp[96]; int port, secure; sk_web(host, sizeof host, &port, &secure);
+    if (outn > 0) out[0] = 0;
+    for (const char *q = host; *q; q++) if (!isalnum((unsigned char)*q) && !strchr(".-", *q)) return -1;
+    for (const char *q = path; *q; q++) if (!isalnum((unsigned char)*q) && !strchr("/._-", *q)) return -1;
+    snprintf(tmp, sizeof tmp, "/tmp/ssbu_link_%d.json", (int)getpid());
+    snprintf(cmd, sizeof cmd, "curl -s --max-time 20 --max-filesize 65536 -X POST -H 'Content-Type: application/json' --data-binary @- -o '%s' '%s://%s:%d%s' >/dev/null 2>&1",
+             tmp, secure ? "https" : "http", host, port, path);
+    FILE *pp = popen(cmd, "w");
+    if (!pp) return -1;
+    fwrite(body, 1, strlen(body), pp);
+    int rc = pclose(pp), all = 0;
+    FILE *f = rc == 0 ? fopen(tmp, "rb") : NULL;
+    if (f) { all = (int)fread(out, 1, (size_t)(outn - 1), f); fclose(f); out[all] = 0; }
+    remove(tmp);
+    return all > 0 ? 200 : -1;                           /* (the answer holds no secret; an error answer has no known field: "unavailable") */
+}
+#endif
+static SRWLOCK g_lw_lock = SRWLOCK_INIT;
+static int g_lw_state; static char g_lw_user[24], g_lw_err[24];      /* (g_lw_lock) */
+static volatile LONG g_lw_busy;
+typedef struct { int ask; char user[24]; char pass[136]; } LwJob;
+static void lw_wipe(void *p, size_t n) { volatile unsigned char *v = (volatile unsigned char *)p; while (n--) *v++ = 0; }
+static int lw_str(const char *js, const char *key, char *out, int n) {      /* "key": "value" of the lobby's JSON (plain values only) */
+    char pat[40]; snprintf(pat, sizeof pat, "\"%s\": \"", key);
+    const char *p = strstr(js, pat); int k = 0;
+    if (n > 0) out[0] = 0;
+    if (!p) return 0;
+    for (p += strlen(pat); *p && *p != '"' && k < n - 1; p++) out[k++] = *p;
+    out[k] = 0;
+    return 1;
+}
+static DWORD WINAPI lw_thread(void *arg) {
+    LwJob *j = (LwJob *)arg;
+    char resp[1024], nonce[64], body[1024], err[24] = "unavailable", user[24] = "", st[16] = "";
+    int ok = 0;
+    if (sk_post_json("/api/nonce", "{}", resp, sizeof resp) == 200 && lw_str(resp, "nonce", nonce, sizeof nonce) && nonce[0]) {
+        uint8_t pr[32]; char id[2 * LD_ID + 1], proof[65], esc[2 * sizeof j->pass + 1]; int e = 0;
+        hmac_sha256(g_ld_key, LD_KEY, (const uint8_t *)nonce, strlen(nonce), pr);
+        for (int i = 0; i < LD_ID; i++) snprintf(id + 2 * i, 3, "%02x", g_ld_id[i]);
+        for (int i = 0; i < 32; i++) snprintf(proof + 2 * i, 3, "%02x", pr[i]);
+        for (const unsigned char *q = (const unsigned char *)j->pass; *q; q++) {
+            if (*q < 0x20) continue;
+            if (*q == '"' || *q == '\\') esc[e++] = '\\';
+            esc[e++] = (char)*q;
+        }
+        esc[e] = 0;
+        if (j->ask) snprintf(body, sizeof body, "{\"id\": \"%s\", \"nonce\": \"%s\", \"proof\": \"%s\", \"ask\": \"state\"}", id, nonce, proof);
+        else snprintf(body, sizeof body, "{\"id\": \"%s\", \"nonce\": \"%s\", \"proof\": \"%s\", \"username\": \"%s\", \"password\": \"%s\"}", id, nonce, proof, j->user, esc);
+        if (sk_post_json("/api/link_web", body, resp, sizeof resp) == 200) {
+            if (lw_str(resp, "error", err, sizeof err)) ok = 0;
+            else if (lw_str(resp, "state", st, sizeof st)) { ok = 1; lw_str(resp, "username", user, sizeof user); err[0] = 0; }
+        }
+        lw_wipe(body, sizeof body); lw_wipe(esc, sizeof esc);
+    }
+    int ask = j->ask;
+    lw_wipe(j, sizeof *j); free(j);
+    AcquireSRWLockExclusive(&g_lw_lock);
+    if (ask) { if (ok) { g_lw_state = user[0] ? NET_LINK_LINKED : NET_LINK_NONE; snprintf(g_lw_user, sizeof g_lw_user, "%s", user); } else g_lw_state = NET_LINK_UNKNOWN; }
+    else if (ok) { g_lw_state = NET_LINK_LINKED; snprintf(g_lw_user, sizeof g_lw_user, "%s", user); g_lw_err[0] = 0; }
+    else { g_lw_state = NET_LINK_FAILED; snprintf(g_lw_err, sizeof g_lw_err, "%s", err); }
+    ReleaseSRWLockExclusive(&g_lw_lock);
+    if (!ask) say("link account: %s%s", ok ? "linked with the web account " : "not linked: ", ok ? user : err);
+    InterlockedExchange(&g_lw_busy, 0);
+    return 0;
+}
+static void lw_start(int ask, const char *user, const char *pass) {
+    if (!g_ld_on || InterlockedCompareExchange(&g_lw_busy, 1, 0)) return;
+    LwJob *j = (LwJob *)calloc(1, sizeof *j);
+    if (!j) { InterlockedExchange(&g_lw_busy, 0); return; }
+    j->ask = ask;
+    if (user) { int k = 0; for (const char *q = user; *q && k < (int)sizeof j->user - 1; q++) if (isalnum((unsigned char)*q) || *q == '_') j->user[k++] = *q; }
+    if (pass) snprintf(j->pass, sizeof j->pass, "%s", pass);
+    if (!ask) { AcquireSRWLockExclusive(&g_lw_lock); g_lw_state = NET_LINK_BUSY; ReleaseSRWLockExclusive(&g_lw_lock); }
+    HANDLE h = CreateThread(NULL, 0, lw_thread, j, 0, NULL);
+    if (h) CloseHandle(h); else { lw_wipe(j, sizeof *j); free(j); InterlockedExchange(&g_lw_busy, 0); }
+}
+void net_link_ask(void) { lw_start(1, NULL, NULL); }
+void net_link_web(const char *user, const char *pass) { lw_start(0, user, pass); }
+int net_link_get(char *user, int un, char *err, int en) {
+    AcquireSRWLockShared(&g_lw_lock);
+    int st = g_lw_state;
+    if (user && un > 0) snprintf(user, (size_t)un, "%s", g_lw_user);
+    if (err && en > 0) snprintf(err, (size_t)en, "%s", g_lw_err);
+    ReleaseSRWLockShared(&g_lw_lock);
+    return st;
+}

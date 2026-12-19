@@ -112,6 +112,13 @@ void net_crash_notice(int kind);
 /* (2026-12-04) this game's account code ("SSBU-" + base32 of graphics.ini ladder_id / ladder_key with a check), to log in on
  * the lobby's web pages; 0 without an identity (online play or the ladder off). n >= 96. */
 int net_account_code(char *out, int n);
+/* (2026-12-18) F1 > Online > Link account: a web account (a user name and a password made on the rankings page) becomes
+ * part of this game account (net_shop.inc). net_link_ask: is it linked already? (when the menu opens); net_link_web: link
+ * it; net_link_get -> NET_LINK_*, the linked user name, the lobby's refusal code. */
+enum { NET_LINK_UNKNOWN, NET_LINK_BUSY, NET_LINK_NONE, NET_LINK_LINKED, NET_LINK_FAILED };
+void net_link_ask(void);
+void net_link_web(const char *user, const char *pass);
+int net_link_get(char *user, int un, char *err, int en);
 /* (2026-11-22) a Battle Arena's table as the lobby last said it (ROOM_SCORE, every 2 s while this player is of the room):
  * every player of the room, most wins first. n = 0 or age_ms large: none to show. */
 typedef struct { int n, age_ms; unsigned gid; struct { char name[33]; int w, l, me, rank, rating; } row[16]; } NetRoomScore;   /* rank: NET_RANK_* (2026-12-01) */

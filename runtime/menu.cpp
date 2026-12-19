@@ -1905,6 +1905,45 @@ static void sec_account_code(void) {
         ImGui::TreePop();
     }
 }
+/* (2026-12-18) Link account: the web account made on the rankings page (a user name and a password) joins this game
+ * account, one wallet from then on (net_shop.inc net_link_web). The steps are on screen, in English and in Spanish. */
+static void sec_link_account(void) {
+    static char user[24], pass[130], linked[24], err[24];
+    static bool asked;
+    char c[128];
+    if (!net_account_code(c, sizeof c)) return;
+    if (!asked) { asked = true; net_link_ask(); }
+    int st = net_link_get(linked, sizeof linked, err, sizeof err);
+    if (st == NET_LINK_LINKED) { ImGui::TextColored(ImVec4(0.45f, 0.9f, 0.45f, 1), "Web account linked: %s  (cuenta web enlazada)", linked); return; }
+    if (!ImGui::TreeNode("Link account (enlazar tu cuenta de la pagina del ranking)##lw")) return;
+    help("1. Make your account on the rankings page (Predicciones > Crear cuenta).\n"
+         "2. Type that same user name and password here and press Link.\n"
+         "3. Done: the web account and this game account are one from now on. It is done once and cannot be undone.");
+    help("1. Crea tu cuenta en la pagina del ranking (Predicciones > Crear cuenta).\n"
+         "2. Escribe aqui ese mismo usuario y contrasena y presiona Link.\n"
+         "3. Listo: la cuenta web y esta cuenta del juego son una sola. Se hace una vez y no se puede deshacer.");
+    ImGui::SetNextItemWidth(260); ImGui::InputTextWithHint("User name (usuario)##lwu", "usuario", user, sizeof user);
+    ImGui::SetNextItemWidth(260); ImGui::InputTextWithHint("Password (contrasena)##lwp", "contrasena", pass, sizeof pass, ImGuiInputTextFlags_Password);
+    bool busy = st == NET_LINK_BUSY, ready = strlen(user) >= 3 && strlen(pass) >= 8;
+    ImGui::BeginDisabled(busy || !ready);
+    if (ImGui::Button(busy ? "Linking...##lwgo" : "Link##lwgo")) {
+        net_link_web(user, pass);
+        memset(pass, 0, sizeof pass);                    /* (the password stays nowhere in the menu) */
+        printf("menu: link account asked\n"); fflush(stdout);
+    }
+    ImGui::EndDisabled();
+    if (!busy && !ready) { ImGui::SameLine(); ImGui::TextDisabled("(user name: 3 or more; password: 8 or more)"); }
+    if (st == NET_LINK_FAILED) {
+        const char *m = !strcmp(err, "bad_login") ? "Wrong user name or password. (Usuario o contrasena incorrectos.)"
+            : !strcmp(err, "locked") ? "Too many wrong tries: wait 15 minutes. (Demasiados intentos: espera 15 minutos.)"
+            : !strcmp(err, "web_linked") ? "That web account is linked to another game account. (Esa cuenta web ya esta enlazada a otra cuenta del juego.)"
+            : !strcmp(err, "game_linked") ? "This game account has a web account already. (Esta cuenta del juego ya tiene una cuenta web.)"
+            : !strcmp(err, "bad_name") || !strcmp(err, "weak_password") ? "Check the user name and the password. (Revisa el usuario y la contrasena.)"
+            : "The server did not answer: try again in a moment. (El servidor no respondio: intenta de nuevo en un momento.)";
+        ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", m);
+    }
+    ImGui::TreePop();
+}
 static void sec_rank(void) {
     NetLadder ld; net_ladder_get(&ld);
     if (ld.state == NET_LADDER_UNRANKED) { ImGui::TextDisabled("Rank: not ranked (%s)", ld.text); return; }
@@ -2001,6 +2040,7 @@ static void sec_online(void) {
     if (ns.state == NET_CONNECTED && ns.ping_ms >= 0) { ImGui::SameLine(); ImGui::Text("  ping %d ms", ns.ping_ms); }
     sec_rank();
     sec_account_code();
+    sec_link_account();
     sec_club();
     if (menu_online_mode_closed()) {      /* (2026-12-06) the Online mode is closed: rivals are found in the Ranked Room */
         ImGui::Separator();
@@ -4866,7 +4906,7 @@ static void sec_rooms(void) {
     static int sel = -1;
     static char pop_title[96], pop_text[512];
     int state = 0, n = net_rooms_get(rooms, 32, &state);
-    {   char c[128]; if (net_account_code(c, sizeof c)) { sec_account_code(); ImGui::Separator(); } }
+    {   char c[128]; if (net_account_code(c, sizeof c)) { sec_account_code(); sec_link_account(); ImGui::Separator(); } }
     sec_club(); ImGui::Separator();      /* (owner: the invite and copy buttons were not in this tab) */
     if (!state) {
         help("Online play is off: Experimental > Online play.");
