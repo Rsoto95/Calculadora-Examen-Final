@@ -593,6 +593,7 @@ void net_shop_op(int op, uint32_t arg, const char *text) {
     g_sh_tx = 0;
     say("shop: op %d (%u %s)", op, arg, text ? text : "");
 }
+static void lw_test_once(uint64_t t);
 static void shop_send(uint64_t t) {                     /* (client thread) */
     uint8_t p[4 + 8 + 2 + 1 + 4 + 40];
     AcquireSRWLockShared(&g_sh_lock);
@@ -605,6 +606,7 @@ static void shop_send(uint64_t t) {                     /* (client thread) */
     g_sh_tx = t;
 }
 static void shop_tick(uint64_t t) {                     /* (client thread, joined) */
+    lw_test_once(t);
     AcquireSRWLockShared(&g_sh_lock); int req = g_sh_pending, off = g_sh.known && g_sh.off[0]; ReleaseSRWLockShared(&g_sh_lock);
     if (req) { if (t - g_sh_tx >= 400) shop_send(t); return; }
     int watching = t - (uint64_t)g_sh_watch < 3000;
@@ -835,6 +837,24 @@ static void lw_start(int ask, const char *user, const char *pass) {
     if (!ask) { AcquireSRWLockExclusive(&g_lw_lock); g_lw_state = NET_LINK_BUSY; ReleaseSRWLockExclusive(&g_lw_lock); }
     HANDLE h = CreateThread(NULL, 0, lw_thread, j, 0, NULL);
     if (h) CloseHandle(h); else { lw_wipe(j, sizeof *j); free(j); InterlockedExchange(&g_lw_busy, 0); }
+}
+/* (TEST ONLY, a local lobby: SSBU_ONLINE_DEV=1) SSBU_LINK_TEST="<user> <password>": the link asked by itself 15 s after
+ * the game is online, then the state asked again; the log's "link account:" lines tell */
+static void lw_test_once(uint64_t t) {
+    static int step; static uint64_t t0;
+    if (step > 2) return;
+    const char *e = getenv("SSBU_LINK_TEST"), *dev = getenv("SSBU_ONLINE_DEV");
+    if (!e || !*e || !dev || strcmp(dev, "1") || !g_ld_on) { step = 3; return; }
+    if (!t0) t0 = t;
+    if (step == 0 && t - t0 > 15000) {
+        char u[24] = "", pw[136] = ""; const char *sp = strchr(e, ' ');
+        if (sp) { snprintf(u, sizeof u, "%.*s", (int)(sp - e), e); snprintf(pw, sizeof pw, "%s", sp + 1); }
+        lw_start(0, u, pw); step = 1;
+    } else if (step == 1 && t - t0 > 25000) { lw_start(1, NULL, NULL); step = 2; }
+    else if (step == 2 && t - t0 > 32000) {
+        char u[24], er[24]; int st = net_link_get(u, sizeof u, er, sizeof er);
+        say("link account: test: state %d user '%s' err '%s'", st, u, er); step = 3;
+    }
 }
 void net_link_ask(void) { lw_start(1, NULL, NULL); }
 void net_link_web(const char *user, const char *pass) { lw_start(0, user, pass); }
