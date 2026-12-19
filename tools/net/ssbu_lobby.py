@@ -193,6 +193,7 @@ import unicodedata
 import collections
 import hashlib
 import hmac
+import html
 import select
 import socket
 import sqlite3
@@ -250,6 +251,12 @@ try:                         # (2026-12-10) shop.py, the same way: SotoCoins, th
     _spec.loader.exec_module(shop_mod)
 except (ImportError, OSError):
     shop_mod = None
+try:                         # (2026-12-18) partner.py, the same way: a partner site's door to accounts and SotoCoins
+    _spec = importlib.util.spec_from_file_location("partner", os.path.join(os.path.dirname(os.path.abspath(__file__)), "partner.py"))
+    partner_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(partner_mod)
+except (ImportError, OSError):
+    partner_mod = None
 try:                         # (2026-12-05) replays.py, the same way: every online fight's replay (plan/replays.md)
     _spec = importlib.util.spec_from_file_location("replays", os.path.join(os.path.dirname(os.path.abspath(__file__)), "replays.py"))
     replays_mod = importlib.util.module_from_spec(_spec)
@@ -2379,6 +2386,21 @@ class TourneyMixin:
                 raise tournament_mod.Error("log in again (paste your account code)")
         return v
 
+    def web_partner_link(self, token, a, now):
+        """(2026-12-18) /enlazar: the member logged in here and said yes -> the partner's address with a one-use code
+        (partner.py link_code) and the partner's own state. The address is the lobby's own setting."""
+        if self.partner is None or not self.partner_callback:
+            raise tournament_mod.Error("este servidor no enlaza cuentas")
+        v = self.web_who(token, now)
+        try:
+            code = self.partner.link_code(bytes.fromhex(v[0]), a.get("state"))
+        except partner_mod.Refused as e:
+            raise tournament_mod.Error("El enlace ya no sirve: vuelve a empezar desde la pagina de %s." % (self.partner_name or "predicciones")
+                                       if e.code == "bad_state" else "Hay muchos enlaces en espera: intenta en un minuto.")
+        self.web_tokens.pop(token, None)          # (that login was only for this)
+        sep = "&" if "?" in self.partner_callback else "?"
+        return {"url": self.partner_callback + sep + urllib.parse.urlencode({"code": code, "state": a.get("state")})}
+
     def web_logout(self, token):
         """(2026-12-05) /api/logout: that login ends now"""
         self.web_tokens.pop(token or "", None)
@@ -2591,6 +2613,9 @@ class Lobby(TourneyMixin):
         self.coli_at = 0.0        # when COLI_STATE went to everyone last
         self.coli_wait = None     # when the countdown ended with a fighter away (COLI_WAIT_FOR)
         self.club_secret = None   # (2026-12-10) --club-invite-secret: signs the members' invitation links (alta.py checks them)
+        self.partner = None       # (2026-12-18) partner.Partner (--partner-key): a partner site's door to accounts and SotoCoins
+        self.partner_callback = ""    # --partner-callback: where /enlazar sends the member back (never taken from a request)
+        self.partner_name = ""        # --partner-name: how /enlazar calls the partner
         self.shop_used = collections.deque(maxlen=1000)    # 3.5: item files downloaded (the web thread; shop_drain)
 
     def say(self, *what):
@@ -6654,6 +6679,67 @@ function autoLoad() {                                 // (not while the organize
 
 # (2026-12-01) the ladder page signs the admin login with the tournament page's SHA-256 / HMAC-SHA256 (one copy of them)
 LADDER_PAGE = LADDER_PAGE.replace("/*SHA_JS*/", TOURNEY_PAGE[TOURNEY_PAGE.index("function sha256"):TOURNEY_PAGE.index("const hex = b =>")])
+# (2026-12-18) /enlazar: a member links its account with the partner site (partner.py), with the tournament page's
+# account-code login (the code is used in this page only: it never goes to the partner)
+LINK_PAGE = """<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Enlazar tu cuenta</title>
+<style>
+:root { --bg: #161615; --fg: #ecece8; --muted: #9a9a93; --line: #2e2e2b; --card: #1f1f1d; --accent: #fb923c; --bad: #f87171; }
+* { box-sizing: border-box; } body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 520px; margin: 0 auto; padding: 28px 16px; } h1 { font-size: 22px; margin: 0 0 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 14px 0; }
+li { margin: 4px 0; } .muted { color: var(--muted); font-size: 14px; } #msg { color: var(--bad); min-height: 1.5em; }
+input, button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; width: 100%; }
+button { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 600; cursor: pointer; margin-top: 10px; }
+button:disabled { opacity: .5; cursor: default; }
+</style></head><body><main>
+<h1>Enlazar tu cuenta con /*PARTNER*/</h1>
+<div class=card>
+<p>/*PARTNER*/ quiere saber qui&eacute;n eres en el club para guardar tus predicciones.</p>
+<ul>
+<li>Ver&aacute; tu nombre de jugador y tus SotoCoins.</li>
+<li>Nunca ver&aacute; tu c&oacute;digo de cuenta: se queda en esta p&aacute;gina.</li>
+<li>Pega tu c&oacute;digo solo aqu&iacute;. Nunca en otra p&aacute;gina, aunque te lo pidan.</li>
+</ul></div>
+<div class=card id=form>
+<p><b>Tu c&oacute;digo de cuenta</b><br><span class=muted>En el juego: F1 &gt; Online &gt; Account code &gt; Copy.</span></p>
+<input id=code type=password autocomplete=off placeholder="Pega aqu&iacute; tu c&oacute;digo">
+<button id=go>Enlazar mi cuenta</button>
+<p id=msg></p>
+</div>
+<script>
+"use strict";
+/*LOGIN_JS*/
+const hex = b => b.map(x => x.toString(16).padStart(2, "0")).join("");
+const state = new URLSearchParams(location.search).get("state") || "";
+const msg = t => { document.getElementById("msg").textContent = t; };
+async function api(path, args, tok) {
+  const r = await fetch("api/" + path, {method: "POST", headers: {"Content-Type": "application/json", "Authorization": "Bearer " + (tok || "")},
+                                        body: JSON.stringify(args || {})});
+  return r.json();
+}
+async function link() {
+  const b = codeBytes(document.getElementById("code").value);
+  if (!b) { msg("Ese no es un c\u00f3digo de cuenta (F1 > Online > Account code > Copy)."); return; }
+  const go = document.getElementById("go"); go.disabled = true;
+  try {
+    const n = await api("nonce", {}); if (n.error) throw n.error;
+    const enc = Array.from(new TextEncoder().encode(n.nonce));
+    const r = await api("login", {id: hex(b.slice(0, 16)), nonce: n.nonce, proof: hex(hmac256(b.slice(16, 48), enc))});
+    if (r.error) throw r.error;
+    const l = await api("partner_link", {state: state}, r.token);
+    if (l.error) throw l.error;
+    document.getElementById("code").value = "";
+    location.replace(l.url);
+  } catch (e) { msg(typeof e === "string" ? e : "No se pudo: intenta otra vez."); go.disabled = false; }
+}
+if (!/^[A-Za-z0-9_-]{16,128}$/.test(state)) {
+  document.getElementById("form").innerHTML = "<p>Abre esta p\u00e1gina desde el bot\u00f3n de la p\u00e1gina de predicciones.</p>";
+} else { document.getElementById("go").onclick = link; }
+</script></main></body></html>
+"""
+LINK_PAGE = LINK_PAGE.replace("/*LOGIN_JS*/", TOURNEY_PAGE[TOURNEY_PAGE.index("const B32"):TOURNEY_PAGE.index("const hex = b =>")])
 # (2026-12-04) /live: the ladder page's style and rank pictures, the tournament page's account-code login (one copy of each)
 LIVE_PAGE = "" if live_mod is None else live_mod.LIVE_PAGE.replace(
     "/*CSS*/", LADDER_PAGE[LADDER_PAGE.index("<style>") + len("<style>"):LADDER_PAGE.index("</style>")]).replace(
@@ -6902,6 +6988,9 @@ def start_status_server(lobby, bind, port, started):
                 return 200, online_json(lobby, time.monotonic()).encode(), "application/json"
             if ld is not None and path == "/ladder":
                 return 200, LADDER_PAGE.encode(), "text/html; charset=utf-8"
+            if path == "/enlazar" and lobby.partner is not None and lobby.partner_callback:      # (2026-12-18) partner.py
+                return 200, LINK_PAGE.replace("/*PARTNER*/", html.escape(lobby.partner_name or "el sitio de predicciones")).encode(), \
+                    "text/html; charset=utf-8"
             if ld is not None and path == "/ladder.json":
                 rows = ld.table()
                 for row in rows:                    # (2026-11-03) the fighters each player used most, for the icons
@@ -7153,6 +7242,9 @@ def start_status_server(lobby, bind, port, started):
             if path == "/api/juke/up" or path.startswith("/api/juke/up/"):      # 3.9: a player's MP3 for the jukebox, from its game
                 self.juke_upload(replay_limit, path[len("/api/juke/up/"):] if path.startswith("/api/juke/up/") else "")
                 return
+            if path.startswith("/api/partner/"):               # (2026-12-18) the partner site's signed calls (partner.py)
+                self.partner_call(path)
+                return
             if path.startswith("/api/replay/") and path.endswith("/suspect"):      # (2026-12-06) it did not play as the fight did
                 self.replay_suspect(replay_limit, path[len("/api/replay/"):-len("/suspect")])
                 return
@@ -7196,6 +7288,9 @@ def start_status_server(lobby, bind, port, started):
                     elif path == "/api/logout":                 # (2026-12-05) the login ends now
                         out = lobby.web_call(lambda now: lobby.web_logout(tok))
                         code = 200
+                    elif path == "/api/partner_link" and partner_mod is not None:      # (2026-12-18) /enlazar: the member's yes
+                        out = lobby.web_call(lambda now: lobby.web_partner_link(tok, a, now))
+                        code = 200
                     elif path == "/api/ladder_login":           # (2026-12-01) the ladder's admin panel
                         out = lobby.web_call(lambda now: lobby.web_ladder_login(a, now))
                         code = 200
@@ -7237,6 +7332,32 @@ def start_status_server(lobby, bind, port, started):
         def do_HEAD(self):
             code, _, ctype = self.route()
             self.head(code, b"", ctype)
+
+        def partner_call(self, path):
+            """(2026-12-18) POST /api/partner/<call>: signed by the partner's server over the body's own bytes (partner.py
+            signed); the call itself runs on the lobby's thread (the one writer of the database). 401: not the partner;
+            503: not done or not known (the partner asks again, or inspects its op)"""
+            pt, code, out = lobby.partner, 404, {"error": "not_found"}
+            if pt is not None and partner_mod is not None:
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    if not 0 <= n <= partner_mod.BODY_MOST:
+                        raise ValueError("too big")
+                    raw = self.rfile.read(n) if n else b""
+                    if not partner_mod.signed(pt.key, self.headers.get("X-Partner-Time"), path, raw, self.headers.get("X-Partner-Sign"), time.time()):
+                        code, out = 401, {"error": "bad_signature"}
+                    else:
+                        a = json.loads(raw or b"{}")
+                        call = path[len("/api/partner/"):]
+                        code, out = 200, lobby.web_call(lambda now: pt.handle(call, a), timeout=15.0)
+                except (ValueError, OSError):
+                    code, out = 400, {"error": "bad_request"}
+                except Exception as e:      # (the lobby busy, or the call failed inside: nothing half done, partner.py)
+                    lobby.say("partner: a call failed: %s" % (e,))
+                    code, out = 503, {"error": "unavailable"}
+            body = json.dumps(out).encode()
+            self.head(code, body, "application/json")
+            self.wfile.write(body)
 
         def do_OPTIONS(self):
             self.head(204, b"", "text/plain")
@@ -7285,6 +7406,10 @@ def main():
                     help="live streams (/live): MediaMTX's control API (deploy_live.sh); off: no /live watcher")
     ap.add_argument("--replays-dir", default="", help="replays: the folder of the games' uploaded replays (replays.py; empty: no replays)")
     ap.add_argument("--club-invite-secret", default="", help="a file with the secret (hex) shared with alta.py: members can make invitation links")
+    ap.add_argument("--partner-key", default="", help="a file with the key (hex, 32 bytes or more) shared with the partner site: "
+                    "its signed calls on /api/partner/ and the members' /enlazar page (partner.py); none: no such door")
+    ap.add_argument("--partner-callback", default="", help="the partner site's https address /enlazar sends a member back to")
+    ap.add_argument("--partner-name", default="FGC HN", help="how /enlazar calls the partner site")
     ap.add_argument("--shop-dir", default="", help="SotoCoins shop: catalog.json, items/, thumbs/, wanted.txt (default: shop beside --ladder-db; tools/shop)")
     ap.add_argument("--coins-give", nargs=2, metavar=("NAME", "COINS"), help="SotoCoins: give (negative: take) coins to an account, and exit")
     ap.add_argument("--coins-ledger", metavar="NAME", help="SotoCoins: an account's balance and its last movements, and exit")
@@ -7418,6 +7543,15 @@ def main():
         if o.club_invite_secret:
             with open(o.club_invite_secret) as f:
                 lobby.club_secret = bytes.fromhex(f.read().strip())
+        if o.partner_key and partner_mod is not None:    # (2026-12-18) a partner site's door to accounts and SotoCoins
+            with open(o.partner_key) as f:
+                pkey = bytes.fromhex(f.read().strip())
+            ok_back = o.partner_callback.startswith("https://") or o.partner_callback.startswith("http://127.0.0.1")
+            lobby.partner = partner_mod.Partner(ladder.db, lobby.shop, pkey, log=lobby.say,
+                                                pause_file=os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "partner.pause"))
+            lobby.partner_callback, lobby.partner_name = (o.partner_callback if ok_back else ""), o.partner_name
+            lobby.say("partner: %s may link accounts and move SotoCoins (/api/partner/; /enlazar %s)"
+                      % (o.partner_name, "on" if ok_back else "off: --partner-callback must be an https address"))
         lobby.say("shop: SotoCoins on (%s)" % lobby.shop_dir)
     lobby.replays = None
     if o.replays_dir and replays_mod is not None:      # (2026-12-05) every online fight's replay
