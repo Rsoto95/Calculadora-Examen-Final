@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -256,6 +257,104 @@ class PartnerTest(unittest.TestCase):
             P.Partner(self.ld.db, self.shop, b"short")
 
 
+    # ---- web accounts (2026-12-18): a user name and a password from the partner's page, linked from the game later
+    def web(self, call, user="Carla_9", pw="clave-larga-1", ip=None):
+        self.ips = getattr(self, "ips", 0) + 1        # (one account for an address: a new address every time, unless told)
+        return self.pt.handle(call, {"username": user, "password": pw, "ip": ip or "190.1.2.%d" % self.ips})
+
+    def test_web_account_made_once_with_its_coins(self):
+        made = self.web("register")
+        self.assertEqual((made["name"], made["created"], made["available"]), ("Carla_9", True, P.WEB_COINS), made)
+        sub = made["subject"]
+        self.assertEqual(self.pt.handle("balance", {"subject": sub})["available"], P.WEB_COINS)
+        self.assertEqual(self.pt.handle("balance", {"subject": sub})["name"], "Carla_9")
+        self.assertIsNone(self.ld.db.execute("SELECT 1 FROM players WHERE name = 'Carla_9'").fetchone())      # (not on the ladder)
+        self.assertEqual(self.web("register"), {"error": "name_taken"})
+        self.assertEqual(self.web("register", user="carla_9", pw="otra-clave-22"), {"error": "name_taken"})    # (another case)
+        self.assertEqual(self.web("register", user="ana"), {"error": "name_taken"})                              # (a player's name)
+        self.assertEqual(self.web("register", user="x"), {"error": "bad_name"})
+        self.assertEqual(self.web("register", user="con espacio"), {"error": "bad_name"})
+        self.assertEqual(self.web("register", user="Dora", pw="corta"), {"error": "weak_password"})
+        self.assertEqual(self.web("register", user="Dora", pw=12345678), {"error": "weak_password"})
+        # the password itself is nowhere in the database
+        dump = b"".join(str(r).encode() for t in ("web_users", "partner_ops", "coin_ledger") for r in self.ld.db.execute("SELECT * FROM " + t))
+        self.assertNotIn(b"clave-larga-1", dump)
+        # it works as any subject: coins set aside and paid
+        self.assertEqual(self.reserve("w1", sub, 400)["state"], "held")
+        self.assertEqual(self.pt.handle("balance", {"subject": sub})["available"], P.WEB_COINS - 400)
+
+    def test_web_accounts_limits(self):
+        self.assertTrue(self.web("register", user="uno_1", ip="200.1.1.1")["created"])
+        self.assertEqual(self.web("register", user="uno_2", ip="200.1.1.1"), {"error": "too_many"})      # one for an address
+        self.clock.t += 40 * 86400.0
+        self.assertEqual(self.web("register", user="uno_2", ip="200.1.1.1"), {"error": "too_many"})      # (ever)
+        self.assertTrue(self.web("register", user="otra_ip", ip="200.9.9.9")["created"])
+        self.assertEqual(self.pt.handle("register", {"username": "sin_ip", "password": "clave-larga-1"}), {"error": "bad_request"})
+        self.assertEqual(self.pt.handle("register", {"username": "sin_ip", "password": "clave-larga-1", "ip": " "}), {"error": "bad_request"})
+        with mock.patch.object(P, "WEB_PER_DAY", 2):
+            self.assertTrue(self.web("register", user="dia_1", ip="a")["created"])
+            self.assertEqual(self.web("register", user="dia_2", ip="b"), {"error": "too_many"})
+
+    def test_web_login_and_lock(self):
+        sub = self.web("register")["subject"]
+        ok = self.web("login")
+        self.assertEqual((ok["subject"], ok["name"], ok["linked_game"]), (sub, "Carla_9", False), ok)
+        self.assertEqual(self.web("login", user="CARLA_9")["subject"], sub)
+        self.assertEqual(self.web("login", pw="otra-clave-22"), {"error": "bad_login"})
+        self.assertEqual(self.web("login", user="nadie_aqui"), {"error": "bad_login"})          # (the same answer)
+        self.assertEqual(self.pt.web_salt("nadie_aqui"), self.pt.web_salt("Nadie_Aqui"))       # (and the same salt every time)
+        self.assertTrue(self.web("login")["subject"])                                           # (a right one clears the count)
+        for _ in range(P.WEB_FAILS):
+            self.assertEqual(self.web("login", pw="otra-clave-22"), {"error": "bad_login"})
+        self.assertEqual(self.web("login"), {"error": "locked"})                                # (even the right password)
+        self.clock.t += P.WEB_LOCK_S + 1
+        self.assertEqual(self.web("login")["subject"], sub)
+        # worked out off the lobby's thread (with_hash): the same answers
+        a = self.pt.with_hash({"username": "Carla_9", "password": "clave-larga-1"}, lambda fn: fn())
+        self.assertEqual(a["_hash"], P.pw_hash("clave-larga-1", a["_salt"]))
+        self.assertEqual(self.pt.handle("login", a)["subject"], sub)
+        self.assertEqual(self.pt.handle("login", dict(a, _hash=b"x" * 32)), {"error": "bad_login"})
+        new = self.pt.with_hash({"username": "Elena", "password": "clave-larga-2"}, lambda fn: self.fail("no loop for a new one"), new=True)
+        self.assertTrue(self.pt.handle("register", dict(new, ip="201.7.7.7"))["created"])
+        self.assertTrue(self.web("login", user="Elena", pw="clave-larga-2")["subject"])
+
+    def test_link_from_the_game(self):
+        sub = self.web("register")["subject"]
+        self.assertEqual(self.reserve("w1", sub, 300, market="mw")["state"], "held")
+        cred = {"username": "Carla_9", "password": "clave-larga-1"}
+        with self.assertRaises(P.Refused) as e:
+            self.pt.link_web(self.a, dict(cred, password="otra-clave-22"))
+        self.assertEqual(e.exception.code, "bad_login")
+        out = self.pt.link_web(self.a, cred)
+        self.assertEqual((out["state"], out["already"], out["username"], out["moved"], out["balance"]),
+                         ("linked", False, "Carla_9", P.WEB_COINS - 300, 100 + P.WEB_COINS - 300), out)
+        self.assertEqual(self.pt.web_of(self.a), "Carla_9")
+        self.assertIsNone(self.pt.web_of(self.b))
+        # one wallet: the web subject and the game's own subject say the same, with the game account's name
+        for s in (sub, self.sa):
+            b = self.pt.handle("balance", {"subject": s})
+            self.assertEqual((b["name"], b["available"], b["held"]), ("Ana", 800, 300), b)
+        lg = self.web("login")
+        self.assertEqual((lg["subject"], lg["name"], lg["linked_game"]), (sub, "Ana", True), lg)
+        # the coins set aside before the link are paid to the one wallet
+        st = self.pt.handle("settle", {"op": "sw", "market": "mw", "revision": "r1", "items": [{"reservation": "w1", "credit": 300}]})
+        self.assertEqual(st["state"], "settled", st)
+        self.assertEqual(self.shop.balance(self.a), 1100)
+        # again: nothing more moves; another game account, another web account: refused
+        again = self.pt.link_web(self.a, cred)
+        self.assertEqual((again["already"], again["balance"]), (True, 1100), again)
+        with self.assertRaises(P.Refused) as e:
+            self.pt.link_web(self.b, cred)
+        self.assertEqual(e.exception.code, "web_linked")
+        self.web("register", user="Segunda")
+        with self.assertRaises(P.Refused) as e:
+            self.pt.link_web(self.a, {"username": "Segunda", "password": "clave-larga-1"})
+        self.assertEqual(e.exception.code, "game_linked")
+        self.assertEqual(self.shop.balance(self.a), 1100)
+        total = self.ld.db.execute("SELECT SUM(delta) FROM coin_ledger").fetchone()[0]
+        self.assertEqual(total, 100 + 100 + 2 * P.WEB_COINS)      # (nothing made or lost by the link)
+
+
 class LobbyPartnerTest(unittest.TestCase):
     """the whole way through a lobby: the member's login on /enlazar, the one-use code, the partner's signed calls"""
 
@@ -343,6 +442,36 @@ class LobbyPartnerTest(unittest.TestCase):
         self.assertEqual(self.call("balance", {"subject": sub})[1], dict(self.call("balance", {"subject": sub})[1], available=100, held=0))
         self.assertEqual(self.call("nope", {})[1], {"error": "not_found"})
         self.assertEqual(self.post("/api/partner/inspect", None, {"X-Partner-Time": "x", "X-Partner-Sign": "y"}, raw=b"{")[0], 401)
+
+
+    def test_web_account_and_the_games_link(self):
+        """the partner's page makes a web account; the game (its account's proof) links it with user name and password"""
+        code, made = self.call("register", {"username": "Carla_9", "password": "clave-larga-1", "ip": "190.1.2.3"})
+        self.assertEqual((code, made.get("name"), made.get("available")), (200, "Carla_9", P.WEB_COINS), made)
+        self.assertEqual(self.post("/api/partner/register", {"username": "Otra_1", "password": "clave-larga-1"})[0], 401)
+        self.assertEqual(self.call("login", {"username": "Carla_9", "password": "clave-larga-1"})[1]["subject"], made["subject"])
+        self.assertEqual(self.call("login", {"username": "Carla_9", "password": "no-es-la-clave"})[1], {"error": "bad_login"})
+
+        def link(user, pw, **more):
+            _, n = self.post("/api/nonce", {})
+            proof = hmac.new(self.akey, n["nonce"].encode(), hashlib.sha256).hexdigest()
+            return self.post("/api/link_web", dict({"id": self.pid.hex(), "nonce": n["nonce"], "proof": proof, "username": user, "password": pw}, **more))[1]
+        self.assertEqual(link("Carla_9", "x", ask="state"), {"state": "state", "username": ""})
+        self.assertEqual(link("Carla_9", "no-es-la-clave"), {"error": "bad_login"})
+        _, n = self.post("/api/nonce", {})
+        self.assertEqual(self.post("/api/link_web", {"id": self.pid.hex(), "nonce": n["nonce"], "proof": "00" * 32,
+                                                     "username": "Carla_9", "password": "clave-larga-1"})[1], {"error": "no_account"})
+        out = link("Carla_9", "clave-larga-1")
+        self.assertEqual((out.get("state"), out.get("already"), out.get("balance")), ("linked", False, 100 + P.WEB_COINS), out)
+        self.assertEqual(link("", "", ask="state"), {"state": "state", "username": "Carla_9"})
+        bal = self.call("balance", {"subject": made["subject"]})[1]
+        self.assertEqual((bal["name"], bal["available"]), ("Ana", 100 + P.WEB_COINS), bal)
+        self.p.kill()
+        self.p.wait()
+        log = self.p.stdout.read().decode("utf-8", "replace")
+        self.assertIn("web account Carla_9 linked to Ana", log)
+        self.assertNotIn("clave-larga-1", log)
+        self.assertNotIn("no-es-la-clave", log)
 
 
 class LobbyWithoutPartnerTest(unittest.TestCase):

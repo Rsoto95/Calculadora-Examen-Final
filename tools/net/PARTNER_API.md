@@ -85,3 +85,36 @@ Settle:
 - The limits above (1000 per reservation, 5000 held per account) are first values.
 - People without a SotoSmash account cannot link.
 - A free prediction makes no wallet call, so it needs only `exchange`.
+
+## Version 1.1: web accounts (2026-12-18)
+
+Someone without the game can have a SotoSmash account made from your page, with a user name and a password. Your
+server sends both in a signed call. Never store or log the password, and never put it in a URL.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `register` | `username`, `password`, `ip` | `subject`, `name`, `created`, `available`, `currency` |
+| `login` | `username`, `password` | `subject`, `name`, `username`, `linked_game` |
+
+- `username`: 3 to 20 of `A-Z a-z 0-9 _`. Case is kept for display and ignored for uniqueness. A name a player of
+  the game already uses is taken too.
+- `password`: 8 to 128 characters. SotoSmash keeps only a salted scrypt of it.
+- `ip`: the visitor's own address as your edge saw it (`CF-Connecting-IP`). It is required. One web account per
+  address, ever.
+- A new web account starts with 1000 SotoCoins. Its `subject` works with `balance`, `reserve`, `release`, `settle`
+  and `correct` like any other.
+- Later the person can link the web account from the game (F1 > Online > Link account). From then on the same
+  `subject` is the game account: one wallet, the game account's name in `name`, and `linked_game` true.
+
+Errors (`{"error": code}`, HTTP 200, nothing kept, the call can be made again):
+
+| Code | Meaning |
+| --- | --- |
+| `bad_name` | the user name does not fit the rule |
+| `weak_password` | the password is shorter than 8 or longer than 128 |
+| `name_taken` | a web account or a player has that name |
+| `too_many` | that address already made its account, or today's total (200) is reached |
+| `bad_request` | `ip` is missing |
+| `bad_login` | wrong user name or password (the same answer for both) |
+| `locked` | 8 wrong passwords in a row: no password is taken for 15 minutes |
+| `no_account` | the linked game account is banned |

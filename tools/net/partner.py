@@ -31,6 +31,15 @@ THE CALLS are signed by the partner's server: X-Partner-Time (unix seconds, with
 X-Partner-Sign = hex HMAC-SHA256(key, time + "\\n" + path + "\\n" + body). A call repeated inside the window changes
 nothing (once only, above).
 
+WEB ACCOUNTS (2026-12-18, owner: "que la persona pueda crear una cuenta de sotosmash desde la pagina de rankings con usuario
+y contrasena ... y un boton dentro del juego de Link account"). Someone without the game makes an account on the partner's
+page: a user name and a password (register), WEB_COINS coins to start with, no place on the ladder, one account for an address (WEB_PER_IP). The partner's server
+sends both in its signed call; only a salted scrypt of the password is kept, and it is never logged. Later, with the game:
+F1 > Online > Link account sends that user name and password to the lobby's own /api/link_web with the game account's
+proof (link_web): the web account's coins and coins set aside become the game account's, for good. One web account for a
+game account, one game account for a web account. The web account's subject stays the same and is the game account from
+then on. The scrypt is worked out OFF the lobby's thread (with_hash: it takes some 50 ms, a fight's relay must not wait).
+
 Python 3.8+, standard library only. No game content."""
 import hashlib
 import hmac
@@ -49,6 +58,12 @@ LINK_CODE_S = 120.0               # a link code is changed for its subject withi
 LINK_CODES_MOST = 1000
 SIGN_WINDOW_S = 120.0
 BODY_MOST = 256 * 1024            # a call's body (a settlement of SETTLE_MOST reservations fits)
+WEB_COINS = 1000                  # coins a web account starts with (owner 2026-12-18)
+WEB_PER_IP = 1                    # web accounts made from one address, ever (owner 2026-12-18: "una sola cuenta por ip")
+WEB_PER_DAY = 200                 # web accounts made in a day, all addresses
+WEB_PW_MIN, WEB_PW_MAX = 8, 128   # a password's length
+WEB_FAILS, WEB_LOCK_S = 8, 900.0  # wrong passwords in a row -> the account takes no password for this long
+USER_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,96}$")
 STATE_RE = re.compile(r"^[A-Za-z0-9_\-]{16,128}$")
 
@@ -60,6 +75,10 @@ CREATE TABLE IF NOT EXISTS partner_holds (op TEXT PRIMARY KEY, account BLOB NOT 
     amount INTEGER NOT NULL CHECK (amount > 0), state TEXT NOT NULL, made REAL NOT NULL, closed REAL, closed_by TEXT);
 CREATE INDEX IF NOT EXISTS partner_holds_market ON partner_holds (market, state);
 CREATE INDEX IF NOT EXISTS partner_holds_account ON partner_holds (account, state);
+CREATE TABLE IF NOT EXISTS web_users (username TEXT PRIMARY KEY, shown TEXT NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL,
+    account BLOB NOT NULL UNIQUE, created REAL NOT NULL, ip TEXT NOT NULL DEFAULT '', linked_to BLOB UNIQUE, linked_at REAL,
+    fails INTEGER NOT NULL DEFAULT 0, locked_until REAL NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS web_users_made ON web_users (created);
 """
 
 
@@ -85,6 +104,11 @@ def signed(key, ts, path, body, sig, now):
     if abs(now - t) > SIGN_WINDOW_S or not isinstance(sig, str):
         return False
     return hmac.compare_digest(sign(key, str(ts), path, body), sig.strip().lower())
+
+
+def pw_hash(password, salt):
+    """what is kept of a password (scrypt, some 16 MB and 50 ms: see with_hash)"""
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=1 << 14, r=8, p=1, dklen=32)
 
 
 def fingerprint(kind, a):
@@ -123,10 +147,15 @@ class Partner:
     def live(self, acc):
         """the account acc is today: itself, or the one it was merged into (ladder.py merge: its id is an alias then)"""
         acc = bytes(acc)
-        if self.db.execute("SELECT 1 FROM players WHERE id = ?", (acc,)).fetchone():
-            return acc
-        row = self.db.execute("SELECT account FROM aliases WHERE id = ?", (acc,)).fetchone()
-        return bytes(row[0]) if row else acc
+        for _ in range(4):
+            if self.db.execute("SELECT 1 FROM players WHERE id = ?", (acc,)).fetchone():
+                return acc
+            row = self.db.execute("SELECT account FROM aliases WHERE id = ?", (acc,)).fetchone() \
+                or self.db.execute("SELECT linked_to FROM web_users WHERE account = ? AND linked_to IS NOT NULL", (acc,)).fetchone()
+            if row is None:
+                return acc
+            acc = bytes(row[0])                  # (a web account linked to a game account that was merged later: once more)
+        return acc
 
     def account_of(self, subject, active=True):
         """the account of a subject (active: only while its link is on); None when there is none"""
@@ -139,6 +168,8 @@ class Partner:
 
     def name_of(self, acc):
         row = self.db.execute("SELECT name, banned FROM players WHERE id = ?", (acc,)).fetchone()
+        if row is None:                          # a web account not linked to a game account yet: its user name
+            row = self.db.execute("SELECT shown, 0 FROM web_users WHERE account = ? AND linked_to IS NULL", (acc,)).fetchone()
         return (None, True) if row is None else (row[0], bool(row[1]))
 
     def link_code(self, acc, state):
@@ -178,6 +209,120 @@ class Partner:
         with self.db:
             n = self.db.execute("UPDATE partner_links SET ended = ? WHERE subject = ? AND ended IS NULL", (self.now(), sub)).rowcount
         return {"subject": sub, "linked": False, "changed": bool(n), "held": self.held_of_subject(sub)}
+
+    # ---- web accounts
+    def web_salt(self, username):
+        """the salt of a user name's password; of a name nobody has: one that is the same every time (so that asking
+        does not tell whether the name exists)"""
+        u = username.lower() if isinstance(username, str) else ""
+        row = self.db.execute("SELECT salt FROM web_users WHERE username = ?", (u,)).fetchone()
+        return bytes(row[0]) if row else hmac.new(self.key, b"salt\n" + u.encode("utf-8", "replace"), hashlib.sha256).digest()[:16]
+
+    def with_hash(self, a, on_loop, new=False):
+        """(the web server's thread) a's password worked out here, off the lobby's thread: -> a with _salt and _hash in
+        place of nothing (the password stays for the checks of its length). on_loop(fn) runs fn on the lobby's thread."""
+        if not isinstance(a, dict) or not isinstance(a.get("password"), str) or not isinstance(a.get("username"), str) \
+                or not WEB_PW_MIN <= len(a["password"]) <= WEB_PW_MAX or not USER_RE.match(a["username"]):
+            return a
+        salt = os.urandom(16) if new else on_loop(lambda: self.web_salt(a["username"]))
+        return dict(a, _salt=salt, _hash=pw_hash(a["password"], salt))
+
+    def hashed(self, a, salt):
+        if isinstance(a.get("_salt"), bytes) and a["_salt"] == salt and isinstance(a.get("_hash"), bytes):
+            return a["_hash"]
+        return pw_hash(a["password"], salt)           # (a direct call, as the tests': worked out here)
+
+    def web_fields(self, a):
+        u, pw = a.get("username"), a.get("password")
+        if not isinstance(u, str) or not USER_RE.match(u):
+            raise Refused("bad_name")
+        if not isinstance(pw, str) or not WEB_PW_MIN <= len(pw) <= WEB_PW_MAX:
+            raise Refused("weak_password")
+        return u, pw
+
+    def register(self, a):
+        """{"username", "password", "ip"} -> {"subject", "name"}: a new web account with its WEB_COINS coins"""
+        u, _ = self.web_fields(a)
+        ip = a.get("ip") if isinstance(a.get("ip"), str) else ""
+        ip, t = ip.strip()[:64], self.now()
+        if not ip:
+            raise Refused("bad_request")              # (the partner's server always says the visitor's address)
+        if self.db.execute("SELECT 1 FROM web_users WHERE username = ?", (u.lower(),)).fetchone() \
+                or self.db.execute("SELECT 1 FROM players WHERE name = ?", (u,)).fetchone():
+            raise Refused("name_taken")               # (a player's name in the game too: nobody passes for another)
+        if self.db.execute("SELECT COUNT(*) FROM web_users WHERE ip = ?", (ip,)).fetchone()[0] >= WEB_PER_IP \
+                or self.db.execute("SELECT COUNT(*) FROM web_users WHERE created > ?", (t - 86400.0,)).fetchone()[0] >= WEB_PER_DAY:
+            raise Refused("too_many")
+        salt = a["_salt"] if isinstance(a.get("_salt"), bytes) and len(a["_salt"]) == 16 else os.urandom(16)
+        acc, sub = os.urandom(16), None
+        with self.db:
+            self.db.execute("INSERT INTO web_users (username, shown, salt, hash, account, created, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (u.lower(), u, salt, self.hashed(a, salt), acc, t, ip))
+            sub = self.subject_of(acc)
+            self.db.execute("INSERT INTO partner_links (subject, account, created) VALUES (?, ?, ?)", (sub, acc, t))
+            self.shop.move(acc, WEB_COINS, "web_welcome", u.lower(), "cuenta web")
+        self.log("partner: web account %s made" % u)
+        return {"subject": sub, "name": u, "created": True, "available": WEB_COINS, "currency": CURRENCY}
+
+    def web_check(self, a):
+        """the web account of a's user name and password -> its row (account, shown, linked_to); Refused otherwise.
+        Wrong passwords in a row lock the account for a while (and that is kept)."""
+        u, _ = self.web_fields(a)
+        row = self.db.execute("SELECT salt, hash, account, shown, linked_to, fails, locked_until FROM web_users WHERE username = ?",
+                              (u.lower(),)).fetchone()
+        salt = bytes(row[0]) if row else self.web_salt(u)
+        ok = hmac.compare_digest(self.hashed(a, salt), bytes(row[1]) if row else b"\0" * 32)
+        if row is None:
+            raise Refused("bad_login")
+        if row[6] > self.now():
+            raise Refused("locked")
+        with self.db:
+            if not ok:
+                lock = row[5] + 1 >= WEB_FAILS
+                self.db.execute("UPDATE web_users SET fails = ?, locked_until = ? WHERE username = ?",
+                                (0 if lock else row[5] + 1, self.now() + WEB_LOCK_S if lock else 0, u.lower()))
+            elif row[5]:
+                self.db.execute("UPDATE web_users SET fails = 0 WHERE username = ?", (u.lower(),))
+        if not ok:
+            raise Refused("bad_login")
+        return bytes(row[2]), row[3], (bytes(row[4]) if row[4] is not None else None)
+
+    def login(self, a):
+        """{"username", "password"} -> {"subject", "name"}: the web account's subject (after link_web: the game account)"""
+        web, shown, _ = self.web_check(a)
+        acc = self.live(web)
+        name, banned = self.name_of(acc)
+        if name is None or banned:
+            raise Refused("no_account")
+        sub = self.subject_of(web)
+        with self.db:
+            self.db.execute("UPDATE partner_links SET ended = NULL WHERE subject = ? AND ended IS NOT NULL", (sub,))
+        return {"subject": sub, "name": name, "username": shown, "linked_game": acc != web}
+
+    def link_web(self, game, a):
+        """(the game, F1 > Online > Link account; the lobby checked the game account's proof) the web account of a's user
+        name and password becomes part of the game account: its coins and its coins set aside. Once, for good."""
+        game = self.live(game)
+        web, shown, to = self.web_check(a)
+        if to is not None:
+            if self.live(to) == game:
+                return {"state": "linked", "already": True, "username": shown, "balance": int(self.shop.balance(game))}
+            raise Refused("web_linked")               # that web account is another game account's already
+        other = self.db.execute("SELECT shown FROM web_users WHERE linked_to = ?", (game,)).fetchone()
+        if other is not None:
+            raise Refused("game_linked")              # this game account has its web account already
+        moved = int(self.shop.balance(web))
+        with self.db:
+            self.db.execute("UPDATE coin_ledger SET account = ? WHERE account = ?", (game, web))
+            self.db.execute("UPDATE partner_holds SET account = ? WHERE account = ?", (game, web))
+            self.db.execute("UPDATE web_users SET linked_to = ?, linked_at = ? WHERE account = ?", (game, self.now(), web))
+        self.log("partner: web account %s linked to %s (%d coins)" % (shown, self.name_of(game)[0], moved))
+        return {"state": "linked", "already": False, "username": shown, "moved": moved, "balance": int(self.shop.balance(game))}
+
+    def web_of(self, game):
+        """the user name of the web account linked to a game account, or None"""
+        row = self.db.execute("SELECT shown FROM web_users WHERE linked_to = ?", (self.live(game),)).fetchone()
+        return row[0] if row else None
 
     # ---- reading
     def held(self, acc):
@@ -376,7 +521,7 @@ class Partner:
             return self.keep(op, "correct", a, {"op": op, "state": "corrected", "settlement": sop, "accounts": len(deltas), "net": net}, sop)
 
     # ---- the door
-    CALLS = ("exchange", "unlink", "balance", "inspect", "reserve", "release", "settle", "correct")
+    CALLS = ("exchange", "unlink", "balance", "inspect", "reserve", "release", "settle", "correct", "register", "login")
 
     def handle(self, call, a):
         """one signed call (the lobby checked its signature): -> its answer, or {"error": code}"""

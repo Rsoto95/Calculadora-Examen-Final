@@ -2386,6 +2386,32 @@ class TourneyMixin:
                 raise tournament_mod.Error("log in again (paste your account code)")
         return v
 
+    def web_link_web(self, a, now):
+        """(2026-12-18) the game's F1 > Online > Link account: the game account proves itself as on /api/login (its id
+        and HMAC(key, nonce)) and names a web account's user name and password (partner.py link_web). -> its answer, or
+        {"error": code}. The password is in no log."""
+        if self.partner is None or self.ladder is None:
+            return {"error": "off"}
+        nonce = str(a.get("nonce", ""))
+        if getattr(self, "web_nonces", {}).pop(nonce, 0) < now:
+            return {"error": "late"}
+        try:
+            pid, proof = bytes.fromhex(str(a.get("id", ""))), bytes.fromhex(str(a.get("proof", "")))
+        except ValueError:
+            pid = proof = b""
+        got = self.ladder.resolve(pid) if len(pid) == 16 and len(proof) == 32 else None
+        if got is None or not hmac.compare_digest(hmac.new(got[1], nonce.encode(), hashlib.sha256).digest(), proof):
+            return {"error": "no_account"}
+        row = self.ladder.db.execute("SELECT banned FROM players WHERE id = ?", (got[0],)).fetchone()
+        if row is None or row[0]:
+            return {"error": "no_account"}
+        if a.get("ask") == "state":                   # (the menu, when it opens: is this game account linked already?)
+            return {"state": "state", "username": self.partner.web_of(got[0]) or ""}
+        try:
+            return self.partner.link_web(got[0], a)
+        except partner_mod.Refused as e:
+            return {"error": e.code}
+
     def web_partner_link(self, token, a, now):
         """(2026-12-18) /enlazar: the member logged in here and said yes -> the partner's address with a one-use code
         (partner.py link_code) and the partner's own state. The address is the lobby's own setting."""
@@ -7230,7 +7256,7 @@ def start_status_server(lobby, bind, port, started):
             "proof": HMAC-SHA256(account key, nonce)} -> {"token", "name", "admin"};
             POST /api/tournament/<id|new>/<action> {args} with "Authorization: Bearer <token>" -> {"ok"} or {"error"}"""
             path = self.path.split("?", 1)[0].rstrip("/")
-            if self.limited(post_limit) or (path in ("/api/nonce", "/api/login", "/api/ladder_login") and self.limited(login_limit)) \
+            if self.limited(post_limit) or (path in ("/api/nonce", "/api/login", "/api/ladder_login", "/api/link_web") and self.limited(login_limit)) \
                     or (path == "/api/stream/youtube" and self.limited(yt_limit)):
                 return
             if path == "/api/replay":                          # (2026-12-05) a game's replay (run.py): gzip of the .ssbr file
@@ -7287,6 +7313,10 @@ def start_status_server(lobby, bind, port, started):
                         code = 200
                     elif path == "/api/logout":                 # (2026-12-05) the login ends now
                         out = lobby.web_call(lambda now: lobby.web_logout(tok))
+                        code = 200
+                    elif path == "/api/link_web" and partner_mod is not None and lobby.partner is not None:      # (2026-12-18) the game
+                        hashed = lobby.partner.with_hash(a, lambda fn: lobby.web_call(lambda now: fn()))      # (scrypt: this thread)
+                        out = lobby.web_call(lambda now: lobby.web_link_web(hashed, now))
                         code = 200
                     elif path == "/api/partner_link" and partner_mod is not None:      # (2026-12-18) /enlazar: the member's yes
                         out = lobby.web_call(lambda now: lobby.web_partner_link(tok, a, now))
@@ -7349,6 +7379,8 @@ def start_status_server(lobby, bind, port, started):
                     else:
                         a = json.loads(raw or b"{}")
                         call = path[len("/api/partner/"):]
+                        if call in ("register", "login"):      # (a password: its scrypt on this thread, not the lobby's)
+                            a = pt.with_hash(a, lambda fn: lobby.web_call(lambda now: fn()), new=call == "register")
                         code, out = 200, lobby.web_call(lambda now: pt.handle(call, a), timeout=15.0)
                 except (ValueError, OSError):
                     code, out = 400, {"error": "bad_request"}
