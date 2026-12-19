@@ -16,9 +16,10 @@ flatpak run --user io.github.Rsoto95.LatamSmashClub
 The app needs the `org.freedesktop.Sdk//25.08` runtime (from Flathub), about 611 MB to download. The app's own bundle
 adds clang and the launcher.
 
-The window opens with two choices: **Play** a finished build, or **Build / Rebuild** the game from your own files.
-Play is greyed out with the storage path when no finished build is found. Rebuild opens a wizard, one decision per
-page, like Fedora Media Writer:
+The window opens with three choices: **Play** a finished build, **Build / Rebuild** the game from your own files, and
+(in the Flatpak) **Check for updates**. Play shows a green Ready badge and the game version when a finished build is
+found, and is greyed out otherwise. Rebuild
+opens a wizard, one decision per page, like Fedora Media Writer:
 
 1. **Source**: package files or an existing dump folder.
 2. **Game files**: base game (`.nsz`, `.nsp` or `.xci`), the 13.0.4 or 13.0.5 update and `prod.keys` — or the dump
@@ -42,6 +43,27 @@ last start is `last_run.log` there; F1 > Log shows the current game log.
 The look is **adw-gtk3 v6.4** (LGPL-2.1): a GTK3 theme with the libadwaita colors and control shapes, following the
 system dark/light setting through the desktop portal. The runtime stays `org.freedesktop.Sdk//25.08`, so the install
 size stays about 2.3 GB (the theme adds 1.3 MB).
+
+## Updating the game source
+
+On first launch the Flatpak copies its bundled source into `~/.local/share/ssbu-recomp/src` (or `$SSBU_DATA_DIR/src`
+when set). That writable overlay is the working source from then on: `scripts`, `runtime`, tools, mods and media live
+there, while `imgui` and `suyu` stay provided by `/app`.
+
+In the Flatpak the home card has **Check for updates**. It asks the configured host for the newest commit, downloads
+that commit's ZIP, applies only the changed files (protected folders such as `build/`, `build-linux/`, `config/`,
+`deps/`, `dump/`, `logs/`, `saves/` and `userdata*` are never touched), and rebuilds the game runtime if the updated
+sources require it. Clicking it again reports when the source is up to date. The update is manual: nothing is checked in the
+background or before Play. The source overlay is app-managed, so local edits are overwritten by the next Update; delete
+`~/.local/share/ssbu-recomp/src` to reset to the bundled copy on the next launch.
+
+The host is one constant in `scripts/linux/update_source.py` (`UPDATE_HOST`, `UPDATE_REPO`, `UPDATE_BRANCH`): public
+GitHub now, with a commented extension point for the private Gitea server via `scripts/acceso.py` later. A source update
+that changes `requirements.txt` is refused with "This update needs a newer Flatpak": the Python packages and bundled
+tools/runtime still need a new Flatpak build/install. Updates to the launcher itself take effect on the next app start.
+
+Shipping this button and the overlay bootstrap needs one new Flatpak bundle; older bundles cannot update themselves in
+place.
 
 DLC: only the add-on content ids in the file names are read and written to `build-linux/config/dlc.txt`; the DLC content
 itself is part of the game update. Removing a DLC from the list and pressing Rebuild removes it.
@@ -74,8 +96,9 @@ flatpak build-bundle ~/.local/share/flatpak/repo LatamSmashClub.flatpak \
 
 The build runs two checks with no game data: `install_linux.py --check-tools` (clang, pkg-config, the Python packages
 and the headers) and `scripts/macos/host_check.py --target linux` (compiles and links the project's host runtime).
-The launcher's self-test can be run locally with `./build_flatpak.sh --self-test`. The GitHub Actions Flatpak workflow
-is disabled for now (`flatpak.yml.disabled`); the local script is the supported build path.
+The GitHub Actions workflow (`.github/workflows/flatpak.yml`) builds and smoke-tests the bundle on pull requests and
+pushes, and publishes `LatamSmashClub.flatpak` in a `flatpak-<commit>` release on pushes to `main` and manual runs.
+The launcher's self-test can be run locally with `./build_flatpak.sh --self-test`.
 
 ## Known limits
 
@@ -90,8 +113,9 @@ is disabled for now (`flatpak.yml.disabled`); the local script is the supported 
 - Rollback needs `userfaultfd` write protection (kernel 6.7+); the Flatpak allows it, but it is still Linux rollback and
   keeps the limits in `BUILDING_LINUX.md`.
 - Linux against Linux online play is not tested yet.
-- The app is pinned to the source in the bundle. A new Flatpak release is the update; pressing Rebuild rebuilds
-  what changed. There is no in-app source updater and no Flathub submission yet.
+- **Check for updates** updates game/recomp source from the configured host without reinstalling the Flatpak, but a
+  change in `requirements.txt`, a newer runtime or new bundled tools still needs a new Flatpak release. There is no
+  Flathub submission yet.
 - `--filesystem=home` is in the manifest so the app can read your packages, keys and a dump folder you choose. Remove it
   with `flatpak override --user --nofilesystem=home io.github.Rsoto95.LatamSmashClub` and use the app's own storage
   folder if you prefer.

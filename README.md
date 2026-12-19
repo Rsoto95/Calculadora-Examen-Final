@@ -78,7 +78,8 @@ Full guide, requirements and the same build done by hand: **[BUILDING.md](BUILDI
 
 **Linux:** a Flatpak bundle on the Releases page does the same three steps in one window, as a wizard: Source →
 Game files → Extras → Install location → Review, then a progress page with the live compile log and a Ready page with
-**Play**. It needs your own dump and keys as on Windows; the first build takes about 1.5–2.5 hours. See
+**Play**. **Check for updates** in the Flatpak refreshes the game source from GitHub without reinstalling the bundle.
+It needs your own dump and keys as on Windows; the first build takes about 1.5–2.5 hours. See
 **[BUILDING_LINUX.md](BUILDING_LINUX.md#flatpak-the-app)** and
 [packaging/flatpak](packaging/flatpak/README.md).
 

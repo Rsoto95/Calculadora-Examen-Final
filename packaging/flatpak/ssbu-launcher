@@ -1,10 +1,112 @@
 #!/usr/bin/python3
 """Start the Latam Smash Club launcher inside the Flatpak (packaging/flatpak/)."""
+import os
+import shutil
 import sys
+import tempfile
 
-sys.path.insert(0, '/app/share/ssbu/scripts')
+APP_ROOT = '/app/share/ssbu'
+SEED_ITEMS = ('scripts', 'runtime', 'fighter_sdk', 'tools', 'tests', 'mods', 'media',
+              'requirements.txt', 'LICENSE')
 
-from linux.launcher import main  # noqa: E402
+
+def default_storage():
+    if os.environ.get('SSBU_DATA_DIR'):
+        return os.environ['SSBU_DATA_DIR']
+    if os.environ.get('FLATPAK_ID'):
+        return os.path.expanduser('~/.local/share/ssbu-recomp')
+    return os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'),
+                        'ssbu-recomp')
+
+
+def bundled_root():
+    return os.path.abspath(os.environ.get('SSBU_BUNDLED_ROOT') or APP_ROOT)
+
+
+def overlay_root():
+    return os.path.join(default_storage(), 'src')
+
+
+def _ignore_caches(_directory, names):
+    return [name for name in names if name == '__pycache__']
+
+
+def seed_overlay(overlay, bundle):
+    """Copy the bundle source into the writable overlay once, without overwriting a broken overlay."""
+    if os.path.isfile(os.path.join(overlay, 'scripts', 'linux', 'launcher.py')):
+        return
+    data_root = os.path.dirname(os.path.abspath(overlay))
+    temporary = None
+    try:
+        os.makedirs(data_root, exist_ok=True)
+        temporary = tempfile.mkdtemp(prefix='.src-', dir=data_root)
+        for name in SEED_ITEMS:
+            source = os.path.join(bundle, name)
+            target = os.path.join(temporary, name)
+            if os.path.isdir(source):
+                shutil.copytree(source, target, ignore=_ignore_caches)
+            elif os.path.isfile(source):
+                shutil.copy2(source, target)
+        if not os.path.isfile(os.path.join(temporary, 'scripts', 'linux', 'launcher.py')):
+            raise OSError('the bundle has no scripts/linux/launcher.py')
+        try:
+            os.rename(temporary, overlay)
+            temporary = None
+        except OSError:
+            pass  # another start seeded it first, or an unusable src is already there
+    except Exception as error:
+        print('ssbu-launcher: could not create the source overlay in %s (%s); using the bundled copy'
+              % (overlay, error), file=sys.stderr)
+    finally:
+        if temporary:
+            shutil.rmtree(temporary, ignore_errors=True)
+
+
+def _clear_modules(root):
+    root = os.path.abspath(root)
+    for name, module in list(sys.modules.items()):
+        if name == 'linux' or name.startswith('linux.'):
+            sys.modules.pop(name, None)
+            continue
+        filename = getattr(module, '__file__', None)
+        if filename and os.path.abspath(filename).startswith(root + os.sep):
+            sys.modules.pop(name, None)
+
+
+def _load_main(root):
+    original_path = list(sys.path)
+    sys.path.insert(0, os.path.join(root, 'scripts'))
+    try:
+        from linux.launcher import main  # noqa: E402
+    except Exception:
+        sys.path[:] = original_path
+        _clear_modules(root)
+        raise
+    return main
+
+
+def run():
+    overlay = overlay_root()
+    bundle = bundled_root()
+    seed_overlay(overlay, bundle)
+    overlay_has_launcher = os.path.isfile(os.path.join(overlay, 'scripts', 'linux', 'launcher.py'))
+    roots = [overlay, bundle] if overlay_has_launcher else [bundle]
+    last_error = None
+    for index, root in enumerate(roots):
+        try:
+            main = _load_main(root)
+        except Exception as error:
+            last_error = error
+            if index < len(roots) - 1:
+                print('ssbu-launcher: could not load the overlay launcher (%s); using the bundled copy'
+                      % error, file=sys.stderr)
+                continue
+            raise
+        return main()
+    if last_error:
+        raise last_error
+    return 1
+
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(run())
