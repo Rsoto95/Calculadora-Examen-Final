@@ -1324,14 +1324,29 @@ static long rtt_p75_us(int *n) {
 /* (2026-12-09, owner, after 5 frames against Wander at 156-160 ms "se jugo bien": "los primeros 4 no arriesges ... solo ese de
  * 157 ms ... empezar con 5f y si es demasiado el lag subirlo a 6 autocorregido") delays 1-4 as they were; 5 now up to a round
  * trip of 175 ms (was 157): a match that rolls back too much gets its 6th frame from delay_adjust (the in-match raise). */
-#define RB_DELAY5_MAX_RTT_US 175000
+/* (2026-12-19, owner, after the "Weekly Express" tournament: "todo mundo dice que tenia lag", "ese monton de rollbacks no
+ * se sienten bien", "sacar estadistica de muchas partidas ... y sugerir una tabla mas accurate") 10 627 matches on Auto
+ * (99 players, 2026-12-04 .. 19) by 5 ms of round trip and start delay: every delay played well only in the first 10-15 ms
+ * of its range and badly after it (rollbacks a minute / matches whose delay had to be raised in the match): 20-24 ms at 1:
+ * 19.9 / 80%, at 2: 2.5 / 14%; 30-39 at 2: 8-10 / 30%, at 3: 1.5 / 10%; 50-54 at 2: 14 / 55%, at 3: 2.2 / 4%; 70-74 at 3:
+ * 11.2 / 48%, at 4: 1.6 / 8%; 105-119 at 4: 13-15 / 62-82%. Delay 1 was never good (0-4 ms: 6.0 a minute, 38% raised; at
+ * 2: 0.3-1.6). So: the one-way trip + 18 ms (was + 5), never under 2: round trip up to 30 ms -> 2, 64 -> 3, 97 -> 4,
+ * 130 -> 5, 164 -> 6, above -> 7; the "5 up to 175 ms" rule is gone with it (135-154 ms at 5: 12-17 a minute). Over the
+ * same matches: 9.1 rollbacks a minute -> an estimated 3.3, delay raised in a match 40% -> 12%; 7 matches in 10 play one
+ * frame higher. Above 105 ms nobody had played the higher delay: there the table follows the pattern, unmeasured. */
+#define RB_DELAY_MARGIN_MS 18.0
+#define RB_DELAY_FLOOR 2
 static int delay_for_rtt(long rtt_us) {
     if (rtt_us <= 0) return 3;
-    double ms = rtt_us / 2000.0 + 5.0;
+    double ms = rtt_us / 2000.0 + RB_DELAY_MARGIN_MS;
     int d = (int)ceil(ms / (1000.0 / 60.0) - 0.001);
-    if (d > 5 && rtt_us <= RB_DELAY5_MAX_RTT_US) d = 5;
-    return d < 1 ? 1 : d > 7 ? 7 : d;
+    return d < RB_DELAY_FLOOR ? RB_DELAY_FLOOR : d > 7 ? 7 : d;
 }
+/* (2026-12-19) the delay a match ENDED with, against whom: the next game against the same opponent starts with it (it
+ * started again at the measured one, and every game of a set began with seconds of rollbacks until the raise came:
+ * Poldo vs Kaine, 18 ms, 6 s of them in each game). Set by rbn_report; one more frame too when this game had to ask
+ * the other one for it (its raise is not seen from here). */
+static char g_keep_opp[64]; static int g_keep_delay;
 /* (2026-11-05, owner: "the delay changes by itself, it does not feel good") the auto delay is measured on at least 10 round
  * trips (1 s; at most 3 s of waiting) and taken from their MIDDLE one (before: the highest of 3 taken during the stage's
  * loading: one spike of 103 ms at a 47 ms ping gave 5 instead of 3), and against the same opponent in this session it stays
@@ -1375,11 +1390,13 @@ static int hs_auto_delay(int dm, int dp, uint64_t waited_ms) {
     int kept = 0;
     if (g_hs_opp[0] && last_a > 0 && !strcmp(last_opp, g_hs_opp) && abs(a - last_a) <= 1) { a = last_a; kept = 1; }
     if (g_hs_opp[0] && !kept) { snprintf(last_opp, sizeof last_opp, "%s", g_hs_opp); last_a = a; }
+    int ended = 0;
+    if (g_hs_opp[0] && g_keep_delay > a && !strcmp(g_keep_opp, g_hs_opp) && g_keep_delay <= measured + 2) { a = g_keep_delay > 7 ? 7 : g_keep_delay; ended = 1; last_a = a; }
     if (dm <= 0) dm = a;
     if (dp <= 0) dp = a;
     { static uint64_t said; if (GetTickCount64() - said > 2000) { said = GetTickCount64();
         printf("[rbnet] handshake: auto input delay %d (round trip %.1f ms, the middle of the latest %d; measured %d%s)\n", a, mid / 1000.0, n, measured,
-               kept ? ", the same opponent's delay kept" : ""); fflush(stdout); } }
+               ended ? ", the delay the last game against this opponent ended with" : kept ? ", the same opponent's delay kept" : ""); fflush(stdout); } }
     return dm > dp ? dm : dp;
 }
 /* a thread that pings the other player every 100 ms from the start (the delay is chosen from it when the match begins) */
@@ -2124,6 +2141,8 @@ void rbn_report(FILE *o, long long frames) {
     if (g_hlog) fflush(g_hlog);
     fprintf(o, "[rbnet] report (match %d, id %08x): %lld frames; delay %d; round trip mean %.1f ms (best %.1f, %lld samples); clock offset estimate %.1f ms, time-sync corrections %lld\n",
             g_match_n, g_match_id, frames, g_delay, g_rtt_n ? g_rtt_sum / g_rtt_n / 1000.0 : -1.0, g_rtt_min_us > 0 ? g_rtt_min_us / 1000.0 : -1.0, g_rtt_n, rb_ts_offset() / 1000.0, g_ts_n);
+    {   int base = g_base_delay > 0 ? g_base_delay : g_delay, end = g_delay > base + (g_asks ? 1 : 0) ? g_delay : base + (g_asks ? 1 : 0);
+        if (g_hs_opp[0] && !g_spec) { snprintf(g_keep_opp, sizeof g_keep_opp, "%s", g_hs_opp); g_keep_delay = end > 7 ? 7 : end; } }
     if (g_asks || g_raises) fprintf(o, "[rbnet] report: in-match delay: asked the other game for one more frame %d time(s); raised this game's delay %d time(s) (delay at the end %d)\n", g_asks, g_raises, g_delay);
     fprintf(o, "[rbnet] report: pads given %lld, predicted %lld (%.1f%%), mispredictions %lld; finalized frames %lld; checksums compared %lld, DESYNCS %lld (first %lld)\n",
             g_stat_padget, g_stat_pred, g_stat_padget ? 100.0 * g_stat_pred / g_stat_padget : 0.0, g_stat_mis, g_hfinal_upto, g_check_ok + g_desync, g_desync, g_desync_first);
