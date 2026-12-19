@@ -251,9 +251,10 @@ class Partner:
         dev = a.get("device") if isinstance(a.get("device"), str) else ""
         if not ip or not DEVICE_RE.match(dev):
             raise Refused("bad_request")              # (the partner's server always says the visitor's address and device)
-        if self.db.execute("SELECT 1 FROM web_users WHERE username = ?", (u.lower(),)).fetchone() \
-                or self.db.execute("SELECT 1 FROM players WHERE name = ?", (u,)).fetchone():
-            raise Refused("name_taken")               # (a player's name in the game too: nobody passes for another)
+        if self.db.execute("SELECT 1 FROM web_users WHERE username = ?", (u.lower(),)).fetchone():
+            raise Refused("name_taken")
+        cand = self.player_named(u) is not None       # a player's name in the game (owner 2026-12-19): the web account is
+                                                      # only a candidate for it, confirmed when THAT game account links it
         if self.db.execute("SELECT 1 FROM web_users WHERE device = ?", (dev,)).fetchone():
             raise Refused("device_used")              # (owner 2026-12-19: one account for a device)
         if self.db.execute("SELECT COUNT(*) FROM web_users WHERE ip = ?", (ip,)).fetchone()[0] >= WEB_PER_IP \
@@ -268,7 +269,12 @@ class Partner:
             self.db.execute("INSERT INTO partner_links (subject, account, created) VALUES (?, ?, ?)", (sub, acc, t))
             self.shop.move(acc, WEB_COINS, "web_welcome", u.lower(), "cuenta web")
         self.log("partner: web account %s made" % u)
-        return {"subject": sub, "name": u, "created": True, "available": WEB_COINS, "currency": CURRENCY}
+        return {"subject": sub, "name": u, "created": True, "available": WEB_COINS, "currency": CURRENCY, "candidate": cand}
+
+    def player_named(self, name):
+        """the game account whose player has that name (any case), or None"""
+        row = self.db.execute("SELECT id FROM players WHERE name = ?", (name,)).fetchone()
+        return bytes(row[0]) if row else None
 
     def web_check(self, a):
         """the web account of a's user name and password -> its row (account, shown, linked_to); Refused otherwise.
@@ -303,7 +309,8 @@ class Partner:
         sub = self.subject_of(web)
         with self.db:
             self.db.execute("UPDATE partner_links SET ended = NULL WHERE subject = ? AND ended IS NOT NULL", (sub,))
-        return {"subject": sub, "name": name, "username": shown, "linked_game": acc != web}
+        return {"subject": sub, "name": name, "username": shown, "linked_game": acc != web,
+                "candidate": acc == web and self.player_named(shown) is not None}
 
     def link_web(self, game, a):
         """(the game, F1 > Online > Link account; the lobby checked the game account's proof) the web account of a's user
@@ -314,6 +321,9 @@ class Partner:
             if self.live(to) == game:
                 return {"state": "linked", "already": True, "username": shown, "balance": int(self.shop.balance(game))}
             raise Refused("web_linked")               # that web account is another game account's already
+        owner = self.player_named(shown)
+        if owner is not None and self.live(owner) != game:
+            raise Refused("name_other")               # a web account with a player's name: only that player links it
         other = self.db.execute("SELECT shown FROM web_users WHERE linked_to = ?", (game,)).fetchone()
         if other is not None:
             raise Refused("game_linked")              # this game account has its web account already

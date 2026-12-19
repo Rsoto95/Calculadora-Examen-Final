@@ -262,6 +262,21 @@ class PartnerTest(unittest.TestCase):
         self.ips = getattr(self, "ips", 0) + 1        # (one account for a device: a new device and address every time, unless told)
         return self.pt.handle(call, {"username": user, "password": pw, "ip": ip or "190.1.2.%d" % self.ips, "device": device or "%064x" % self.ips})
 
+    def test_web_account_with_a_players_name_is_a_candidate_until_that_player_links_it(self):
+        self.assertFalse(self.web("register")["candidate"])
+        made = self.web("register", user="ana")                                    # (Ana plays; any case)
+        self.assertEqual((made["name"], made["candidate"], made["available"]), ("ana", True, P.WEB_COINS), made)
+        cred = {"username": "ana", "password": "clave-larga-1"}
+        self.assertTrue(self.pt.handle("login", cred)["candidate"])
+        with self.assertRaises(P.Refused) as e:                                    # another player cannot take it
+            self.pt.link_web(self.b, cred)
+        self.assertEqual(e.exception.code, "name_other")
+        self.assertEqual(self.shop.balance(self.b), 100)
+        out = self.pt.link_web(self.a, cred)                                       # Ana herself confirms it
+        self.assertEqual((out["state"], out["balance"]), ("linked", 100 + P.WEB_COINS), out)
+        seen = self.pt.handle("login", cred)
+        self.assertEqual((seen["name"], seen["candidate"], seen["linked_game"]), ("Ana", False, True), seen)
+
     def test_web_account_made_once_with_its_coins(self):
         made = self.web("register")
         self.assertEqual((made["name"], made["created"], made["available"]), ("Carla_9", True, P.WEB_COINS), made)
@@ -271,7 +286,6 @@ class PartnerTest(unittest.TestCase):
         self.assertIsNone(self.ld.db.execute("SELECT 1 FROM players WHERE name = 'Carla_9'").fetchone())      # (not on the ladder)
         self.assertEqual(self.web("register"), {"error": "name_taken"})
         self.assertEqual(self.web("register", user="carla_9", pw="otra-clave-22"), {"error": "name_taken"})    # (another case)
-        self.assertEqual(self.web("register", user="ana"), {"error": "name_taken"})                              # (a player's name)
         self.assertEqual(self.web("register", user="x"), {"error": "bad_name"})
         self.assertEqual(self.web("register", user="con espacio"), {"error": "bad_name"})
         self.assertEqual(self.web("register", user="Dora", pw="corta"), {"error": "weak_password"})

@@ -97,7 +97,7 @@ server sends both in a signed call. Never store or log the password, and never p
 | `login` | `username`, `password` | `subject`, `name`, `username`, `linked_game` |
 
 - `username`: 3 to 20 of `A-Z a-z 0-9 _`. Case is kept for display and ignored for uniqueness. A name a player of
-  the game already uses is taken too.
+  the game already uses is allowed, as a candidate (below).
 - `password`: 8 to 128 characters. SotoSmash keeps only a salted scrypt of it.
 - `ip`: the visitor's own address as your edge saw it (`CF-Connecting-IP`). It is required. Five web accounts per
   address, ever.
@@ -105,6 +105,10 @@ server sends both in a signed call. Never store or log the password, and never p
   the browser's own traits). It is required. One web account per device, ever.
 - A new web account starts with 1000 SotoCoins. Its `subject` works with `balance`, `reserve`, `release`, `settle`
   and `correct` like any other.
+- A user name that is a player's name in the game is allowed, and `register` and `login` then answer
+  `"candidate": true`: nobody has proved yet that the web account is that player's. Show such a name as not
+  confirmed (never as the player). Only that player's own game account can link it (F1 > Online > Link account);
+  from then on `candidate` is false and `linked_game` is true. Any other game account gets `name_other`.
 - Later the person can link the web account from the game (F1 > Online > Link account). From then on the same
   `subject` is the game account: one wallet, the game account's name in `name`, and `linked_game` true.
 
@@ -114,7 +118,7 @@ Errors (`{"error": code}`, HTTP 200, nothing kept, the call can be made again):
 | --- | --- |
 | `bad_name` | the user name does not fit the rule |
 | `weak_password` | the password is shorter than 8 or longer than 128 |
-| `name_taken` | a web account or a player has that name |
+| `name_taken` | a web account has that name already |
 | `too_many` | that address already made its 5 accounts, or today's total (200) is reached |
 | `device_used` | that device already made its account |
 | `bad_request` | `ip` or `device` is missing or malformed |

@@ -1937,6 +1937,7 @@ static void sec_link_account(void) {
         const char *m = !strcmp(err, "bad_login") ? "Wrong user name or password. (Usuario o contrasena incorrectos.)"
             : !strcmp(err, "locked") ? "Too many wrong tries: wait 15 minutes. (Demasiados intentos: espera 15 minutos.)"
             : !strcmp(err, "web_linked") ? "That web account is linked to another game account. (Esa cuenta web ya esta enlazada a otra cuenta del juego.)"
+            : !strcmp(err, "name_other") ? "That web account has another player's name: only that player can link it. (Esa cuenta web tiene el nombre de otro jugador: solo ese jugador puede enlazarla.)"
             : !strcmp(err, "game_linked") ? "This game account has a web account already. (Esta cuenta del juego ya tiene una cuenta web.)"
             : !strcmp(err, "bad_name") || !strcmp(err, "weak_password") ? "Check the user name and the password. (Revisa el usuario y la contrasena.)"
             : "The server did not answer: try again in a moment. (El servidor no respondio: intenta de nuevo en un momento.)";
