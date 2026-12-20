@@ -546,4 +546,7 @@ class Partner:
         try:
             return getattr(self, call)(a)
         except Refused as e:
+            if call in ("register", "login"):         # (2026-12-20: a refused web account said nothing in the log)
+                self.log("partner: web %s refused %s: user %r ip %r device %r" % (call, e.code, str(a.get("username", ""))[:40],
+                                                                               str(a.get("ip", ""))[:64], str(a.get("device", ""))[:12]))
             return {"error": e.code}

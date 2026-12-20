@@ -297,6 +297,15 @@ class PartnerTest(unittest.TestCase):
         self.assertEqual(self.reserve("w1", sub, 400)["state"], "held")
         self.assertEqual(self.pt.handle("balance", {"subject": sub})["available"], P.WEB_COINS - 400)
 
+    def test_web_refusals_logged_without_the_password(self):
+        lines = []
+        self.pt.log = lines.append
+        self.assertEqual(self.web("register", user="a b", ip="200.1.1.1"), {"error": "bad_name"})
+        self.assertEqual(self.pt.handle("login", {"username": "nadie_1", "password": "clave-secreta-9"}), {"error": "bad_login"})
+        self.assertIn("web register refused bad_name: user 'a b' ip '200.1.1.1'", lines[0])
+        self.assertIn("web login refused bad_login: user 'nadie_1'", lines[1])
+        self.assertNotIn("clave-secreta-9", "".join(lines))
+
     def test_web_accounts_limits(self):
         self.assertEqual(P.WEB_PER_IP, 5)
         for i in range(P.WEB_PER_IP):                  # (a venue's one address: its 5)
