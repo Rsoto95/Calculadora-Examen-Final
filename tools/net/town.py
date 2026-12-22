@@ -51,12 +51,16 @@ MISSIONS = (
 )
 KING_COINS, KING_STEP, KING_CAP = 1000, 100, 2000      # (the owner's, 2026-12-22)
 KING_CHAMP_DAYS = 30                     # a champion's poster comes down after this long without a new tournament
-WEAR_SHOWN = 8
+WEAR_SHOWN = 24                         # (2026-12-22: 8 -> 24 of the 65; a game before that day shows the first 16)
 WEAR_KINDS = ("outfit", "hair", "acc")   # (the look code's fields that the shop may lock; their numbers in the game: 2, 3, 4)
 WEAR_KIND_N = {"outfit": 2, "hair": 3, "acc": 4}
 # (their pictures: tools/hall_map/bake.py PETS, the same numbers)
 PETS = ((1, "Gato", 2000), (2, "Gato negro", 2500), (3, "Honguito rojo", 2500), (4, "Honguito morado", 3000), (5, "Monstruito", 3500),
-        (6, "Fantasmita", 4000), (7, "Hongo Rey", 5000))
+        (6, "Fantasmita", 4000), (7, "Hongo Rey", 5000),
+        # (2026-12-22, owner: "anade muchas mas cosas a la tienda"; tools/hall_map/bake.py PETS: the same numbers)
+        (8, "Gato dorado", 6000), (9, "Gato blanco", 2500), (10, "Gato neon", 3000), (11, "Gato morado", 3000),
+        (12, "Monstruito fantasma", 4500), (13, "Honguito dorado", 6000), (14, "Honguito neon", 3500), (15, "Monstruito dorado", 7000),
+        (16, "Gato rojo", 3000))
 KINGS_S = 2.0                            # the posters are read from the database at most this often
 MISSIONS_S = 20.0                        # one account's missions are counted again at most this often
 STATUES_S = 600.0                        # the statues are worked out again this often

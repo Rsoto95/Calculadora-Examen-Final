@@ -66,6 +66,59 @@ class HousesTest(unittest.TestCase):
         self.assertIn("ya vive", self.hs.invite(self.a, self.b))
         self.assertIn("ya no existe", self.hs.answer(self.c, hid, True))
 
+    def test_lots(self):
+        """a house stands on a lot: the one asked for when it is free, else refused; full: no more houses; a house gone frees its lot"""
+        self.assertIsNone(self.hs.found(self.a, "Casa Uno", 1, 3))
+        ha = self.hs.of(self.a)[0]
+        self.assertEqual((self.hs.lot_of(ha), self.hs.lots()), (3, {3: ha}))
+        self.assertIn("ya tiene casa", self.hs.found(self.b, "Casa Dos", 1, 3))
+        self.assertIn("ya tiene casa", self.hs.found(self.b, "Casa Dos", 1, 9))
+        self.assertIsNone(self.hs.found(self.b, "Casa Dos", 1))                # (an older game: the first free lot)
+        self.assertEqual(self.hs.lot_of(self.hs.of(self.b)[0]), 1)
+        for n in range(3, 9):
+            self.assertIsNone(self.hs.found(self.acc["P%d" % n], "Casa %d" % n, 0))
+        self.assertEqual(sorted(self.hs.lots()), list(range(1, H.LOTS + 1)))
+        self.assertIn("No quedan lotes", self.hs.found(self.acc["P9"], "Casa 9", 0))
+        self.assertIsNone(self.hs.leave(self.a))
+        self.assertNotIn(3, self.hs.lots())
+        self.assertIsNone(self.hs.found(self.acc["P9"], "Casa 9", 0, 3))
+        lines = self.hs.state_lines(self.a, 0, 0, {}, set())
+        self.assertEqual(len([l for l in lines if l.startswith("lt ")]), H.LOTS)
+        self.assertIn("lt %d 3 0" % self.hs.of(self.acc["P9"])[0], lines)
+        x, y, w, h = H.lot_rect(5)
+        self.assertEqual((x, y, w, h, H.lot_door(5)), (5, 39, 7, 5, (136, 715)))
+
+    def test_lots_of_an_older_database(self):
+        self.hs.db.execute("INSERT INTO houses (name, colour, founder, made) VALUES ('Vieja', 1, ?, 5.0)", (self.a,))
+        self.hs.db.execute("INSERT INTO houses (name, colour, founder, made) VALUES ('Mas vieja', 1, ?, 2.0)", (self.b,))
+        self.hs.db.commit()
+        hs = H.Houses(self.shop, self.ld, now=self.clock)
+        self.assertEqual({hs.house(h)[1]: l for l, h in hs.lots().items()}, {"Mas vieja": 1, "Vieja": 2})
+
+    def test_logo(self):
+        hid = self.team()
+        good = bytes([2, 255, 0, 0, 0, 0, 255]) + bytes([0, 1, 255, 1] * 256)
+        self.assertTrue(H.logo_ok(good))
+        for bad in (b"", good[:-1], bytes([0]) + good[1:], bytes([2, 1, 2, 3, 4, 5, 6]) + bytes([2] * 1024), bytes([40]) + bytes(120) + bytes(1024)):
+            self.assertFalse(H.logo_ok(bad))
+        self.assertIn("fundador", self.hs.set_logo(self.b, good))
+        self.assertIn("no se pudo leer", self.hs.set_logo(self.a, good[:-3]))
+        self.assertIsNone(self.hs.set_logo(self.a, good))
+        self.assertEqual(self.hs.logo(hid), (1, good))
+        self.assertIn("Espera", self.hs.set_logo(self.a, good))
+        self.clock.t += H.LOGO_EVERY + 1
+        self.assertIsNone(self.hs.set_logo(self.a, good))
+        self.assertEqual(self.hs.logo(hid)[0], 2)
+        self.assertIn("lt %d %d 2" % (hid, self.hs.lot_of(hid)), self.hs.state_lines(self.c, 0, 0, {}, set()))
+        self.assertTrue(self.hs.del_logo("casa legacy"))
+        self.assertFalse(self.hs.del_logo("casa legacy"))
+        self.assertIsNone(self.hs.logo(hid))
+        self.clock.t += H.LOGO_EVERY + 1
+        self.assertIsNone(self.hs.set_logo(self.a, good))
+        self.hs.leave(self.b)
+        self.hs.leave(self.a)                                                  # the house gone: its logo too
+        self.assertIsNone(self.hs.logo(hid))
+
     def test_eight_at_most(self):
         hid = self.team()
         for n in range(3, 9):

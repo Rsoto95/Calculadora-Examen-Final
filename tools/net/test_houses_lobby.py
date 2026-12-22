@@ -67,11 +67,23 @@ class HousesLobbyTest(M.MoneymatchTest):
 
     def test_team_house(self):
         a, b, old = self.ready_player("Rober", 1000), self.ready_player("napky", 1000), self.ready_player("Viejo", 0)
-        v = house(a, 2, 3, text="Casa Legacy")
+        v = house(a, 2, 3, 6, text="Casa Legacy")            # (3.22: founded on lot 6)
         self.assertIn("Casa fundada", v["ms"][0], "".join(self.lines[-10:]))
         hid = int(v["me"][0].split()[0])
         self.assertEqual(v["me"][0], "%d 1 1 1000 0" % hid)
         self.assertEqual(v["hl"], ["%d 3 1 0 Casa Legacy" % hid])
+        self.assertEqual(v["lt"], ["%d 6 0" % hid])
+        self.assertIn("ya tiene casa", house(b, 2, 1, 6, text="Otra Casa")["ms"][0])
+        # its logo: sent by the founder's game, then asked for by anybody
+        logo = bytes([1, 10, 20, 30]) + bytes([0, 255] * 512)
+        a.tx(L.HOUSE, struct.pack(">QBIIIB", a.cookie, 11, 0, 0, 0, 0) + logo)
+        v = state(a)
+        self.assertIn("Logo puesto", v["ms"][0], "".join(self.lines[-10:]))
+        self.assertEqual(v["lt"], ["%d 6 1" % hid])
+        self.assertEqual(state(b, 0.5)["lt"], ["%d 6 1" % hid])              # (every game is told the lots changed)
+        b.tx(L.HOUSE, struct.pack(">QBIIIB", b.cookie, 12, hid, 0, 0, 0))
+        got = b.rx(L.HOUSE_LOGO, 1.0)
+        self.assertEqual((struct.unpack_from(">II", got, 0), got[8:]), ((hid, 1), logo))
         self.assertIn("Invitacion enviada", house(a, 3, b.ip)["ms"][0])
         vb = state(b, 0.3) or house(b)
         vb = house(b)
@@ -87,7 +99,8 @@ class HousesLobbyTest(M.MoneymatchTest):
         pos(b, 124, 100, 0x40 | 4, hid * 16 + 2)             # b goes into its own room (2)
         wa, wo = walks(a, 0.6), walks(old, 0.6)
         self.assertEqual(wa.get(b.ip), (124, 100, 0x44, hid * 16 + 2), wa)
-        self.assertEqual(wo.get(b.ip), (L.HOUSE_DOOR[0], L.HOUSE_DOOR[1], 0x40, None), wo)      # an older game: at the door
+        door = L.houses_mod.lot_door(6)
+        self.assertEqual(wo.get(b.ip), (door[0], door[1], 0x40, None), wo)      # an older game: at that house's door
         # furniture: a free piece in the common room, a bought one in b's room; a is told of what b places in the room it looks at
         house(a, 1, hid, 0)
         v = house(a, 9, 1, 5, 6)

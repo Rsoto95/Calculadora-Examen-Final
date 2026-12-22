@@ -24,6 +24,86 @@
    "i": 136,
    "price": 600,
    "name": "Traje blanco"
+  },
+  {
+   "i": 137,
+   "price": 500,
+   "name": "Traje rojo"
+  },
+  {
+   "i": 138,
+   "price": 500,
+   "name": "Traje azul"
+  },
+  {
+   "i": 139,
+   "price": 500,
+   "name": "Traje rosa"
+  },
+  {
+   "i": 140,
+   "price": 500,
+   "name": "Traje verde"
+  },
+  {
+   "i": 141,
+   "price": 500,
+   "name": "Traje naranja"
+  },
+  {
+   "i": 142,
+   "price": 800,
+   "name": "Traje plateado"
+  },
+  {
+   "i": 143,
+   "price": 1500,
+   "name": "Traje dorado II"
+  },
+  {
+   "i": 144,
+   "price": 900,
+   "name": "Traje neon II"
+  },
+  {
+   "i": 145,
+   "price": 700,
+   "name": "Traje negro II"
+  },
+  {
+   "i": 146,
+   "price": 700,
+   "name": "Traje blanco II"
+  },
+  {
+   "i": 147,
+   "price": 800,
+   "name": "Traje del club II"
+  },
+  {
+   "i": 148,
+   "price": 600,
+   "name": "Traje rojo II"
+  },
+  {
+   "i": 149,
+   "price": 600,
+   "name": "Traje azul II"
+  },
+  {
+   "i": 150,
+   "price": 2500,
+   "name": "Traje de campeon"
+  },
+  {
+   "i": 151,
+   "price": 600,
+   "name": "Traje rosa II"
+  },
+  {
+   "i": 152,
+   "price": 1200,
+   "name": "Traje plateado II"
   }
  ],
  "hair": [
@@ -41,6 +121,76 @@
    "i": 202,
    "price": 500,
    "name": "Pelo morado"
+  },
+  {
+   "i": 203,
+   "price": 400,
+   "name": "Pelo rojo"
+  },
+  {
+   "i": 204,
+   "price": 400,
+   "name": "Pelo azul"
+  },
+  {
+   "i": 205,
+   "price": 400,
+   "name": "Pelo rosa"
+  },
+  {
+   "i": 206,
+   "price": 400,
+   "name": "Pelo verde"
+  },
+  {
+   "i": 207,
+   "price": 400,
+   "name": "Pelo naranja"
+  },
+  {
+   "i": 208,
+   "price": 600,
+   "name": "Pelo plateado"
+  },
+  {
+   "i": 209,
+   "price": 500,
+   "name": "Pelo blanco"
+  },
+  {
+   "i": 210,
+   "price": 500,
+   "name": "Pelo neon II"
+  },
+  {
+   "i": 211,
+   "price": 900,
+   "name": "Pelo dorado II"
+  },
+  {
+   "i": 212,
+   "price": 500,
+   "name": "Pelo rosa II"
+  },
+  {
+   "i": 213,
+   "price": 500,
+   "name": "Pelo azul II"
+  },
+  {
+   "i": 214,
+   "price": 500,
+   "name": "Pelo rojo II"
+  },
+  {
+   "i": 215,
+   "price": 500,
+   "name": "Pelo morado II"
+  },
+  {
+   "i": 216,
+   "price": 500,
+   "name": "Pelo verde II"
   }
  ],
  "acc": [
@@ -68,6 +218,116 @@
    "i": 91,
    "price": 1500,
    "name": "Mochila del club"
+  },
+  {
+   "i": 92,
+   "price": 400,
+   "name": "Gorra roja"
+  },
+  {
+   "i": 93,
+   "price": 400,
+   "name": "Gorra azul"
+  },
+  {
+   "i": 94,
+   "price": 600,
+   "name": "Gorra del club"
+  },
+  {
+   "i": 95,
+   "price": 400,
+   "name": "Gorra negra"
+  },
+  {
+   "i": 96,
+   "price": 300,
+   "name": "Gorro rojo"
+  },
+  {
+   "i": 97,
+   "price": 300,
+   "name": "Gorro morado"
+  },
+  {
+   "i": 98,
+   "price": 800,
+   "name": "Gorro dorado"
+  },
+  {
+   "i": 99,
+   "price": 300,
+   "name": "Lentes neon"
+  },
+  {
+   "i": 100,
+   "price": 300,
+   "name": "Lentes rojos"
+  },
+  {
+   "i": 101,
+   "price": 400,
+   "name": "Lentes oscuros"
+  },
+  {
+   "i": 102,
+   "price": 1000,
+   "name": "Sombrero dorado"
+  },
+  {
+   "i": 103,
+   "price": 500,
+   "name": "Sombrero blanco"
+  },
+  {
+   "i": 104,
+   "price": 2000,
+   "name": "Mochila dorada"
+  },
+  {
+   "i": 105,
+   "price": 600,
+   "name": "Mochila roja"
+  },
+  {
+   "i": 106,
+   "price": 600,
+   "name": "Mochila azul"
+  },
+  {
+   "i": 107,
+   "price": 1200,
+   "name": "Gorra de capitan dorada"
+  },
+  {
+   "i": 108,
+   "price": 500,
+   "name": "Gorro de fiesta dorado"
+  },
+  {
+   "i": 109,
+   "price": 1500,
+   "name": "Rayo dorado"
+  },
+  {
+   "i": 110,
+   "price": 700,
+   "name": "Bigote dorado"
+  },
+  {
+   "i": 111,
+   "price": 600,
+   "name": "Monoculo dorado"
+  },
+  {
+   "i": 112,
+   "price": 1200,
+   "name": "Gorra dino dorada"
+  },
+  {
+   "i": 113,
+   "price": 300,
+   "name": "Cubrebocas negro"
   }
  ]
 }

@@ -301,6 +301,16 @@ def town_art(lo, hi, doc, W, H, TS):
     speckle(lo, (0, 0, w, h), [(240, 220, 110, 255), (250, 250, 250, 255), (240, 140, 170, 255)], 90, 8, size=(0, 0))      # flowers
     stone, joint = (196, 180, 150, 255), (166, 150, 124, 255)
     paving(lo, (2 * TS, 12 * TS, (W - 2) * TS, 15 * TS), stone, joint)                # the avenue
+    for x0, y0, x1, y1, _n in rect_named(doc, "street", TS):                           # (2026-12-22) the neighbourhood's streets
+        paving(lo, (x0, y0, x1, y1), stone, joint)
+    for x0, y0, x1, y1, name in rect_named(doc, "lot", TS):                            # ... and its lots: an empty one is a fenced plot (the game draws the house over it)
+        d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(150, 120, 84, 255), outline=(104, 80, 54, 255))
+        speckle(lo, (x0 + 2, y0 + 2, x1 - 2, y1 - 2), [(134, 106, 74, 255), (166, 136, 98, 255), (96, 150, 90, 255)], 60, 30 + int(name or 0))
+        for fx in range(x0, x1, 8):                                                    # its low fence
+            d.line((fx, y0, fx, y0 + 5), fill=(190, 160, 110, 255))
+            if not (x0 + x1) // 2 - 12 <= fx <= (x0 + x1) // 2 + 8:
+                d.line((fx, y1 - 6, fx, y1 - 1), fill=(190, 160, 110, 255))
+        d.line((x0, y0 + 3, x1 - 1, y0 + 3), fill=(190, 160, 110, 255))
     for name, x0, y0, x1, y1 in [(n, a, b, c, e) for a, b, c, e, n in rect_named(doc, "building", TS)]:
         cx = (x0 + x1) // 2
         if y1 <= 12 * TS:
@@ -373,23 +383,31 @@ def town_art(lo, hi, doc, W, H, TS):
                     d.point(((wx + 20, y1 - 28), (wx + 23, y1 - 28)), fill=(30, 60, 30, 255))
             d.rectangle((cx - 30, y0 + TS + 5, cx + 30, y0 + TS + 19), fill=(40, 28, 60, 255), outline=(255, 214, 90, 255))   # its sign
             paint_text(lo, cx, y0 + TS + 8, "TIENDA", (255, 226, 120, 255), 1, centre=True)
-        elif name == "casas":                  # (2026-12-22) LAS CASAS: the way into the team houses, a row of three small fronts
-            dark = (70, 50, 40, 255)
-            third = (x1 - x0) // 3
-            for i, (wall, roof) in enumerate((((226, 196, 150, 255), (170, 70, 60, 255)), ((170, 200, 220, 255), (70, 90, 140, 255)),
-                                              ((200, 220, 170, 255), (90, 130, 80, 255)))):
-                ax, bx = x0 + i * third, x0 + (i + 1) * third - 1 if i < 2 else x1 - 1
-                d.rectangle((ax, y0 + 2 * TS, bx, y1 - 1), fill=wall, outline=dark)
-                d.polygon(((ax - 2, y0 + 2 * TS + 2), ((ax + bx) // 2, y0 + 2), (bx + 2, y0 + 2 * TS + 2)), fill=roof, outline=dark)
-                d.rectangle((ax + 6, y0 + 3 * TS, ax + 18, y0 + 4 * TS), fill=(250, 230, 140, 255), outline=dark)         # a lit window
-                d.line((ax + 12, y0 + 3 * TS, ax + 12, y0 + 4 * TS), fill=dark)
+        elif name == "furn":                   # (2026-12-22) the FURNITURE SHOP (the team houses' furniture): above the neighbourhood
+            wall, dark = (120, 170, 190, 255), (40, 66, 84, 255)
+            d.rectangle((x0, y0 + TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
+            for i in range(y0 + TS + 6, y1 - 2, 6):                                     # its siding
+                d.line((x0 + 1, i, x1 - 2, i), fill=(104, 154, 176, 255))
+            d.polygon(((x0 - 3, y0 + TS + 3), (x0 + 10, y0 - 2), (x1 - 11, y0 - 2), (x1 + 2, y0 + TS + 3)), fill=(150, 80, 60, 255), outline=dark)      # its roof
             cx = (x0 + x1) // 2
-            d.rectangle((cx - TS, y1 - 2 * TS - 4, cx + TS, y1 - 1), fill=(120, 76, 40, 255), outline=dark)             # the door
-            d.line((cx, y1 - 2 * TS - 4, cx, y1 - 1), fill=dark)
-            d.ellipse((cx - 5, y1 - TS - 2, cx - 2, y1 - TS + 1), fill=(240, 210, 90, 255))
-            d.ellipse((cx + 2, y1 - TS - 2, cx + 5, y1 - TS + 1), fill=(240, 210, 90, 255))
-            d.rectangle((cx - 30, y1 - 3 * TS - 6, cx + 30, y1 - 2 * TS - 7), fill=(250, 240, 220, 255), outline=dark)  # its sign
-            paint_text(lo, cx, y1 - 3 * TS - 5, "LAS CASAS", (120, 40, 30, 255), centre=True)
+            d.rectangle((cx - TS, y1 - 2 * TS - 4, cx + TS, y1 - 1), fill=(60, 40, 34, 255), outline=dark)            # the door, open
+            d.rectangle((cx - TS + 3, y1 - 2 * TS - 1, cx + TS - 3, y1 - 1), fill=(255, 226, 150, 255))
+            d.rectangle((cx - TS + 3, y1 - 6, cx + TS - 3, y1 - 1), fill=(214, 170, 110, 255))
+            for k, wx in enumerate((x0 + 8, x1 - 40)):                                  # the windows: an armchair, a lamp and a plant
+                d.rectangle((wx, y0 + 3 * TS + 2, wx + 32, y1 - 8), fill=(255, 236, 180, 255), outline=dark)
+                d.line((wx, y1 - 14, wx + 32, y1 - 14), fill=(190, 140, 90, 255), width=2)
+                if k == 0:
+                    d.rectangle((wx + 7, y1 - 30, wx + 25, y1 - 16), fill=(200, 70, 80, 255), outline=dark)           # the armchair's back
+                    d.rectangle((wx + 5, y1 - 24, wx + 9, y1 - 15), fill=(170, 50, 60, 255), outline=dark)            # its arms
+                    d.rectangle((wx + 23, y1 - 24, wx + 27, y1 - 15), fill=(170, 50, 60, 255), outline=dark)
+                    d.rectangle((wx + 9, y1 - 21, wx + 23, y1 - 16), fill=(230, 100, 110, 255))                       # its seat
+                else:
+                    d.line((wx + 10, y1 - 15, wx + 10, y1 - 30), fill=dark)                                            # the lamp
+                    d.polygon(((wx + 5, y1 - 30), (wx + 15, y1 - 30), (wx + 13, y1 - 38), (wx + 7, y1 - 38)), fill=(255, 200, 90, 255), outline=dark)
+                    d.rectangle((wx + 20, y1 - 22, wx + 27, y1 - 15), fill=(170, 100, 60, 255), outline=dark)         # the plant's pot
+                    d.ellipse((wx + 18, y1 - 32, wx + 29, y1 - 21), fill=(70, 150, 80, 255), outline=(40, 100, 50, 255))
+            d.rectangle((cx - 34, y0 + TS + 5, cx + 34, y0 + TS + 19), fill=(250, 244, 230, 255), outline=dark)       # its sign
+            paint_text(lo, cx, y0 + TS + 8, "MUEBLERIA", (150, 50, 40, 255), 1, centre=True)
         else:                                                                           # a closed front (what comes later)
             wall, dark = (150, 150, 160, 255), (84, 84, 96, 255)
             d.rectangle((x0, y0 + TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
@@ -1123,7 +1141,9 @@ def tint_paint(sh, mode):
     "gold", "neon" (aqua), "club" (the club's purple), "black", "white" """
     import colorsys
     hue, sat, gain, floor_ = {"gold": (0.125, 0.78, 1.25, 0.25), "neon": (0.47, 0.85, 1.35, 0.30), "club": (0.77, 0.66, 1.15, 0.22),
-                              "black": (0.70, 0.12, 0.42, 0.06), "white": (0.60, 0.05, 1.5, 0.55)}[mode]
+                              "black": (0.70, 0.12, 0.42, 0.06), "white": (0.60, 0.05, 1.5, 0.55),
+                              "red": (0.0, 0.80, 1.2, 0.24), "blue": (0.60, 0.76, 1.2, 0.24), "pink": (0.91, 0.58, 1.35, 0.36),
+                              "green": (0.33, 0.70, 1.12, 0.20), "orange": (0.07, 0.86, 1.3, 0.28), "silver": (0.60, 0.07, 1.2, 0.38)}[mode]
     sh = sh.copy()
     px = sh.load()
     for y in range(sh.size[1]):
@@ -1153,13 +1173,69 @@ WEAR = (("outfit", 34, "Outfits", "Outfit_01_01.png", "gold", 1200, "Traje dorad
         ("acc", 23, "Accessories", "Accessory_11_Beanie_01.png", "neon", 400, "Gorro neon"),
         ("acc", 24, "Accessories", "Accessory_15_Glasses_01.png", "gold", 300, "Lentes dorados"),
         ("acc", 25, "Accessories", "Accessory_08_Detective_Hat_01.png", "black", 500, "Sombrero negro"),
-        ("acc", 26, "Accessories", "Accessory_03_Backpack_01.png", "club", 1500, "Mochila del club"))
+        ("acc", 26, "Accessories", "Accessory_03_Backpack_01.png", "club", 1500, "Mochila del club"),
+        # (2026-12-22, owner: "anade muchas mas cosas a la tienda la gente esta ganando sotocoins ... y no tienen en que
+        # gastarlas") many more, always AFTER the ones above
+        ("outfit", 39, "Outfits", "Outfit_02_01.png", "red", 500, "Traje rojo"),
+        ("outfit", 40, "Outfits", "Outfit_03_01.png", "blue", 500, "Traje azul"),
+        ("outfit", 41, "Outfits", "Outfit_04_01.png", "pink", 500, "Traje rosa"),
+        ("outfit", 42, "Outfits", "Outfit_05_01.png", "green", 500, "Traje verde"),
+        ("outfit", 43, "Outfits", "Outfit_07_01.png", "orange", 500, "Traje naranja"),
+        ("outfit", 44, "Outfits", "Outfit_08_01.png", "silver", 800, "Traje plateado"),
+        ("outfit", 45, "Outfits", "Outfit_09_01.png", "gold", 1500, "Traje dorado II"),
+        ("outfit", 46, "Outfits", "Outfit_11_01.png", "neon", 900, "Traje neon II"),
+        ("outfit", 47, "Outfits", "Outfit_12_01.png", "black", 700, "Traje negro II"),
+        ("outfit", 48, "Outfits", "Outfit_13_01.png", "white", 700, "Traje blanco II"),
+        ("outfit", 49, "Outfits", "Outfit_14_01.png", "club", 800, "Traje del club II"),
+        ("outfit", 50, "Outfits", "Outfit_15_01.png", "red", 600, "Traje rojo II"),
+        ("outfit", 51, "Outfits", "Outfit_16_01.png", "blue", 600, "Traje azul II"),
+        ("outfit", 52, "Outfits", "Outfit_20_01.png", "gold", 2500, "Traje de campeon"),
+        ("outfit", 53, "Outfits", "Outfit_22_01.png", "pink", 600, "Traje rosa II"),
+        ("outfit", 54, "Outfits", "Outfit_27_01.png", "silver", 1200, "Traje plateado II"),
+        ("hair", 33, "Hairstyles", "Hairstyle_02_01.png", "red", 400, "Pelo rojo"),
+        ("hair", 34, "Hairstyles", "Hairstyle_03_01.png", "blue", 400, "Pelo azul"),
+        ("hair", 35, "Hairstyles", "Hairstyle_04_01.png", "pink", 400, "Pelo rosa"),
+        ("hair", 36, "Hairstyles", "Hairstyle_05_01.png", "green", 400, "Pelo verde"),
+        ("hair", 37, "Hairstyles", "Hairstyle_06_01.png", "orange", 400, "Pelo naranja"),
+        ("hair", 38, "Hairstyles", "Hairstyle_07_01.png", "silver", 600, "Pelo plateado"),
+        ("hair", 39, "Hairstyles", "Hairstyle_09_01.png", "white", 500, "Pelo blanco"),
+        ("hair", 40, "Hairstyles", "Hairstyle_10_01.png", "neon", 500, "Pelo neon II"),
+        ("hair", 41, "Hairstyles", "Hairstyle_12_01.png", "gold", 900, "Pelo dorado II"),
+        ("hair", 42, "Hairstyles", "Hairstyle_18_01.png", "pink", 500, "Pelo rosa II"),
+        ("hair", 43, "Hairstyles", "Hairstyle_20_01.png", "blue", 500, "Pelo azul II"),
+        ("hair", 44, "Hairstyles", "Hairstyle_22_01.png", "red", 500, "Pelo rojo II"),
+        ("hair", 45, "Hairstyles", "Hairstyle_25_01.png", "club", 500, "Pelo morado II"),
+        ("hair", 46, "Hairstyles", "Hairstyle_27_01.png", "green", 500, "Pelo verde II"),
+        ("acc", 27, "Accessories", "Accessory_04_Snapback_01.png", "red", 400, "Gorra roja"),
+        ("acc", 28, "Accessories", "Accessory_04_Snapback_01.png", "blue", 400, "Gorra azul"),
+        ("acc", 29, "Accessories", "Accessory_04_Snapback_01.png", "club", 600, "Gorra del club"),
+        ("acc", 30, "Accessories", "Accessory_04_Snapback_01.png", "black", 400, "Gorra negra"),
+        ("acc", 31, "Accessories", "Accessory_11_Beanie_01.png", "red", 300, "Gorro rojo"),
+        ("acc", 32, "Accessories", "Accessory_11_Beanie_01.png", "club", 300, "Gorro morado"),
+        ("acc", 33, "Accessories", "Accessory_11_Beanie_01.png", "gold", 800, "Gorro dorado"),
+        ("acc", 34, "Accessories", "Accessory_15_Glasses_01.png", "neon", 300, "Lentes neon"),
+        ("acc", 35, "Accessories", "Accessory_15_Glasses_01.png", "red", 300, "Lentes rojos"),
+        ("acc", 36, "Accessories", "Accessory_15_Glasses_01.png", "black", 400, "Lentes oscuros"),
+        ("acc", 37, "Accessories", "Accessory_08_Detective_Hat_01.png", "gold", 1000, "Sombrero dorado"),
+        ("acc", 38, "Accessories", "Accessory_08_Detective_Hat_01.png", "white", 500, "Sombrero blanco"),
+        ("acc", 39, "Accessories", "Accessory_03_Backpack_01.png", "gold", 2000, "Mochila dorada"),
+        ("acc", 40, "Accessories", "Accessory_03_Backpack_01.png", "red", 600, "Mochila roja"),
+        ("acc", 41, "Accessories", "Accessory_03_Backpack_01.png", "blue", 600, "Mochila azul"),
+        ("acc", 42, "Accessories", "Accessory_06_Policeman_Hat_01.png", "gold", 1200, "Gorra de capitan dorada"),
+        ("acc", 43, "Accessories", "Accessory_19_Party_Cone_01.png", "gold", 500, "Gorro de fiesta dorado"),
+        ("acc", 44, "Accessories", "Accessory_10_Bolt_01.png", "gold", 1500, "Rayo dorado"),
+        ("acc", 45, "Accessories", "Accessory_12_Mustache_01.png", "gold", 700, "Bigote dorado"),
+        ("acc", 46, "Accessories", "Accessory_16_Monocle_01.png", "gold", 600, "Monoculo dorado"),
+        ("acc", 47, "Accessories", "Accessory_05_Dino_Snapback_01.png", "gold", 1200, "Gorra dino dorada"),
+        ("acc", 48, "Accessories", "Accessory_17_Medical_Mask_01.png", "black", 300, "Cubrebocas negro"))
 
 # (2026-12-22) the pets (tools/net/town.py PETS: the same numbers): hall_pets.rgba, a row each of 12 cells of 32 x 32: 3
 # frames looking right, up, left, down (the walkers' order). The pack's cat lies down and looks right only; the rest are
 # fc/Characters' creatures (16 x 32: down, left, right, up).
 PETS = ((1, "cat", None), (2, "cat", "black"), (3, "Fungus - red.png", None), (4, "Fungus - violet.png", None), (5, "Sewers monster.png", None),
-        (6, "Fungus - Ghost.png", None), (7, "Fungus - King.png", None))
+        (6, "Fungus - Ghost.png", None), (7, "Fungus - King.png", None),
+        (8, "cat", "gold"), (9, "cat", "white"), (10, "cat", "neon"), (11, "cat", "club"), (12, "Sewers monster - ghost.png", None),
+        (13, "Fungus - red.png", "gold"), (14, "Fungus - violet.png", "neon"), (15, "Sewers monster.png", "gold"), (16, "cat", "red"))      # (2026-12-22: more)
 
 
 def pets(art_root, out):
@@ -1175,6 +1251,8 @@ def pets(art_root, out):
                     atlas.alpha_composite(fr.transpose(Image.FLIP_LEFT_RIGHT) if flip else fr, ((d * 3 + f) * 32, row * 32 + 16))
         else:
             sh = Image.open(os.path.join(art_root, "fc/Characters", src)).convert("RGBA")
+            if paint:
+                sh = tint_paint(sh, paint)
             for d, srow in enumerate((2, 3, 1, 0)):        # right, up, left, down
                 for f in range(3):
                     atlas.alpha_composite(sh.crop((f * 16, srow * 32, f * 16 + 16, srow * 32 + 32)), ((d * 3 + f) * 32 + 8, row * 32))
@@ -1451,6 +1529,8 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS
     for kind, name, x, y, p in spots:                 # (2026-12-14) the doors: to room, its rectangle (px), the way in
         if kind == "door":
             lines.append("door %d %d %d %d %d %d" % (int(p.get("to", 0)), round(x), round(y), round(x + int(p.get("w", 1)) * TS), round(y + int(p.get("h", 1)) * TS), int(p.get("dir", 3))))
+    for x0, y0, x1, y1, name in rect_named(doc, "lot", TS):      # (2026-12-22) the neighbourhood's lots: which, its building (px); older games skip the line
+        lines.append("lot %d %d %d %d %d" % (int(name or 0), x0, y0, x1, y1))
     for kind in ("stage", "bigscreen", "ring", "court"):      # (2026-12-15) the stage, its giant screen, the Coliseo's ring; (2026-12-22) the town's court: px rectangles, which older games skip
         for r in rects(doc, kind, TS):
             lines.append("%s %d %d %d %d" % ((kind,) + r))

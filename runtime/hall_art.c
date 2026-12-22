@@ -46,7 +46,7 @@ static unsigned char *art_wic(const char *path, int *w, int *h) {      /* (shop)
         && SUCCEEDED(fac->lpVtbl->CreateDecoderFromFilename(fac, wp, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec))
         && SUCCEEDED(dec->lpVtbl->GetFrame(dec, 0, &fr)) && SUCCEEDED(fac->lpVtbl->CreateFormatConverter(fac, &cv))
         && SUCCEEDED(cv->lpVtbl->Initialize(cv, (IWICBitmapSource *)fr, &k_art_rgba, WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom))
-        && SUCCEEDED(cv->lpVtbl->GetSize(cv, &W, &H)) && W && H && W <= 2048 && H <= 2048 && (px = (unsigned char *)malloc((size_t)W * H * 4))) {
+        && SUCCEEDED(cv->lpVtbl->GetSize(cv, &W, &H)) && W && H && W <= 4096 && H <= 4096 && (px = (unsigned char *)malloc((size_t)W * H * 4))) {
         if (FAILED(cv->lpVtbl->CopyPixels(cv, NULL, W * 4, W * H * 4, px))) { free(px); px = NULL; }
     }
     if (cv) cv->lpVtbl->Release(cv);
@@ -56,7 +56,26 @@ static unsigned char *art_wic(const char *path, int *w, int *h) {      /* (shop)
     *w = (int)W; *h = (int)H;
     return px;
 }
+#else
+#include <SDL3/SDL.h>
 #endif
+/* (2026-12-22, a team house's logo) a picture file of the player's -> RGBA (free() it); NULL: not read. Windows: whatever
+ * its own decoder reads (png, jpg, bmp, gif ...); elsewhere: a .bmp (SDL's loader). */
+unsigned char *hall_art_decode_file(const char *path, int *w, int *h) {
+#ifdef _WIN32
+    return art_wic(path, w, h);
+#else
+    SDL_Surface *s0 = SDL_LoadBMP(path), *s1 = s0 ? SDL_ConvertSurface(s0, SDL_PIXELFORMAT_RGBA32) : NULL;
+    unsigned char *px = NULL;
+    if (s1 && s1->w > 0 && s1->h > 0 && s1->w <= 4096 && s1->h <= 4096 && (px = (unsigned char *)malloc((size_t)s1->w * s1->h * 4))) {
+        for (int y = 0; y < s1->h; y++) memcpy(px + (size_t)y * s1->w * 4, (const unsigned char *)s1->pixels + (size_t)y * s1->pitch, (size_t)s1->w * 4);
+        *w = s1->w; *h = s1->h;
+    }
+    if (s1) SDL_DestroySurface(s1);
+    if (s0) SDL_DestroySurface(s0);
+    return px;
+#endif
+}
 static int art_load(Art *a) {
     char p[160];
     if (a->kind == ART_SKIN) {                          /* (2026-12-10) <exe folder>/skins/thumbs/<id>.jpg */

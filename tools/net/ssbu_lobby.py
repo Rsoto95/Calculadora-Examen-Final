@@ -283,7 +283,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.21"
+LOBBY_VERSION = "3.22"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -498,6 +498,11 @@ TOURNEY_CHAT = 75
 # 9 place a piece (a) in the room this walker is in (b: tile x, c: tile y | flipped << 8), 10 pick an item up (a).
 # HOUSE_STATE lobby -> game: part u8, parts u8, version u32, then houses.state_lines' text.
 HOUSE, HOUSE_STATE = 76, 77
+# 3.22 (2026-12-22, owner: "casas separadas ... que vos entraras con tu avatar"; "les debes de poder poner logo"): a house
+# stands on a lot of Smash Town (HOUSE op 2's second number: the lot; HOUSE_STATE's "lt" lines); HOUSE op 11: its founder's
+# game sends the house's logo (the packet's bytes from 26 on: houses.py logo_ok), op 12 asks for a house's logo, answered
+# with HOUSE_LOGO: house u32, version u32, the logo's bytes.
+HOUSE_LOGO = 78
 HOUSE_DOOR = (128, 411)       # (the place "soon1" of hall_town.map: where an older game sees someone that is in a house)
 T_CHAT_KEEP = 8
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
@@ -4925,7 +4930,9 @@ class Lobby(TourneyMixin):
             for x in part:
                 w = x.walk if x.walk is not None else (0, 0, 0xFF, 0, 0)
                 if not houses and x.house_at is not None and x.walk is not None:
-                    w = (HOUSE_DOOR[0], HOUSE_DOOR[1], (w[2] & 0x03) | 0x40, w[3], w[4])
+                    lot = self.houses.lot_of(x.house_at[0]) if self.houses is not None else 0      # (3.22: at its house's door)
+                    door = houses_mod.lot_door(lot) if lot else HOUSE_DOOR
+                    w = (door[0], door[1], (w[2] & 0x03) | 0x40, w[3], w[4])
                 rows.append(struct.pack(">IHHBBI", x.ip, *w))
             tail = b"HS" + b"".join(struct.pack(">H", (x.house_at[0] << 4 | x.house_at[1]) if x.house_at and x.walk is not None else 0) for x in part) if houses else b""
             outs.append(hdr(HALL_WALK) + bytes((len(part),)) + b"".join(rows) + tail)
@@ -4974,14 +4981,20 @@ class Lobby(TourneyMixin):
         if op == 1:
             c.house_view = (a & 0xFFF, b & 15)
             return self.house_send(c)
+        if op == 12:                                    # 3.22: a house's logo
+            lg = hs.logo(a)
+            if lg is not None:
+                self.send(hdr(HOUSE_LOGO) + struct.pack(">II", a, lg[0]) + lg[1], c.at)
+            return
         if acc is None:
             self.house_say(c, "Las casas necesitan una cuenta ranked.")
             return self.house_send(c)
-        err, touched = None, hs.of(acc)[0] if hs.of(acc) else 0
+        err, touched, everyone = None, hs.of(acc)[0] if hs.of(acc) else 0, False
         if op == 2:
-            err = hs.found(acc, chat_filter(text), a)
+            err = hs.found(acc, chat_filter(text), a, b & 15)      # (3.22: b the lot it stands at; 0 from an older game)
             if not err:
                 self.house_say(c, "Casa fundada. Invita a un jugador: con 2 integrantes la casa abre.")
+                everyone = True
         elif op == 3:
             o = self.by_ip.get(a)
             if o is None or o.ladder_id is None:
@@ -5002,6 +5015,7 @@ class Lobby(TourneyMixin):
             err = hs.leave(acc)
             if not err:
                 self.house_say(c, "Saliste de la casa. Tus muebles comprados siguen siendo tuyos.")
+                everyone = True
         elif op == 7:
             err = hs.kick(acc, a)
         elif op == 8:
@@ -5017,10 +5031,19 @@ class Lobby(TourneyMixin):
         elif op == 10:
             err = hs.pick(acc, a)
             touched = c.house_at[0] if c.house_at else touched
+        elif op == 11:                                  # 3.22: the house's logo, from its founder's game
+            err = hs.set_logo(acc, bytes(p[26:]))
+            if not err:
+                self.house_say(c, "Logo puesto en tu casa.")
+                everyone = True
         if err:
             self.house_say(c, err)
         self.house_send(c)
-        if not err and touched and op != 8:
+        if not err and everyone:                        # (the lots changed: every game that knows the houses)
+            for x in list(self.by_at.values()):
+                if x is not c and x.house_ok:
+                    self.house_send(x)
+        elif not err and touched and op != 8:
             self.house_tell(touched, but=c)
 
     def walk_tick(self, now):
@@ -7818,6 +7841,7 @@ def main():
     ap.add_argument("--item-retire", type=int, metavar="ID", help="shop: take an item out (an author asked; its buyers get their coins back), and exit")
     ap.add_argument("--shop-status", action="store_true", help="shop: this week, the catalog, the moneymatches, and exit")
     ap.add_argument("--shop-rotate-now", metavar="FILE", help="shop: this week's list made again with other skins, ADDED to it (the new ids written to FILE), and exit")
+    ap.add_argument("--house-logo-del", metavar="NAME", help="team houses: the logo of the house with that name taken off, and exit (restart the lobby after it)")
     ap.add_argument("--shop-prune", metavar="FILE", help="shop: this week's items not listed in FILE taken out of its list, and exit")
     ap.add_argument("--voice-port", type=int, default=0, help="3.13: the UDP port of ssbu_voice.py on this server (voice chat); 0: no voice")
     ap.add_argument("--no-halls", action="store_true", help="halls (1.9: several pairs playing at once) off: HALL is not answered, as an older lobby")
@@ -7848,6 +7872,12 @@ def main():
             for g in ladder.reviews():
                 print("%6d  %-7s %-24s %s vs %s  stocks %s  %d s  (%s)" % (g["id"], g["state"], time.strftime("%Y-%m-%d %H:%M", time.localtime(g["at"])),
                                                                          g["players"][0], g["players"][1], "-".join(map(str, g["stocks"])), g["seconds"], g["why"]))
+            return 0
+        if o.house_logo_del and houses_mod is not None:      # 3.22: a house's logo taken off by the owner
+            class _NoShop:
+                pass
+            gone = houses_mod.Houses(_NoShop(), ladder).del_logo(o.house_logo_del)
+            print("logo of '%s': %s" % (o.house_logo_del, "taken off" if gone else "that house has no logo (or no house has that name)"))
             return 0
         if (o.juke_add or o.juke_del) and juke_mod is not None:      # 3.9: the jukebox's library from the command line
             lib = juke_mod.Library(o.juke_dir or os.path.join(os.path.dirname(os.path.abspath(o.ladder_db)), "juke"))

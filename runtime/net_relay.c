@@ -3281,6 +3281,7 @@ static void ball_rx(const uint8_t *p, int n) {          /* (client thread) a BAL
 /* ---- (2026-12-22, lobby 3.21) the team houses: tools/net/ssbu_lobby.py HOUSE / HOUSE_STATE, houses.py state_lines ---- */
 #define T_HOUSE 76
 #define T_HOUSE_STATE 77
+#define T_HOUSE_LOGO 78                                 /* (lobby 3.22) a house's logo: house u32, version u32, its bytes */
 static NetHouse g_house, g_house_stage; static uint64_t g_house_at;
 static SRWLOCK g_house_lock = SRWLOCK_INIT;
 static char g_house_part[32][1104]; static int g_house_len[32]; static unsigned g_house_pver = 0xFFFFFFFFu, g_house_mask;
@@ -3291,7 +3292,44 @@ void net_house_op(int op, uint32_t a, uint32_t b, uint32_t c, const char *text) 
     hdr(p, T_HOUSE); s64(p + 4, g_cookie); p[12] = (uint8_t)op; s32(p + 13, a); s32(p + 17, b); s32(p + 21, c); p[25] = (uint8_t)tl;
     if (tl) memcpy(p + 26, text, tl);
     tx(p, 26 + (int)tl, &g_lobby);
-    if (op != NET_HOUSE_LOOK) say("houses: to the lobby: op %d (%u, %u, %u, '%s')", op, (unsigned)a, (unsigned)b, (unsigned)c, text ? text : "");
+    if (op != NET_HOUSE_LOOK && op != NET_HOUSE_LOGO_GET) say("houses: to the lobby: op %d (%u, %u, %u, '%s')", op, (unsigned)a, (unsigned)b, (unsigned)c, text ? text : "");
+}
+/* (lobby 3.22) the houses' logos: the newest heard of each house; asked for at most every 3 s */
+static struct { int house, ver, n; uint64_t asked; unsigned char b[NET_LOGO_MOST]; } g_hlogo[16];
+void net_house_logo_send(const unsigned char *logo, int n) {
+    if (!net_online() || !g_joined || n < 1 || n > NET_LOGO_MOST) return;
+    uint8_t p[26 + NET_LOGO_MOST];
+    hdr(p, T_HOUSE); s64(p + 4, g_cookie); p[12] = NET_HOUSE_LOGO_SET; s32(p + 13, 0); s32(p + 17, 0); s32(p + 21, 0); p[25] = 0;
+    memcpy(p + 26, logo, (size_t)n);
+    tx(p, 26 + n, &g_lobby);
+    say("houses: to the lobby: the house's logo (%d bytes)", n);
+}
+static int hlogo_slot(int house) {                      /* (g_house_lock held) */
+    int free_ = -1;
+    for (int i = 0; i < 16; i++) { if (g_hlogo[i].house == house) return i; if (!g_hlogo[i].house && free_ < 0) free_ = i; }
+    int k = free_ >= 0 ? free_ : (int)((unsigned)house & 15);
+    memset(&g_hlogo[k], 0, sizeof g_hlogo[k]); g_hlogo[k].house = house;
+    return k;
+}
+int net_house_logo(int house, int ver, unsigned char *out, int cap) {
+    if (house <= 0 || ver <= 0) return 0;
+    int n = 0, ask = 0; uint64_t now = ms_now();
+    AcquireSRWLockExclusive(&g_house_lock);
+    int k = hlogo_slot(house);
+    if (g_hlogo[k].ver == ver && g_hlogo[k].n > 0 && g_hlogo[k].n <= cap) { n = g_hlogo[k].n; memcpy(out, g_hlogo[k].b, (size_t)n); }
+    else if (!g_hlogo[k].asked || now - g_hlogo[k].asked > 3000) { g_hlogo[k].asked = now; ask = 1; }
+    ReleaseSRWLockExclusive(&g_house_lock);
+    if (ask) net_house_op(NET_HOUSE_LOGO_GET, (uint32_t)house, 0, 0, "");
+    return n;
+}
+static void house_logo_rx(const uint8_t *p, int n) {    /* (client thread) */
+    if (n < 8 + 4 + NET_LOGO_PX * NET_LOGO_PX || n - 8 > NET_LOGO_MOST) return;
+    const int house = (int)g32(p), ver = (int)g32(p + 4), ln = n - 8, nc = p[8];
+    if (house <= 0 || nc < 1 || nc > 32 || ln != 1 + 3 * nc + NET_LOGO_PX * NET_LOGO_PX) return;
+    AcquireSRWLockExclusive(&g_house_lock);
+    int k = hlogo_slot(house);
+    g_hlogo[k].ver = ver; g_hlogo[k].n = ln; memcpy(g_hlogo[k].b, p + 8, (size_t)ln);
+    ReleaseSRWLockExclusive(&g_house_lock);
 }
 int net_house_state(NetHouse *out) {
     AcquireSRWLockShared(&g_house_lock);
@@ -3325,13 +3363,14 @@ static void house_state_rx(const uint8_t *p, int n) {  /* (client thread) one pa
             else if (sscanf(line, "me %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4]) == 5) { c->my_house = a[0]; c->my_slot = a[1]; c->founder = a[2]; c->balance = a[3]; c->held = a[4]; }
             else if (sscanf(line, "hl %d %d %d %d %n", &a[0], &a[1], &a[2], &a[3], &used) >= 4 && used > 0) {
                 if (c->nlist < NET_HOUSE_LIST) { c->list[c->nlist].id = a[0]; c->list[c->nlist].colour = a[1]; c->list[c->nlist].members = a[2]; c->list[c->nlist].inside = a[3]; house_text(c->list[c->nlist].name, sizeof c->list[0].name, line + used); c->nlist++; } }
+            else if (sscanf(line, "lt %d %d %d", &a[0], &a[1], &a[2]) == 3) { if (c->nlot < 8) { c->lot[c->nlot].house = a[0]; c->lot[c->nlot].lot = a[1]; c->lot[c->nlot].logo = a[2]; c->nlot++; } }
             else if (sscanf(line, "iv %d %n", &a[0], &used) >= 1 && used > 0) { if (c->ninv < 4) { c->inv[c->ninv].house = a[0]; house_text(c->inv[c->ninv].name, sizeof c->inv[0].name, line + used); c->ninv++; } }
             else if (sscanf(line, "vw %d %d %d %d %d %n", &a[0], &a[1], &a[2], &a[3], &a[4], &used) >= 5 && used > 0) { c->v_house = a[0]; c->v_room = a[1]; c->v_open = a[2]; c->v_may = a[3]; c->v_colour = a[4]; house_text(c->v_name, sizeof c->v_name, line + used); }
             else if (sscanf(line, "hm %d %d %d %n", &a[0], &a[1], &a[2], &used) >= 3 && used > 0) { if (c->nmem < NET_HOUSE_MEMBERS) { c->mem[c->nmem].slot = a[0]; c->mem[c->nmem].founder = a[1]; c->mem[c->nmem].online = a[2]; house_text(c->mem[c->nmem].name, sizeof c->mem[0].name, line + used); c->nmem++; } }
             else if (sscanf(line, "fp %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6) { if (c->nfurn < NET_HOUSE_FURN) { c->furn[c->nfurn].item = a[0]; c->furn[c->nfurn].piece = a[1]; c->furn[c->nfurn].x = a[2]; c->furn[c->nfurn].y = a[3]; c->furn[c->nfurn].flip = a[4]; c->furn[c->nfurn].slot = a[5]; c->nfurn++; } }
             else if (!strncmp(line, "fo ", 3)) {
                 const char *q = line + 3;
-                while (*q && c->nown < 80) { if (sscanf(q, "%d:%d", &a[0], &a[1]) == 2) { c->own[c->nown].piece = a[0]; c->own[c->nown].n = a[1]; c->nown++; } while (*q && *q != ' ') q++; while (*q == ' ') q++; }
+                while (*q && c->nown < 200) { if (sscanf(q, "%d:%d", &a[0], &a[1]) == 2) { c->own[c->nown].piece = a[0]; c->own[c->nown].n = a[1]; c->nown++; } while (*q && *q != ' ') q++; while (*q == ' ') q++; }
             }
             else if (sscanf(line, "ms %d %n", &a[0], &used) >= 1 && used > 0) { c->msg_n = a[0]; house_text(c->msg, sizeof c->msg, line + used); }
         }
@@ -5005,6 +5044,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_HOUSE_STATE:                             /* (lobby 3.21) the team houses */
             if (g_joined) house_state_rx(buf + 4, n - 4);
+            break;
+        case T_HOUSE_LOGO:                              /* (lobby 3.22) a house's logo */
+            if (g_joined) house_logo_rx(buf + 4, n - 4);
             break;
         case T_ARC_STATE:                               /* (lobby 3.8) the arcade machines */
             if (g_joined) arc_state_rx(buf + 4, n - 4);

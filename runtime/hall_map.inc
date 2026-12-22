@@ -70,7 +70,7 @@ static void hm_zoom_step(int d, const char *why) {
     printf("menu: hall map: zoom %d (%s)\n", z, why); fflush(stdout);
 }   /* (2026-12-15) the stream's volume, the stage's moving lights (hall_map.txt) */
 
-enum { HM_STATIONS = 30, HM_PLACES = 16, HM_SEEN = 128 };
+enum { HM_STATIONS = 30, HM_PLACES = 24, HM_SEEN = 128, HM_LOTS = 8 };
 enum { HM_NONE = 0, HM_SEAT, HM_BENCH, HM_PLACE, HM_PLAYER };
 struct HmRoom {
     int ok; ULONGLONG try_t;                            /* (try_t: when its files were last looked for) */
@@ -83,6 +83,7 @@ struct HmRoom {
     int stg[4], big[4], has_stg, has_big;               /* (2026-12-15) the Tournament Room's stage and its giant screen (px: x0 y0 x1 y1) */
     int ring[4], has_ring;                              /* (2026-12-15) the Coliseo's ring (px) */
     int court[4], has_court, statue[5][2];              /* (2026-12-22) Smash Town: the ball's court (px), the statues' feet (1..3 the week's, 4 the champion; 0: none) */
+    int lot[HM_LOTS + 1][4];                            /* (2026-12-22) Smash Town's neighbourhood: the building of lot 1..8 (px: x0 y0 x1 y1; x1 0: none). Its door: the place "lot<n>" */
 };
 /* (2026-12-15, owner: "para llegar a el tenes que salir de la smash house que te lleva a un pueblito que se llama smash town
  * y ahi esta el edificio de el coliseo") four rooms: 0 the Ranked Room (the Smash House), 1 its Tournament Room, 2 SMASH TOWN
@@ -118,6 +119,13 @@ static int hm_next_room(int from, int to) {
     return to == 1 ? 1 : HM_TOWN;
 }
 static void ho_open(const char *why);                   /* house_screen.inc: the team houses' screen (the list; found one) */
+static void ho_shop_open(const char *why);              /* ... (2026-12-22) the furniture shop's list */
+static const char *ho_lot_name(int lot);                /* ... the house on a lot of the neighbourhood, or "LOTE LIBRE" */
+static const char *ho_lot_hint(int lot);                /* ... what A does at its door */
+static int ho_lot_of(int house);                        /* ... the lot a house stands on (0: unknown) */
+static int ho_lot_at(int lot);                          /* ... -1: that lot is free */
+static void ho_lot_a(int lot);                          /* ... A at a lot's door */
+static void ho_lots_draw(ImDrawList *dl, ImFont *f, ImVec2 o, float z);      /* ... the houses of the neighbourhood */
 static void ho_decor(const char *why);                  /* ... the furniture of the room this player is in */
 static void ho_entered(void);                           /* ... this player walked into a house's room: its state is asked for */
 static const char *ho_room_of(int slot);                /* ... the member whose room that door of the house is ("": nobody's) */
@@ -321,6 +329,10 @@ static int hm_load(int room) {                          /* a room's .map and pic
         else if (sscanf(line, "ring %d %d %d %d", &a[0], &a[1], &a[2], &a[3]) == 4 && a[2] > a[0] && a[3] > a[1]) { memcpy(R.ring, a, sizeof R.ring); R.has_ring = 1; }
         else if (sscanf(line, "court %d %d %d %d", &a[0], &a[1], &a[2], &a[3]) == 4 && a[2] > a[0] && a[3] > a[1]) { memcpy(R.court, a, sizeof R.court); R.has_court = 1; }      /* (2026-12-22) */
         else if (sscanf(line, "statue %d %d %d", &a[0], &a[1], &a[2]) == 3 && a[0] >= 1 && a[0] <= 4) { R.statue[a[0]][0] = a[1]; R.statue[a[0]][1] = a[2]; }
+        else if (sscanf(line, "lot %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4]) == 5 && a[0] >= 1 && a[0] <= HM_LOTS && a[3] > a[1] && a[4] > a[2]) {      /* (2026-12-22) a lot of the neighbourhood: its building, and its door as a place */
+            memcpy(R.lot[a[0]], a + 1, sizeof R.lot[0]);
+            if (R.npl < HM_PLACES) { snprintf(R.pl[R.npl].name, sizeof R.pl[0].name, "lot%d", a[0]); R.pl[R.npl].x = (a[1] + a[3]) / 2; R.pl[R.npl].y = a[4] + 11; R.npl++; }
+        }
         else if (sscanf(line, "door %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6 && R.ndr < 4 && a[0] >= 0 && a[0] < HM_ROOMS && a[0] != room) {
             R.dr[R.ndr].to = a[0]; R.dr[R.ndr].x0 = a[1]; R.dr[R.ndr].y0 = a[2]; R.dr[R.ndr].x1 = a[3]; R.dr[R.ndr].y1 = a[4]; R.dr[R.ndr].dir = a[5] & 3; R.ndr++;
         }
@@ -407,7 +419,8 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "jukebox")) return "Choose a SONG at the ROCOLA";
     if (!strcmp(name, "town")) return g_hm_room == HM_COLI ? "Out to SMASH TOWN" : g_hmr[HM_TOWN].ok ? "Go out to SMASH TOWN" : "SMASH TOWN (close and open the game to get it)";
     if (!strcmp(name, "house")) return "Into the SMASH HOUSE (the Ranked Room)";
-    if (!strcmp(name, "soon1")) return cl_es() ? "LAS CASAS: las casas de los equipos" : "LAS CASAS: the team houses";      /* (2026-12-22) */
+    if (!strcmp(name, "soon1")) return cl_es() ? "MUEBLERIA: muebles para tu casa" : "FURNITURE SHOP: furniture for your house";      /* (2026-12-22) */
+    if (!strncmp(name, "lot", 3)) return ho_lot_hint(atoi(name + 3));      /* ... a lot of the neighbourhood: its house, or free */
     if (!strncmp(name, "cuarto", 6)) { static char b_[80]; const char *w_ = ho_room_of(atoi(name + 6)); if (!w_[0]) return cl_es() ? "Cuarto libre" : "A free room"; snprintf(b_, sizeof b_, cl_es() ? "Entrar al cuarto de %s" : "Into %s's room", w_); return b_; }
     if (!strcmp(name, "casa")) return cl_es() ? "Volver a la sala de la casa" : "Back to the house";
     if (!strcmp(name, "coliseo")) return g_hmr[HM_COLI].ok ? "Into EL PALENQUE" : "EL PALENQUE (close and open the game to get it)";
@@ -442,7 +455,8 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "fountain")) return cl_es() ? "FUENTE" : "FOUNTAIN";
     if (!strcmp(name, "wanted")) return cl_es() ? "SE BUSCA" : "WANTED";
     if (!strcmp(name, "soon2") && tw_has_shop()) return cl_es() ? "TIENDA" : "SHOP";
-    if (!strcmp(name, "soon1")) return "LAS CASAS";
+    if (!strcmp(name, "soon1")) return cl_es() ? "MUEBLERIA" : "FURNITURE";
+    if (!strncmp(name, "lot", 3)) return ho_lot_name(atoi(name + 3));
     if (!strncmp(name, "cuarto", 6)) { static char b_[40]; const char *w_ = ho_room_of(atoi(name + 6)); snprintf(b_, sizeof b_, "%s", w_[0] ? w_ : "-"); return b_; }
     if (!strcmp(name, "casa")) return cl_es() ? "SALA" : "HOUSE";
     if (!strcmp(name, "colidesk")) return "APUESTAS";
@@ -547,8 +561,9 @@ static void hm_door_step(void) {
         if (dir == 0) x = (float)R.dr[i].x1 + 8; else if (dir == 2) x = (float)R.dr[i].x0 - 8; else if (dir == 1) y = (float)R.dr[i].y0 - 4; else y = (float)R.dr[i].y1 + 22;
     }
     if (from >= HM_HOUSE && x < 0) {                    /* (2026-12-22) out of a house: at the houses' door in the town; out of a member's room: at its door in the house */
-        char want[16]; snprintf(want, sizeof want, from == HM_HOUSE ? "soon1" : "cuarto%d", g_hm_hroom);
+        char want[16]; snprintf(want, sizeof want, from == HM_HOUSE ? "lot%d" : "cuarto%d", from == HM_HOUSE ? ho_lot_of(g_hm_house) : g_hm_hroom);      /* (out of a house: at its own door in the neighbourhood) */
         for (int i = 0; i < R.npl; i++) if (!strcmp(R.pl[i].name, want)) { x = (float)R.pl[i].x; y = (float)R.pl[i].y + 4; dir = 3; }
+        if (x < 0 && from == HM_HOUSE) for (int i = 0; i < R.npl; i++) if (!strcmp(R.pl[i].name, "soon1")) { x = (float)R.pl[i].x; y = (float)R.pl[i].y + 4; dir = 3; }
     }
     hm_enter_room(to, x, y, "the door");
     if (x >= 0) { g_hm_dir = dir; g_hm_walk_in_dir = dir; g_hm_walk_in_until = ImGui::GetTime() + 0.55; }
@@ -939,7 +954,8 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         else if (!strcmp(nm, "soon2") && tw_has_shop()) tw_open(TW_P_SHOP, nm);
         else if (!strcmp(nm, "colidesk")) cl_open(1, nm);
         else if (!strcmp(nm, "bar")) cl_open(2, nm);      /* (2026-12-21) EL PALENQUE's bar: the drinks */
-        else if (!strcmp(nm, "soon1")) ho_open("A at the houses' door");      /* (2026-12-22) LAS CASAS: the team houses (house_screen.inc) */
+        else if (!strcmp(nm, "soon1")) ho_shop_open("A at the furniture shop");      /* (2026-12-22) the FURNITURE SHOP of the team houses (house_screen.inc) */
+        else if (!strncmp(nm, "lot", 3)) ho_lot_a(atoi(nm + 3));      /* ... a lot: into its house, or a house founded there */
         else if (!strncmp(nm, "cuarto", 6)) {           /* a member's room of the house this player is in */
             const int slot = atoi(nm + 6);
             if (!ho_room_of(slot)[0]) hs_toast(cl_es() ? "Ese cuarto todavía no es de nadie" : "That room is nobody's yet", IM_COL32(200, 210, 240, 255));
@@ -1300,7 +1316,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     /* the players, the farthest first */
     for (int i = 1; i < nents; i++) { HmEnt e = ents[i]; int j = i - 1; while (j >= 0 && ents[j].y > e.y) { ents[j + 1] = ents[j]; j--; } ents[j + 1] = e; }
     const int fr_idle = (int)(now * 6) % 6, fr_walk = (int)(now * 10) % 6;
-    if (room == HM_TOWN) { tw_statues_draw(dl, f, o, z, H, ct, cw, ch); tw_ball_draw(dl, f, F, o, z, H, now); }      /* (2026-12-22) town_screen.inc */
+    if (room == HM_TOWN) { ho_lots_draw(dl, f, o, z); tw_statues_draw(dl, f, o, z, H, ct, cw, ch); tw_ball_draw(dl, f, F, o, z, H, now); }      /* (2026-12-22) town_screen.inc */
     tw_pets_draw(dl, ents, nents, o, z, now, dt, room);     /* ... the pets, in every room, under their owners */
     float furn_y = -1.0f;                               /* (2026-12-22) a house's furniture, in order with the players: what stands behind each one first */
     for (int ei = 0; ei <= nents; ei++) {
@@ -1353,6 +1369,10 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
             }
             if (room == 1 && !strcmp(nm_, "bracket")) hm_bracket_tv(dl, f, F, o, z, H, now, g_hm.pl[i].x, g_hm.pl[i].y);      /* (2026-12-16) */
             ImVec2 p = S((float)g_hm.pl[i].x, (float)g_hm.pl[i].y + 12);
+            if (!strncmp(nm_, "lot", 3)) {               /* (2026-12-22) a house of the neighbourhood: its name under its door (a free lot has its own sign) */
+                if (ho_lot_at(atoi(nm_ + 3)) >= 0) hs_pill(dl, f, s * 0.8f, p.x, p.y - 4 * z, hm_place_title(nm_), IM_COL32(20, 18, 40, 200), IM_COL32(245, 245, 250, 255), 1);
+                continue;
+            }
             hs_pill(dl, f, s, p.x, p.y, hm_place_title(nm_), IM_COL32(20, 18, 40, 200), IM_COL32(255, 220, 140, 255), 1);
             if (room == 0 && !strcmp(nm_, "youtube") && g_yt_on_now[0]) {      /* (2026-12-16) what the TV plays, and how many watch it */
                 ImVec2 q = S((float)g_hm.pl[i].x, (float)g_hm.pl[i].y - 66);
@@ -1671,7 +1691,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         else if (room == 1 && my_t && hm_tour()->onst_tid && hm_tour()->onst_station == my_t) snprintf(what, sizeof what, "%s", "Your set is ON THE STAGE: walk up to the stage's desk (gold) and sit down");
         else if (room == 1 && my_t) snprintf(what, sizeof what, "Your set: walk to station %d (gold) and sit down", my_t);
         else if (room != HM_COLI && cl_fight_on()) snprintf(what, sizeof what, "%s", "A FIGHT at EL PALENQUE: press Y to walk there");
-        else if (room == HM_TOWN) snprintf(what, sizeof what, "%s", "Smash Town: walk to EL PALENQUE, to LAS CASAS (the team houses) or back into the SMASH HOUSE (B)");
+        else if (room == HM_TOWN) snprintf(what, sizeof what, "%s", cl_es() ? "Smash Town: EL PALENQUE arriba, el barrio de las casas abajo; B: volver a la SMASH HOUSE" : "Smash Town: EL PALENQUE at the top, the team houses at the bottom; B: back into the SMASH HOUSE");
         else if (room == HM_HOUSE) snprintf(what, sizeof what, "%s", cl_es() ? "Casa de equipo: Y decorar  -  las puertas de arriba son los cuartos  -  B: salir al pueblo" : "Team house: Y furniture  -  the doors at the top are the members' rooms  -  B: out to the town");
         else if (room == HM_BROOM) snprintf(what, sizeof what, "%s", cl_es() ? "Cuarto: Y decorar (solo su dueño)  -  B: volver a la sala" : "Room: Y furniture (its owner only)  -  B: back to the house");
         else if (room == HM_COLI) snprintf(what, sizeof what, "%s", "El Palenque: the betting table sets up a fight, the pit shows it, the bar sells drinks (B: out)");

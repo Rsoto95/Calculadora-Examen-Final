@@ -378,16 +378,16 @@ def town():
     block(31, 10, 32, 10, on=False)
     obj("door", 31, 10, to=3, w=2, h=1, dir=3)
     obj("place", 32.0, 11.7, name="coliseo")
-    # the fronts below the avenue: the left one is LAS CASAS (the team houses); (2026-12-22) the right one
+    # the fronts below the avenue: the left one is the FURNITURE SHOP of the team houses; (2026-12-22) the right one
     # is THE SHOP (clothes and pets). Its place keeps the name soon2: a game from before reads "coming soon" there.
     for i, x in enumerate((3, 31)):
-        rect("building", x, 18, 10, 7, name="shop" if i else "casas")      # (the left one: the team houses; its place keeps the name "soon1")
+        rect("building", x, 18, 10, 7, name="shop" if i else "furn")       # (the left one: (2026-12-22) the FURNITURE SHOP, above the houses; its place keeps the name "soon1")
         block(x, 18, x + 9, 24)
         obj("place", x + 5.0, 25.7, name="soon%d" % (i + 1))
     rect("fountain", 20, 16, 4, 4)
     block(20, 17, 23, 19)
     obj("place", 22.0, 20.7, name="fountain")              # (2026-12-22) the lucky fountain: a coin a day
-    obj("place", 24.7, 15.3, name="wanted")                # ... and the WANTED poster (the game draws it beside the board)
+    obj("place", 25.7, 15.3, name="wanted")                # ... and the WANTED poster (the game draws it beside the board)
     rect("court", 17, 22, 10, 6)                           # ... the ball's court: x 17..26, y 22..27 (tools/net/town.py COURT)
     rect("podium", 18, 1, 5, 9)                            # ... the champions' statues, between the Smash House and the Palenque
     for n, x, y in ((4, 20.5, 4.0), (1, 20.5, 7.2), (2, 19.0, 8.6), (3, 22.0, 8.6)):      # 4: the last champion; 1..3: the week's
@@ -396,6 +396,22 @@ def town():
     rect("board", 19.5, 12.2, 3, 2.2)                      # the notice board: the Coliseo's fight
     block(20, 13, 21, 13)
     obj("place", 21.0, 15.0, name="board")
+    # (2026-12-22, owner: "pense que literalmente iban a hacer casas separadas y que vos entraras con tu avatar ... no hay
+    # problema en hacer el town un poco mas grande") THE NEIGHBOURHOOD below the court: 8 lots in two rows of four
+    # (tools/net/houses.py LOT_*: the same numbers). A lot's building is 7 x 5 tiles, its door in the middle of its
+    # bottom row; the game draws the house that stands there (its team's colour, name and logo), bake.py the empty lot.
+    # Streets: one above the first row (from the two fronts' walks), one below each row, three lanes between them.
+    rect("street", 2, 29, 40, 2)
+    rect("street", 2, 36, 40, 3)
+    rect("street", 2, 44, 40, 2)
+    for x in (2, 21, 40):
+        rect("street", x, 29, 2, 17)
+    for x in (7, 35):                                      # the walks down from the furniture shop and from the shop
+        rect("street", x, 27, 2, 2)
+    for k in range(8):
+        lx, ly = 4 + 9 * (k % 4) + 1, (31, 39)[k // 4]
+        rect("lot", lx, ly, 7, 5, name=str(k + 1))
+        block(lx, ly, lx + 6, ly + 4)
     for x, y in ((1, 3), (1, 12), (41, 13), (14, 20), (27, 20), (1, 24), (41, 24), (14, 26), (28, 26)):
         rect("tree", x, y, 2, 3)
         block(x, y + 2, x + 1, y + 2)
@@ -486,7 +502,7 @@ def reset(w, h):
 
 
 ROOMS = (("hall_map.tmj", 48, 32, ranked_room, "ranked"), ("hall_tmap.tmj", 40, 39, tourney_room, "tourney"),
-         ("hall_town.tmj", 44, 30, town, "town"), ("hall_colis.tmj", 40, 30, coliseo, "coli"),
+         ("hall_town.tmj", 44, 47, town, "town"), ("hall_colis.tmj", 40, 30, coliseo, "coli"),
          ("hall_house.tmj", 30, 20, house, "house"), ("hall_broom.tmj", 16, 13, broom, "broom"))      # (2026-12-22) the team houses
 
 

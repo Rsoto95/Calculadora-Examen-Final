@@ -189,9 +189,10 @@ static void tw_statues_draw(ImDrawList *dl, ImFont *f, ImVec2 o, float z, float 
         const ImU32 stone = n == 4 || n == 1 ? IM_COL32(255, 226, 150, 255) : n == 2 ? IM_COL32(214, 220, 236, 255) : IM_COL32(226, 170, 130, 255);
         hm_sprite(dl, ctex, cw, ch, av, 3, 0, 0, feet, z, 32, stone, g_tw.sx[i].code);
         float s = 3.0f * z; if (s < H * 0.014f) s = H * 0.014f;
-        char nm[40], t[64]; hs_fit(nm, sizeof nm, f, s, 52 * z, g_tw.sx[i].name);
+        char nm[40], t[64]; hs_fit(nm, sizeof nm, f, s, 40 * z, g_tw.sx[i].name);
         if (n == 4) snprintf(t, sizeof t, "%s", nm); else snprintf(t, sizeof t, "%d. %s", n, nm);
-        hs_pill(dl, f, s, feet.x, feet.y + (n == 4 ? 15 : n == 1 ? 13 : 11) * z + s * 0.4f, t, IM_COL32(30, 24, 46, 215), n == 4 ? IM_COL32(255, 220, 140, 255) : IM_COL32(235, 238, 248, 255), 1);
+        /* (2026-12-22, owner's screenshot: #1's name was under the others') #1's over its head, #2's to the left, #3's to the right */
+        hs_pill(dl, f, s, feet.x + (n == 2 ? -14 : n == 3 ? 14 : 0) * z, feet.y + (n == 4 ? 8 : n == 1 ? -36 : 11) * z + s * 0.4f, t, IM_COL32(30, 24, 46, 215), n == 4 ? IM_COL32(255, 220, 140, 255) : IM_COL32(235, 238, 248, 255), 1);
         if (n == 4) hs_pill(dl, f, s * 0.8f, feet.x, feet.y - 36 * z, CT("CAMPEON", "CHAMPION"), IM_COL32(120, 80, 10, 230), IM_COL32(255, 240, 190, 255), 1);
     }
 }
@@ -214,7 +215,7 @@ static void tw_ball_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z
     for (int k = 0; k < 3; k++) dl->AddCircleFilled(ImVec2(c.x + cosf(spin + k * 2.094f) * r * 0.5f, c.y + sinf(spin + k * 2.094f) * r * 0.5f), r * 0.26f, IM_COL32(30, 30, 40, 255), 6);
     char t[48]; snprintf(t, sizeof t, "%d  -  %d", b.score[0], b.score[1]);
     float s = 4.0f * z; if (s < H * 0.02f) s = H * 0.02f;
-    const float mx = o.x + (R.court[0] + R.court[2]) * 0.5f * z, my = o.y + (R.court[1] - 13) * z;
+    const float mx = o.x + (R.court[0] + R.court[2]) * 0.5f * z, my = o.y + (R.court[1] + 9) * z;      /* (inside the court's top: over it stands the fountain's label) */
     hs_pill(dl, F, s, mx, my, t, IM_COL32(16, 40, 30, 225), IM_COL32(245, 245, 250, 255), 1);
     if (b.seq != g_tw_goal_seq) { if (b.goal && g_tw_goal_seq >= 0) g_tw_goal_t = now; g_tw_goal_seq = b.seq; }
     if (b.goal && now - g_tw_goal_t < 2.2) {

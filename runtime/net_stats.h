@@ -479,8 +479,8 @@ int net_coli_state(NetColi *out);   /* 1: the lobby's latest (0: never heard of 
  * square's ball. TOWN ops to the lobby, TOWN_STATE (text lines in parts) and BALL from it. */
 enum { NET_TW_LOOK = 0, NET_TW_TOSS, NET_TW_WEAR /* arg: kind 2 outfit / 3 hair / 4 accessory, arg2: its index */, NET_TW_PET, NET_TW_PET_SET, NET_TW_KICK /* arg: x i16 << 16 | y i16 */ };
 #define NET_TW_MISSIONS 3
-#define NET_TW_WEAR_MOST 16
-#define NET_TW_PETS 12
+#define NET_TW_WEAR_MOST 48
+#define NET_TW_PETS 32
 #define NET_TW_FOLK 64
 typedef struct {
     int off;                        /* the lobby has no town.py */
@@ -526,7 +526,7 @@ int net_hall_walk_get(NetHallWalker *out, int max);
 void net_hall_walk_where(int house);                             /* (lobby 3.21) where this game's walker is: team house * 16 + room, 0 in no house (sent with every position) */
 /* (2026-12-22, lobby 3.21, owner: "casas ... para cada uno de los equipos y que ellos puedan decorar"; "cuartos tambien para
  * cada integrante") the team houses of Smash Town (tools/net/houses.py; HOUSE / HOUSE_STATE). */
-enum { NET_HOUSE_LOOK = 1, NET_HOUSE_FOUND, NET_HOUSE_INVITE, NET_HOUSE_ACCEPT, NET_HOUSE_DECLINE, NET_HOUSE_LEAVE, NET_HOUSE_KICK, NET_HOUSE_BUY, NET_HOUSE_PLACE, NET_HOUSE_PICK };
+enum { NET_HOUSE_LOOK = 1, NET_HOUSE_FOUND, NET_HOUSE_INVITE, NET_HOUSE_ACCEPT, NET_HOUSE_DECLINE, NET_HOUSE_LEAVE, NET_HOUSE_KICK, NET_HOUSE_BUY, NET_HOUSE_PLACE, NET_HOUSE_PICK, NET_HOUSE_LOGO_SET, NET_HOUSE_LOGO_GET };
 #define NET_HOUSE_LIST 60
 #define NET_HOUSE_MEMBERS 8
 #define NET_HOUSE_FURN 64
@@ -538,10 +538,17 @@ typedef struct {
     int v_house, v_room, v_open, v_may, v_colour; char v_name[64];      /* the house and room looked at: open (2 members or more), this player may decorate that room */
     int nmem; struct { int slot, founder, online; char name[33]; } mem[NET_HOUSE_MEMBERS];
     int nfurn; struct { int item, piece, x, y, flip, slot; } furn[NET_HOUSE_FURN];      /* that room's furniture: the piece (hall_furn.map), its bottom left tile */
-    int nown; struct { int piece, n; } own[80];      /* this player's bought pieces not placed */
+    int nown; struct { int piece, n; } own[200];      /* this player's bought pieces not placed */
     int msg_n; char msg[200];
+    int nlot; struct { int house, lot, logo; } lot[8];      /* (lobby 3.22) the lot each house stands on in Smash Town; its logo's version (0: none) */
     unsigned ver;                           /* changes with each state */
 } NetHouse;
+/* (lobby 3.22, owner: "a las casas les debes de poder poner logo") a house's logo: NET_LOGO_PX x NET_LOGO_PX pixels of a
+ * palette: byte n (1..32 colours), n x RGB, then a pixel a byte (255: nothing there). */
+#define NET_LOGO_PX 32
+#define NET_LOGO_MOST (1 + 3 * 32 + NET_LOGO_PX * NET_LOGO_PX)
+void net_house_logo_send(const unsigned char *logo, int n);      /* this player's house (its founder): its logo to the lobby */
+int net_house_logo(int house, int ver, unsigned char *out, int cap);      /* that version's bytes -> their count; 0: asked for (never blocks) */
 void net_house_op(int op, uint32_t a, uint32_t b, uint32_t c, const char *text);
 int net_house_state(NetHouse *out);         /* 1: the lobby's latest (0: never heard of it) */              /* never blocks; -> walkers copied */
 int net_hall_chat_say(const char *utf8);                     /* 1: on its way; 0: not in the room */

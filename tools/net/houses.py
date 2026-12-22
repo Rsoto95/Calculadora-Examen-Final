@@ -34,6 +34,40 @@ COLOURS = 8
 ROOM_MOST = (60, 30)                 # pieces placed at most: the common room, a member's room
 ROOM_SIZE = ((30, 20), (16, 13))     # tiles (hall_house / hall_broom)
 INVITE_S = 7 * 24 * 3600.0
+# (2026-12-22, owner: "pense que literalmente iban a hacer casas separadas y que vos entraras con tu avatar") a house
+# stands on a LOT of Smash Town's neighbourhood (tools/hall_map/make_map.py town(): the same numbers): 1..LOTS, one
+# house a lot, founded at the free lot the founder stands at. LOT_DOOR: the pixel in front of each lot's door.
+LOTS = 8
+LOT_X0, LOT_W, LOT_ROWS_Y = 4, 9, (31, 39)      # tiles: the first lot's left edge, a lot's width, each row's top (4 lots a row)
+LOT_HOUSE = (1, 0, 7, 5)                        # the building inside its lot: dx, dy, w, h (its door in the middle of its bottom row)
+TS = 16
+
+
+def lot_rect(lot):
+    """-> the building's tiles (x, y, w, h) of lot 1..LOTS"""
+    k = lot - 1
+    return LOT_X0 + LOT_W * (k % 4) + LOT_HOUSE[0], LOT_ROWS_Y[k // 4] + LOT_HOUSE[1], LOT_HOUSE[2], LOT_HOUSE[3]
+
+
+def lot_door(lot):
+    """-> the pixel a walker stands at in front of the lot's door"""
+    x, y, w, h = lot_rect(lot)
+    return int((x + w / 2.0) * TS), (y + h) * TS + 11
+
+
+# (owner: "a las casas les debes de poder poner logo") a house's logo, made by its founder's game from a picture:
+# LOGO_PX x LOGO_PX pixels of a palette: byte n (1..LOGO_COLOURS), n x RGB, then a pixel a byte (255: nothing there)
+LOGO_PX, LOGO_COLOURS = 32, 32
+LOGO_EVERY = 60.0                    # seconds between two logos of a house
+
+
+def logo_ok(blob):
+    if not blob or len(blob) < 1 + 3 + LOGO_PX * LOGO_PX:
+        return False
+    n = blob[0]
+    if not 1 <= n <= LOGO_COLOURS or len(blob) != 1 + 3 * n + LOGO_PX * LOGO_PX:
+        return False
+    return all(b < n or b == 255 for b in blob[1 + 3 * n:])
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS houses (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, colour INTEGER NOT NULL,
@@ -45,6 +79,7 @@ CREATE TABLE IF NOT EXISTS furn_owned (id INTEGER PRIMARY KEY, account BLOB NOT 
   house INTEGER, room INTEGER, x INTEGER, y INTEGER, flip INTEGER);
 CREATE INDEX IF NOT EXISTS furn_owned_a ON furn_owned (account);
 CREATE INDEX IF NOT EXISTS furn_owned_h ON furn_owned (house, room);
+CREATE TABLE IF NOT EXISTS house_logo (house INTEGER PRIMARY KEY, ver INTEGER NOT NULL, data BLOB NOT NULL, by BLOB, at REAL NOT NULL);
 """
 
 
@@ -58,6 +93,12 @@ class Houses:
         self.shop, self.ladder, self.db = shop, ladder, ladder.db
         self.log, self.now = log or (lambda s: None), now or time.time
         self.db.executescript(SCHEMA)
+        if "lot" not in [r[1] for r in self.db.execute("PRAGMA table_info(houses)")]:      # (a database from before the lots)
+            self.db.execute("ALTER TABLE houses ADD COLUMN lot INTEGER")
+        for (hid,) in self.db.execute("SELECT id FROM houses WHERE lot IS NULL ORDER BY made, id").fetchall():
+            lot = self.free_lot()                         # the houses from before: the first lots, the oldest first
+            if lot:
+                self.db.execute("UPDATE houses SET lot = ? WHERE id = ?", (lot, hid))
         self.db.commit()
         self.price = dict(furn_catalog.PRICE) if furn_catalog is not None else {}
 
@@ -87,8 +128,52 @@ class Houses:
         return [tuple(r) for r in self.db.execute(
             "SELECT h.id, h.name, h.colour, (SELECT COUNT(*) FROM house_members m WHERE m.house = h.id) AS n FROM houses h ORDER BY n DESC, h.id")]
 
+    # ---- the lots and the logos
+    def lots(self):
+        """-> {lot: house id}"""
+        return {l: h for h, l in self.db.execute("SELECT id, lot FROM houses WHERE lot IS NOT NULL")}
+
+    def free_lot(self):
+        used = self.lots()
+        return next((k for k in range(1, LOTS + 1) if k not in used), 0)
+
+    def lot_of(self, hid):
+        r = self.db.execute("SELECT lot FROM houses WHERE id = ?", (hid,)).fetchone()
+        return r[0] if r and r[0] else 0
+
+    def logo(self, hid):
+        """-> (version, the logo's bytes) or None"""
+        r = self.db.execute("SELECT ver, data FROM house_logo WHERE house = ?", (hid,)).fetchone()
+        return (r[0], bytes(r[1])) if r else None
+
+    def set_logo(self, acc, blob):
+        mine = self.of(acc)
+        h = self.house(mine[0]) if mine else None
+        if h is None or h[3] != acc:
+            return "Solo el fundador de la casa le pone el logo."
+        if not logo_ok(blob):
+            return "Ese logo no se pudo leer. Prueba con otra imagen."
+        r = self.db.execute("SELECT ver, at FROM house_logo WHERE house = ?", (h[0],)).fetchone()
+        if r and self.now() - r[1] < LOGO_EVERY:
+            return "Espera un minuto para cambiar el logo otra vez."
+        self.db.execute("INSERT OR REPLACE INTO house_logo (house, ver, data, by, at) VALUES (?, ?, ?, ?, ?)",
+                        (h[0], (r[0] if r else 0) + 1, bytes(blob), acc, self.now()))
+        self.db.commit()
+        self.log("houses: %s put logo %d on house %d '%s'" % (self.name_of(acc), (r[0] if r else 0) + 1, h[0], h[1]))
+        return None
+
+    def del_logo(self, name):
+        """(admin) the logo of the house with that name taken off. -> True when it had one"""
+        r = self.db.execute("SELECT id FROM houses WHERE name = ?", (tidy_name(name),)).fetchone()
+        if r is None:
+            return False
+        cur = self.db.execute("DELETE FROM house_logo WHERE house = ?", (r[0],))
+        self.db.commit()
+        return cur.rowcount > 0
+
     # ---- the team
-    def found(self, acc, name, colour):
+    def found(self, acc, name, colour, lot=0):
+        """lot: the free lot the founder stands at (0: the first free one, a game from before the lots)"""
         name = tidy_name(name)
         if self.of(acc):
             return "Ya vives en una casa. Sal de ella para fundar otra."
@@ -96,11 +181,17 @@ class Houses:
             return "El nombre de la casa necesita %d letras o mas." % NAME_MIN
         if self.db.execute("SELECT 1 FROM houses WHERE name = ?", (name,)).fetchone():
             return "Ya hay una casa con ese nombre."
-        cur = self.db.execute("INSERT INTO houses (name, colour, founder, made) VALUES (?, ?, ?, ?)", (name, int(colour) % COLOURS, acc, self.now()))
+        used = self.lots()
+        if lot and (not 1 <= lot <= LOTS or lot in used):
+            return "Ese lote ya tiene casa. Busca uno con el letrero LOTE LIBRE."
+        lot = lot or self.free_lot()
+        if not lot:
+            return "No quedan lotes libres en el barrio."
+        cur = self.db.execute("INSERT INTO houses (name, colour, founder, made, lot) VALUES (?, ?, ?, ?, ?)", (name, int(colour) % COLOURS, acc, self.now(), lot))
         self.db.execute("INSERT INTO house_members (account, house, slot, joined) VALUES (?, ?, 1, ?)", (acc, cur.lastrowid, self.now()))
         self.db.execute("DELETE FROM house_invites WHERE account = ?", (acc,))
         self.db.commit()
-        self.log("houses: %s founded house %d '%s'" % (self.name_of(acc), cur.lastrowid, name))
+        self.log("houses: %s founded house %d '%s' on lot %d" % (self.name_of(acc), cur.lastrowid, name, lot))
         return None
 
     def invite(self, acc, other):
@@ -155,6 +246,7 @@ class Houses:
         if not left:
             self.db.execute("DELETE FROM houses WHERE id = ?", (hid,))
             self.db.execute("DELETE FROM house_invites WHERE house = ?", (hid,))
+            self.db.execute("DELETE FROM house_logo WHERE house = ?", (hid,))
             self.log("houses: house %d '%s' is empty: gone" % (hid, h[1]))
         elif h[3] == acc:
             self.db.execute("UPDATE houses SET founder = ? WHERE id = ?", (left[0][0], hid))
@@ -267,6 +359,7 @@ class Houses:
         inside: {house id: players in it now}; online: accounts online. Lines:
           me <house (0 none)> <slot> <founder 0/1> <SotoCoins> <held>
           hl <id> <colour> <members> <inside now> <name>                   every house
+          lt <house> <lot> <logo version (0 none)>                         where each house stands (3.22)
           iv <house> <name>                                                an invitation to this player
           vw <house> <room> <open 0/1> <may decorate 0/1> <colour> <name>  the house looked at
           hm <slot> <founder 0/1> <online 0/1> <name>                      its members
@@ -279,6 +372,9 @@ class Houses:
                                       self.shop.balance(acc) if acc else 0, self.shop.held(acc) if acc else 0)]
         for hid, name, colour, n in self.listing()[:60]:
             out.append("hl %d %d %d %d %s" % (hid, colour, n, inside.get(hid, 0), name))
+        logos = dict(self.db.execute("SELECT house, ver FROM house_logo"))
+        for lot, hid in sorted(self.lots().items()):
+            out.append("lt %d %d %d" % (hid, lot, logos.get(hid, 0)))
         for hid, name in (self.invites(acc) if acc else [])[:4]:
             out.append("iv %d %s" % (hid, name))
         v = self.house(view) if view else None
@@ -292,7 +388,9 @@ class Houses:
         if acc:
             inv = self.inventory(acc)
             if inv:
-                out.append("fo " + " ".join("%d:%d" % kv for kv in sorted(inv.items())))
+                inv = sorted(inv.items())
+                for i in range(0, len(inv), 60):             # (a line stays under a part's size)
+                    out.append("fo " + " ".join("%d:%d" % kv for kv in inv[i:i + 60]))
         if msg:
             out.append("ms %d %s" % msg)
         return out

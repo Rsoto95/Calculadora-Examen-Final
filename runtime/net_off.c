@@ -135,6 +135,12 @@ int net_juke_state(NetJuke *out) { (void)out; return 0; }
 void net_coli_op(int op, int ft, uint32_t arg, int coins) { (void)op; (void)ft; (void)arg; (void)coins; }
 int net_coli_state(NetColi *out) { (void)out; return 0; }
 void net_town_op(int op, uint32_t arg, uint32_t arg2) { (void)op; (void)arg; (void)arg2; }
+/* (2026-12-22) the team houses */
+void net_house_op(int op, uint32_t a, uint32_t b, uint32_t c, const char *text) { (void)op; (void)a; (void)b; (void)c; (void)text; }
+int net_house_state(NetHouse *out) { (void)out; return 0; }
+void net_house_logo_send(const unsigned char *logo, int n) { (void)logo; (void)n; }
+int net_house_logo(int house, int ver, unsigned char *out, int cap) { (void)house; (void)ver; (void)out; (void)cap; return 0; }
+void net_hall_walk_where(int house) { (void)house; }
 int net_town_state(NetTown *out) { (void)out; return 0; }
 int net_ball_state(NetBall *out) { (void)out; return 0; }
 void net_tv_op(int op, int arg, const char *vid, uint32_t secs, const char *title) { (void)op; (void)arg; (void)vid; (void)secs; (void)title; }

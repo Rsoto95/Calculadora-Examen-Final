@@ -323,6 +323,57 @@ static int q_take(Ev *out, int max) {
     return n;
 }
 
+/* (2026-12-22, a team house's logo) the system's "open a file" window for a picture: asked for by the menu (any thread);
+ * its answer is taken with menu_pick_take. Windows: its own dialog on a thread of its own (comdlg32, loaded when asked);
+ * Linux / macOS: SDL's, shown by the window's thread (menu_sdl_service). */
+static volatile LONG g_pick_req, g_pick_state;       /* state: 0 nothing, 1 the window is open, 2 a file chosen, 3 closed without one */
+static char g_pick_path[1024]; static SRWLOCK g_pick_lock = SRWLOCK_INIT;
+static void menu_pick_done(const char *path) {
+    AcquireSRWLockExclusive(&g_pick_lock);
+    snprintf(g_pick_path, sizeof g_pick_path, "%s", path ? path : "");
+    ReleaseSRWLockExclusive(&g_pick_lock);
+    InterlockedExchange(&g_pick_state, path && path[0] ? 2 : 3);
+}
+#ifdef _WIN32
+#include <commdlg.h>
+static DWORD WINAPI menu_pick_thread(void *arg) {
+    (void)arg;
+    char out[1024] = "";
+    HMODULE dll = LoadLibraryA("comdlg32.dll");
+    typedef BOOL (WINAPI *open_fn)(OPENFILENAMEW *);
+    open_fn fn = dll ? (open_fn)(void *)GetProcAddress(dll, "GetOpenFileNameW") : NULL;
+    if (fn) {
+        wchar_t file[520] = L"";
+        OPENFILENAMEW o; memset(&o, 0, sizeof o);
+        o.lStructSize = sizeof o;
+        o.hwndOwner = GetForegroundWindow();
+        o.lpstrFilter = L"Imagen / Picture (png, jpg, bmp)\0*.png;*.jpg;*.jpeg;*.bmp;*.gif\0\0";
+        o.lpstrFile = file; o.nMaxFile = 520;
+        o.lpstrTitle = L"Logo";
+        o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_EXPLORER;
+        if (fn(&o)) WideCharToMultiByte(CP_UTF8, 0, file, -1, out, sizeof out, NULL, NULL);
+    }
+    menu_pick_done(out);
+    return 0;
+}
+#endif
+static void menu_pick_file(void) {
+    if (g_pick_state == 1) return;
+    InterlockedExchange(&g_pick_state, 1);
+#ifdef _WIN32
+    HANDLE th = CreateThread(NULL, 0, menu_pick_thread, NULL, 0, NULL);
+    if (th) CloseHandle(th); else menu_pick_done("");
+#else
+    InterlockedExchange(&g_pick_req, 1);
+#endif
+}
+static int menu_pick_take(char *out, int n) {        /* 1: a file (its path in out); -1: closed without one; 0: nothing new */
+    LONG st = g_pick_state;
+    if (st != 2 && st != 3) return 0;
+    AcquireSRWLockExclusive(&g_pick_lock); snprintf(out, (size_t)n, "%s", g_pick_path); ReleaseSRWLockExclusive(&g_pick_lock);
+    InterlockedExchange(&g_pick_state, 0);
+    return st == 2 ? 1 : -1;
+}
 #ifdef _WIN32
 extern "C" int menu_wndproc(void *hwnd, unsigned m, uintptr_t w, intptr_t l) {
     (void)hwnd;
@@ -513,8 +564,13 @@ extern "C" void menu_sdl_attach(void *window) {
     if (d > 0.0f) g_sdl_density = d;
     SDL_AddEventWatch(menu_sdl_watch, NULL);         /* also when the menu is off: the on-screen keyboard needs it */
 }
+static void SDLCALL menu_pick_cb(void *ud, const char *const *list, int filter) { (void)ud; (void)filter; menu_pick_done(list && list[0] ? list[0] : ""); }
 extern "C" void menu_sdl_service(void) {
     if (!g_sdl_win) return;
+    if (InterlockedExchange(&g_pick_req, 0)) {
+        static const SDL_DialogFileFilter flt[] = {{"Imagen / Picture (png, jpg, bmp)", "png;jpg;jpeg;bmp"}};
+        SDL_ShowOpenFileDialog(menu_pick_cb, NULL, g_sdl_win, flt, 1, NULL, false);
+    }
     float d = SDL_GetWindowPixelDensity(g_sdl_win);
     if (d > 0.0f) g_sdl_density = d;
     int osk = osk_active();
