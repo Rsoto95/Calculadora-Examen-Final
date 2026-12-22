@@ -3322,6 +3322,7 @@ static int g_yt_open;                                   /* (2026-12-16) seated a
 static int yt_keys(uint64_t down);
 static void yt_close(const char *why);
 static int g_cl_open;                                   /* (2026-12-15) the Coliseo's screen (coli_screen.inc) */
+static int g_tw_open;                                   /* (2026-12-22) Smash Town's panel open (town_screen.inc: 1 the fountain, 2 the missions, 3 WANTED, 4 the shop) */
 static int jk_keys(uint64_t down);                      /* (juke_screen.inc) */
 static int ac_tick(const NetHall *h, uint64_t b, uint64_t down);      /* (2026-12-15) arcade_screen.inc */
 static void ac_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H, const NetHall &h);
@@ -3445,7 +3446,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
     }
     if (!g_hall_open && g_jk_open && g_ct_on && g_ct_mode) ct_stop("the room's screen closed (the Rocola's search)");
     if (!g_hall_open && g_yt_open) yt_close("the room's screen closed");      /* (2026-12-16) the TV: stood up, its browser window closed */
-    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_jk_open = 0; g_cl_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
+    if (!g_hall_open) { ac_room_closed(); g_lr_open = 0; g_tv_open = 0; g_jk_open = 0; g_cl_open = 0; g_tw_open = 0; g_hm_av_open = 0; g_hm_intro = 0; g_hs_pick_open = 0; g_hs_stage_open = 0; g_hs_ctl_open = 0; g_hs_ask_watch = 0; g_hs_ask_unqueue = 0; g_hs_ask_leave = 0; g_hs_ask_join = 0; g_hs_mm_to = 0; g_chat_panel = 0; g_chat_scroll = 0; if (!g_ct_mode) ct_stop("the room's screen closed"); return; }
     if (!ImGui::GetCurrentContext()) return;            /* (2026-12-14: a room entered at the game's start, before the menu's first frame: ImGui is not there yet) */
     {   static int was_in;                              /* (2026-12-15, owner: "when you enter, full screen right away") entering the room: the map on the whole screen */
         int in_ = net_hall_member();
@@ -3472,7 +3473,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
             return;
         }
     }
-    if (!h.from && !g_jk_open && !g_yt_open && !g_tv_open && !g_cl_open && !g_lr_open && vc_keys(b, down)) return;      /* (2026-12-16) L + R: the voice chat's microphone */
+    if (!h.from && !g_jk_open && !g_yt_open && !g_tv_open && !g_cl_open && !g_tw_open && !g_lr_open && vc_keys(b, down)) return;      /* (2026-12-16) L + R: the voice chat's microphone */
     int can = h.state == NET_HP_FREE || h.state == NET_HP_SEATED;
     if (g_hs_ask_unqueue && !h.from) {                   /* (2026-12-04) the line: A = yes, out of it; B = stay */
         if (h.state != NET_HP_QUEUED) g_hs_ask_unqueue = 0;
@@ -3947,6 +3948,7 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 #include "yt_screen.inc"                               /* (2026-12-16) the Ranked Room's YouTube TV */
 #include "voice_screen.inc"                            /* (2026-12-16) the voice chat */
 #include "coli_screen.inc"                             /* (2026-12-15) Smash Town's Coliseo: one big moneymatch at a time */
+#include "town_screen.inc"                             /* (2026-12-22) Smash Town: the fountain, the missions, WANTED, the shop, the pets, the ball, the statues */
 #include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
 /* (2026-12-16, owner: "cuando me abre esta ventana si te fijas me saca de las rooms y me regresa al main menu eso esta
  * mal"; his choice: "la sala detras, oscurecida") the Tournament and the Replays / Shop screens close the rooms' screen
@@ -4009,6 +4011,7 @@ static void draw_hall_screen_(void) {
     jk_frame(&h);                                        /* (2026-12-15) the jukebox: the song of now (juke.c) */
     yt_frame(&h);                                        /* (2026-12-16) the YouTube TV: the lobby's state, the browser window */
     cl_frame(&h);                                        /* (2026-12-15) the Coliseo: the lobby's state */
+    tw_frame(&h);                                        /* (2026-12-22) Smash Town: the lobby's state, the ball's kicks */
     char t[160], cut[160];
     /* the header: a dark band, the red title tab (Smash's), the room's code and counts on the right */
     {   const float hy0 = H * 0.022f, hy1 = H * 0.118f, k = (hy1 - hy0) * 0.45f;
@@ -4711,11 +4714,12 @@ static void draw_hall_screen_(void) {
     jk_draw(dl, f, F, W, H);                             /* (2026-12-15) the jukebox */
     yt_draw(dl, f, F, W, H);                             /* (2026-12-16) the YouTube TV */
     if (!h.from) cl_draw(dl, f, F, W, H);                /* (2026-12-15) the Coliseo's screen */
+    if (!h.from) { int tcw = 0, tch = 0; const int tct = hall_art(ART_OURS, "hall_chars", &tcw, &tch); tw_draw(dl, f, F, h, W, H, tct, tcw, tch); }      /* (2026-12-22) Smash Town's panels */
     hs_toast_draw(dl, f, W, H);
     {   static double opened, last; double now_ = ImGui::GetTime(); if (now_ - last > 0.5) opened = now_; last = now_;      /* (a short fade in when the screen opens) */
         double age = ImGui::GetTime() - opened; if (age < 0.25) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(8, 7, 20, (int)(255 * (1 - age / 0.25)))); }
     /* ---- the buttons: on a dark bar at the bottom */
-    const int own_keys_ = g_jk_open || g_lr_open || g_tv_open || g_cl_open || g_yt_open;      /* (2026-12-15) the Rocola / Ranking / stream screens (2026-12-16: the YouTube TV) show their own keys: the room's are not drawn over them */
+    const int own_keys_ = g_jk_open || g_lr_open || g_tv_open || g_cl_open || g_tw_open || g_yt_open;      /* (2026-12-15) the Rocola / Ranking / stream screens (2026-12-16: the YouTube TV) show their own keys: the room's are not drawn over them */
     if (!g_hs_pick_open && !g_hs_stage_open && !own_keys_) dl->AddRectFilledMultiColor(ImVec2(0, H * 0.918f), ImVec2(W, H), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 200), IM_COL32(0, 0, 0, 200));
     float bx = x0, by = H * 0.955f, bs = H * 0.026f;
     if (g_hs_pick_open || g_hs_stage_open || own_keys_) by = -H;    /* (the grids show their own keys) */

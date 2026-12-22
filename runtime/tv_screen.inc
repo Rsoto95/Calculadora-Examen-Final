@@ -130,7 +130,7 @@ static void hm_stage_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float 
         }
         if (room == 0) {                                /* the Ranked Room's: a click on it = a bit bigger (the mouse over it: a white edge) */
             ImVec2 mp = ImGui::GetIO().MousePos; int over = mp.x >= B0.x && mp.x <= B1.x && mp.y >= B0.y && mp.y <= B1.y;
-            int free_ = !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && !g_hm_av_open && !g_hm_intro && !g_hall_bg;
+            int free_ = !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && !g_tw_open && !g_hm_av_open && !g_hm_intro && !g_hall_bg;
             if (over && free_) dl->AddRect(B0, B1, IM_COL32(255, 255, 255, 200), 0, 0, z < 2 ? 1.0f : z * 0.6f);
             if (over && free_ && hm_clicked()) tv_mid_open("a click on the screen");
         }

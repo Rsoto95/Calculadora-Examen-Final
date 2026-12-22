@@ -82,6 +82,7 @@ struct HmRoom {
     struct { int to, x0, y0, x1, y1, dir; } dr[4]; int ndr;      /* (2026-12-14) the doors to the other room: walking into one goes through */
     int stg[4], big[4], has_stg, has_big;               /* (2026-12-15) the Tournament Room's stage and its giant screen (px: x0 y0 x1 y1) */
     int ring[4], has_ring;                              /* (2026-12-15) the Coliseo's ring (px) */
+    int court[4], has_court, statue[5][2];              /* (2026-12-22) Smash Town: the ball's court (px), the statues' feet (1..3 the week's, 4 the champion; 0: none) */
 };
 /* (2026-12-15, owner: "para llegar a el tenes que salir de la smash house que te lleva a un pueblito que se llama smash town
  * y ahi esta el edificio de el coliseo") four rooms: 0 the Ranked Room (the Smash House), 1 its Tournament Room, 2 SMASH TOWN
@@ -107,6 +108,17 @@ static int hm_next_room(int from, int to) {
 static void cl_open(int tab, const char *why);          /* coli_screen.inc: the Coliseo's screen (0: the fight / the pool, 1: set up a fight) */
 static int cl_keys(uint64_t down);
 static void cl_drink_draw(ImDrawList *dl, uint32_t ip, ImVec2 at, float z);      /* (2026-12-21) the drink a player bought at the bar, in its hand */
+/* (2026-12-22) town_screen.inc: Smash Town's fountain, missions, WANTED poster, shop (clothes and pets), statues, ball */
+enum { TW_P_FOUNTAIN = 1, TW_P_MISSIONS, TW_P_WANTED, TW_P_SHOP, TW_P_INTRO /* the first time in the town: what is here */ };
+static int g_tw_intro_seen;
+static void tw_open(int panel, const char *why);
+static int tw_keys(const NetHall *h, uint64_t down);
+static int tw_piece_ok(int kind, int index);            /* a piece of the mirror may be chosen (not the shop's, or bought) */
+static int tw_has_shop(void);                           /* the lobby has the town's shop */
+static void tw_flame_draw(ImDrawList *dl, ImFont *f, uint32_t ip, float x, float y, float ns);
+static void tw_statues_draw(ImDrawList *dl, ImFont *f, ImVec2 o, float z, float H, int ctex, int cw, int ch);
+static void tw_ball_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, double now);
+static void tw_poster_draw(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h, ImVec2 foot, float H);
 /* (2026-12-22, owner: "Se busca (recompensas)") SE BUSCA: the SotoCoins on the head of a player with this ranked win streak
  * (the lobby's rule, tools/net/bounty.py; 0: not wanted) */
 static int hm_bounty(const NetHall *h, int streak) {
@@ -221,7 +233,7 @@ static void hm_config_save(void) {
     char p[MAX_PATH + 64]; hm_dir_file(p, sizeof p, "hall_map.txt", "..\\config\\");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\njkfight=%d\nytvol=%d\nvoicemic=%d\nvoicehear=%d\nvoicevol=%d\nvoicedev=%s\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off, g_jk_fight, g_yt_vol, g_vc_mic, g_vc_hear, g_vc_vol, g_vc_dev);
+    fprintf(f, "view=%s\navatar=%d\nintro=%d\ncode=%u\ntvvol=%d\ntvlights=%d\nzoom=%d\njkvol=%d\njkoff=%d\njkfight=%d\nytvol=%d\nvoicemic=%d\nvoicehear=%d\nvoicevol=%d\nvoicedev=%s\ntownintro=%d\n", g_hm_view == 1 ? "map" : "list", g_hm_avatar, g_hm_intro_seen, (unsigned)g_hm_code, (int)(g_tv_vol * 100 + 0.5f), g_tv_lights, g_hm_zoom, (int)(g_jk_vol * 100 + 0.5f), g_jk_off, g_jk_fight, g_yt_vol, g_vc_mic, g_vc_hear, g_vc_vol, g_vc_dev, g_tw_intro_seen);
     fclose(f);
 }
 static void hm_config_load(void) {
@@ -245,6 +257,7 @@ static void hm_config_load(void) {
         else if (!strncmp(line, "voicedev=", 9)) { snprintf(g_vc_dev, sizeof g_vc_dev, "%s", line + 9); g_vc_dev[strcspn(g_vc_dev, "\r\n")] = 0; }      /* (2026-12-16) the microphone chosen */
         else if (!strncmp(line, "voicevol=", 9)) { int v = atoi(line + 9); g_vc_vol = v < 0 ? 0 : v > 100 ? 100 : v; }
         else if (!strncmp(line, "ytvol=", 6)) { int v = atoi(line + 6); g_yt_vol = v < 0 ? 0 : v > 100 ? 100 : v; }
+        else if (!strncmp(line, "townintro=", 10)) g_tw_intro_seen = atoi(line + 10);      /* (2026-12-22) Smash Town's first-time card */
         else if (!strncmp(line, "zoom=", 5)) { int v = atoi(line + 5); g_hm_zoom = v < 0 ? 0 : v > 6 ? 6 : v; }
     }
     fclose(f);
@@ -287,6 +300,8 @@ static int hm_load(int room) {                          /* a room's .map and pic
         else if (sscanf(line, "stage %d %d %d %d", &a[0], &a[1], &a[2], &a[3]) == 4) { memcpy(R.stg, a, sizeof R.stg); R.has_stg = 1; }
         else if (sscanf(line, "bigscreen %d %d %d %d", &a[0], &a[1], &a[2], &a[3]) == 4 && a[2] > a[0] && a[3] > a[1]) { memcpy(R.big, a, sizeof R.big); R.has_big = 1; }
         else if (sscanf(line, "ring %d %d %d %d", &a[0], &a[1], &a[2], &a[3]) == 4 && a[2] > a[0] && a[3] > a[1]) { memcpy(R.ring, a, sizeof R.ring); R.has_ring = 1; }
+        else if (sscanf(line, "court %d %d %d %d", &a[0], &a[1], &a[2], &a[3]) == 4 && a[2] > a[0] && a[3] > a[1]) { memcpy(R.court, a, sizeof R.court); R.has_court = 1; }      /* (2026-12-22) */
+        else if (sscanf(line, "statue %d %d %d", &a[0], &a[1], &a[2]) == 3 && a[0] >= 1 && a[0] <= 4) { R.statue[a[0]][0] = a[1]; R.statue[a[0]][1] = a[2]; }
         else if (sscanf(line, "door %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6 && R.ndr < 4 && a[0] >= 0 && a[0] < HM_ROOMS && a[0] != room) {
             R.dr[R.ndr].to = a[0]; R.dr[R.ndr].x0 = a[1]; R.dr[R.ndr].y0 = a[2]; R.dr[R.ndr].x1 = a[3]; R.dr[R.ndr].y1 = a[4]; R.dr[R.ndr].dir = a[5] & 3; R.ndr++;
         }
@@ -374,7 +389,10 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "town")) return g_hm_room == HM_COLI ? "Out to SMASH TOWN" : g_hmr[HM_TOWN].ok ? "Go out to SMASH TOWN" : "SMASH TOWN (close and open the game to get it)";
     if (!strcmp(name, "house")) return "Into the SMASH HOUSE (the Ranked Room)";
     if (!strcmp(name, "coliseo")) return g_hmr[HM_COLI].ok ? "Into EL PALENQUE" : "EL PALENQUE (close and open the game to get it)";
-    if (!strcmp(name, "board")) return cl_fight_on() ? "The Palenque's fight: who, when" : "The Palenque's board";
+    if (!strcmp(name, "board")) return cl_es() ? "Ver las MISIONES de la semana" : "See this week's MISSIONS";      /* (2026-12-22) the board is the missions' now */
+    if (!strcmp(name, "fountain")) return cl_es() ? "Tirar una moneda a la FUENTE" : "Throw a coin into the FOUNTAIN";
+    if (!strcmp(name, "wanted")) return cl_es() ? "Ver a quien SE BUSCA" : "See who is WANTED";
+    if (!strcmp(name, "soon2") && tw_has_shop()) return cl_es() ? "Entrar a la TIENDA (ropa y mascotas)" : "Into the SHOP (clothes and pets)";
     if (!strcmp(name, "colidesk")) return "Set up a fight at the BETTING TABLE";
     if (!strcmp(name, "bar")) return "Buy a DRINK at the BAR";      /* (2026-12-21) EL PALENQUE's bar */
     if (!strcmp(name, "ring")) return cl_fight_on() ? "The fight: bet on it, watch it" : "The pit: nobody fights now";
@@ -398,7 +416,10 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "town")) return "SMASH TOWN";
     if (!strcmp(name, "house")) return "SMASH HOUSE";
     if (!strcmp(name, "coliseo")) return "EL PALENQUE";
-    if (!strcmp(name, "board")) return "BOARD";
+    if (!strcmp(name, "board")) return cl_es() ? "MISIONES" : "MISSIONS";
+    if (!strcmp(name, "fountain")) return cl_es() ? "FUENTE" : "FOUNTAIN";
+    if (!strcmp(name, "wanted")) return cl_es() ? "SE BUSCA" : "WANTED";
+    if (!strcmp(name, "soon2") && tw_has_shop()) return cl_es() ? "TIENDA" : "SHOP";
     if (!strcmp(name, "colidesk")) return "APUESTAS";
     if (!strcmp(name, "bar")) return "BARRA";
     if (!strcmp(name, "ring")) return "REDONDEL";
@@ -877,7 +898,11 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         }
         else if (!strcmp(nm, "house")) hm_door_go(0, "A at the Smash House's door");
         else if (!strcmp(nm, "coliseo")) hm_door_go(HM_COLI, "A at the Coliseo's door");
-        else if (!strcmp(nm, "board") || !strcmp(nm, "ring")) cl_open(0, nm);      /* coli_screen.inc */
+        else if (!strcmp(nm, "ring")) cl_open(0, nm);      /* coli_screen.inc */
+        else if (!strcmp(nm, "board")) tw_open(TW_P_MISSIONS, nm);      /* (2026-12-22) town_screen.inc: the week's missions (X there: the Palenque's fight) */
+        else if (!strcmp(nm, "fountain")) tw_open(TW_P_FOUNTAIN, nm);
+        else if (!strcmp(nm, "wanted")) tw_open(TW_P_WANTED, nm);
+        else if (!strcmp(nm, "soon2") && tw_has_shop()) tw_open(TW_P_SHOP, nm);
         else if (!strcmp(nm, "colidesk")) cl_open(1, nm);
         else if (!strcmp(nm, "bar")) cl_open(2, nm);      /* (2026-12-21) EL PALENQUE's bar: the drinks */
         else if (!strncmp(nm, "soon", 4)) hs_toast("Coming soon: more places for Smash Town", IM_COL32(200, 210, 240, 255));
@@ -899,7 +924,11 @@ static uint32_t hm_cz_code(void) {
     return 0x80000000u | (uint32_t)(g_hm_cz_sel[HP_BODY] & 15) | (uint32_t)(g_hm_cz_sel[HP_EYES] & 7) << 4 | (uint32_t)(g_hm_cz_sel[HP_OUTFIT] & 255) << 7
          | (uint32_t)(g_hm_cz_sel[HP_HAIR] & 255) << 15 | (uint32_t)((g_hm_cz_sel[HP_ACC] + 1) & 255) << 23;
 }
-static void hm_cz_style(int kind, int dir) {           /* the next / previous style of a kind (its first colour); the accessory: "none" too */
+static void hm_cz_style1(int kind, int dir);
+static void hm_cz_style(int kind, int dir) {           /* (2026-12-22) ... passing over the pieces of the town's shop that this player has not bought */
+    for (int tries = 0; tries < 80; tries++) { hm_cz_style1(kind, dir); if (g_hm_cz_sel[kind] < 0 || tw_piece_ok(kind, g_hm_cz_sel[kind])) return; }
+}
+static void hm_cz_style1(int kind, int dir) {          /* the next / previous style of a kind (its first colour); the accessory: "none" too */
     int n = g_hp.nk[kind], at = g_hm_cz_sel[kind];
     if (n <= 0) return;
     if (kind == HP_ACC && at < 0) { if (dir > 0) g_hm_cz_sel[kind] = 0; else { int s = g_hp.k[kind][n - 1].style, i = n - 1; while (i > 0 && g_hp.k[kind][i - 1].style == s) i--; g_hm_cz_sel[kind] = i; } return; }
@@ -939,6 +968,7 @@ static void hm_cz_step(int row, int dir) {
 /* the look picker and the first-time explanation: their own keys (1 = taken) */
 static int hm_popup_keys(const NetHall *h, uint64_t down) {
     if (cl_keys(down)) return 1;                        /* (2026-12-15) the Coliseo's screen (coli_screen.inc) */
+    if (tw_keys(h, down)) return 1;                     /* (2026-12-22) Smash Town's panels (town_screen.inc) */
     if (yt_keys(down)) return 1;                        /* (2026-12-16) the YouTube TV (yt_screen.inc) */
     if (jk_keys(down)) return 1;                        /* (2026-12-15) the jukebox (juke_screen.inc; J opens it) */
     if (lr_keys(h, down)) return 1;                     /* (2026-12-15) the Ranking screen */
@@ -983,6 +1013,7 @@ static void hm_sprite(ImDrawList *dl, int tex, int tw, int th, int av, int dir, 
     dl->AddImage((ImTextureID)(intptr_t)tex, p0, p1, ImVec2(u0, v0), ImVec2(u1, v1), tint);
 }
 struct HmEnt { float x, y; int av, dir, walk, sit, rdy, emo; uint32_t ip, code, chara; double emo_t; };      /* (2026-12-15) rdy: READY over it; chara: its fighter's stock icon */
+static void tw_pets_draw(ImDrawList *dl, const HmEnt *ents, int nents, ImVec2 o, float z, double now, float dt, int room);      /* (2026-12-22) town_screen.inc */
 /* (2026-12-16) an emote's frame: the dance from the walk (turning every third of a second, hopping), the punch / the gift /
  * the phone from hall_pemo (pieces) or hall_cemo (premade looks), all looking down; the others: standing, looking down */
 static void hm_emo_draw(ImDrawList *dl, int tex, int tw, int th, const struct HmEnt &e, ImVec2 feet, float z, double now) {
@@ -1068,8 +1099,8 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         if (zz < 0.25f) zz = 0.25f;
         z = zz;
         ImGuiIO &io_ = ImGui::GetIO(); ImVec2 mp_ = io_.MousePos;      /* the wheel over the map */
-        if (io_.MouseWheel != 0.0f && !g_hall_bg && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
-        if (!hs_covered() && !g_menu_kb_typing() && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
+        if (io_.MouseWheel != 0.0f && !g_hall_bg && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && !g_tw_open && mp_.x >= v0.x && mp_.x <= v1.x && mp_.y >= v0.y && mp_.y <= v1.y) hm_zoom_step(io_.MouseWheel > 0 ? 1 : -1, "the wheel");
+        if (!hs_covered() && !g_menu_kb_typing() && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && !g_tw_open) {      /* (owner: "siempre ... con teclado": whenever the map is drawn, whatever is open on it) */
             if (ImGui::IsKeyPressed(ImGuiKey_Equal, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, true)) hm_zoom_step(1, "+");
             if (ImGui::IsKeyPressed(ImGuiKey_Minus, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, true)) hm_zoom_step(-1, "-");
         }
@@ -1227,6 +1258,8 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     /* the players, the farthest first */
     for (int i = 1; i < nents; i++) { HmEnt e = ents[i]; int j = i - 1; while (j >= 0 && ents[j].y > e.y) { ents[j + 1] = ents[j]; j--; } ents[j + 1] = e; }
     const int fr_idle = (int)(now * 6) % 6, fr_walk = (int)(now * 10) % 6;
+    if (room == HM_TOWN) { tw_statues_draw(dl, f, o, z, H, ct, cw, ch); tw_ball_draw(dl, f, F, o, z, H, now); }      /* (2026-12-22) town_screen.inc */
+    tw_pets_draw(dl, ents, nents, o, z, now, dt, room);     /* ... the pets, in every room, under their owners */
     for (int ei = 0; ei < nents; ei++) {
         const HmEnt &e = ents[ei];
         ImVec2 feet = S(e.x, e.y);
@@ -1287,40 +1320,15 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
        lobby's tournament banner (the one with a tournament and a time: tools/net/tournament.py tourney_ad, while its
        sign-ups are open): its name, its day and hour in this PC's own time, and how long until then, or that the player is
        in. Its frame glows softly; a click opens the Tournament screen on it. Nothing when no tournament is scheduled. */
-    /* (2026-12-22, owner: "Se busca (recompensas)") THE WANTED POSTER beside Smash Town's board: the players online with the
-       longest ranked win streaks (3 at most), each with the SotoCoins its defeat pays. Nothing when nobody is wanted. */
+    /* (2026-12-22, owner: "Se busca (recompensas)"; then "que sea del campeon de el ultimo torneo o el #1 de el ranking
+       ambos ... retarlo a una batalla en el palenque") THE WANTED POSTER beside Smash Town's board (town_screen.inc
+       tw_poster_draw): the #1 and the champion (taken at the Palenque) and, under them, the room's longest ranked win
+       streaks (taken in ranked). Nothing when nobody is wanted. */
     if (room == HM_TOWN) {
-        int brd = -1, top3[3] = {-1, -1, -1};
-        for (int i = 0; i < g_hm.npl; i++) if (!strcmp(g_hm.pl[i].name, "board")) brd = i;
-        for (int i = 0; i < h.nmembers; i++) {
-            if (!h.members[i].wanted) continue;
-            int k = i;
-            for (int j = 0; j < 3; j++) if (top3[j] < 0 || h.members[k].wanted > h.members[top3[j]].wanted) { int sw = top3[j]; top3[j] = k; k = sw; if (k < 0) break; }
-        }
-        if (brd >= 0 && top3[0] >= 0) {
-            int nrow = top3[2] >= 0 ? 3 : top3[1] >= 0 ? 2 : 1;
-            float ts = H * 0.017f, pw = H * 0.25f, ph = ts * (2.9f + 1.25f * nrow);
-            ImVec2 foot = S((float)g_hm.pl[brd].x + 58, (float)g_hm.pl[brd].y - 6);
-            ImVec2 a(foot.x - pw * 0.5f, foot.y - ph - ts * 0.9f), b(foot.x + pw * 0.5f, foot.y - ts * 0.9f);
-            const ImU32 wood = IM_COL32(120, 78, 40, 255), ink = IM_COL32(60, 30, 14, 255);
-            dl->AddLine(ImVec2(foot.x, b.y), ImVec2(foot.x, foot.y), wood, ts * 0.35f);      /* its post */
-            dl->AddRectFilled(ImVec2(a.x + ts * 0.25f, a.y + ts * 0.3f), ImVec2(b.x + ts * 0.25f, b.y + ts * 0.3f), IM_COL32(0, 0, 0, 90));
-            dl->AddRectFilled(a, b, IM_COL32(232, 208, 160, 250));                            /* old paper */
-            dl->AddRect(a, b, ink, 0, 0, ts * 0.14f);
-            const char *t1 = cl_es() ? "SE BUSCA" : "WANTED";
-            hs_text(dl, F, ts * 1.5f, ImVec2((a.x + b.x - hs_w(F, ts * 1.5f, t1)) * 0.5f, a.y + ts * 0.25f), IM_COL32(150, 20, 20, 255), t1);
-            for (int r = 0; r < nrow; r++) {
-                const NetHallMember *m = &h.members[top3[r]];
-                char nm_[48], cs[40]; float y = a.y + ts * (2.0f + 1.25f * r);
-                snprintf(cs, sizeof cs, "x%d   %d", m->wanted, hm_bounty(&h, m->wanted));
-                hs_fit(nm_, sizeof nm_, f, ts, pw - hs_w(f, ts, cs) - ts * 1.6f, m->name);
-                dl->AddText(f, ts, ImVec2(a.x + ts * 0.5f, y), ink, nm_);
-                dl->AddText(f, ts, ImVec2(b.x - ts * 0.5f - hs_w(f, ts, cs), y), IM_COL32(150, 20, 20, 255), cs);
-            }
-            const char *t2 = cl_es() ? "Gánale una ranked: cobras sus SotoCoins" : "Beat them in ranked: their SotoCoins are yours";
-            float s2 = ts * 0.62f; char c2[96]; hs_fit(c2, sizeof c2, f, s2, pw - ts * 0.6f, t2);
-            dl->AddText(f, s2, ImVec2((a.x + b.x - hs_w(f, s2, c2)) * 0.5f, b.y - s2 * 1.35f), ink, c2);
-        }
+        int brd = -1, wpl = -1;
+        for (int i = 0; i < g_hm.npl; i++) { if (!strcmp(g_hm.pl[i].name, "board")) brd = i; if (!strcmp(g_hm.pl[i].name, "wanted")) wpl = i; }
+        if (wpl >= 0) tw_poster_draw(dl, f, F, h, S((float)g_hm.pl[wpl].x - 1, (float)g_hm.pl[wpl].y - 11), H);
+        else if (brd >= 0) tw_poster_draw(dl, f, F, h, S((float)g_hm.pl[brd].x + 58, (float)g_hm.pl[brd].y - 6), H);
     }
     if (room == 0) {
         const NetTourney *tt = hm_tour();
@@ -1475,6 +1483,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         float nw = hs_w(f, ns, nm), es = m->rank > NET_RANK_NONE ? ns * 1.25f : 0;
         float x0 = feet.x - (nw + es + is + ig) * 0.5f;
         dl->AddRectFilled(ImVec2(x0 - ns * 0.3f, top - ns * 1.1f), ImVec2(x0 + nw + es + is + ig + ns * 0.3f, top + ns * 0.1f), m->wanted ? IM_COL32(110, 10, 16, 200) : IM_COL32(0, 0, 0, 120), ns * 0.4f);
+        tw_flame_draw(dl, f, m->ip, x0 - ns * 0.3f, top - ns * 0.5f, ns);      /* (2026-12-22) its streak at the fountain: a flame at the tag's left */
         if (m->wanted) {                                /* (2026-12-22) SE BUSCA: a red tag, and the word on it */
             dl->AddRect(ImVec2(x0 - ns * 0.3f, top - ns * 1.1f), ImVec2(x0 + nw + es + is + ig + ns * 0.3f, top + ns * 0.1f), IM_COL32(255, 70, 60, 255), ns * 0.4f, 0, ns * 0.12f);
             char wt_[40]; snprintf(wt_, sizeof wt_, cl_es() ? "SE BUSCA  x%d" : "WANTED  x%d", m->wanted);
@@ -1644,7 +1653,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         dl->AddRectFilled(e0, e1, over ? IM_COL32(205, 50, 62, 245) : IM_COL32(64, 14, 24, 228), es * 0.8f);
         dl->AddRect(e0, e1, IM_COL32(255, 125, 125, 225), es * 0.8f, 0, H * 0.002f);
         dl->AddText(f, es, ImVec2(e0.x + es * 0.8f, (e0.y + e1.y) * 0.5f - es * 0.5f), IM_COL32(255, 236, 236, 255), et);
-        if (over && hm_clicked() && !h.from && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open) { g_hs_ask_leave = 1; printf("menu: hall map: the EXIT button clicked: the question%c", 10); fflush(stdout); }
+        if (over && hm_clicked() && !h.from && !g_lr_open && !g_tv_open && !g_jk_open && !g_cl_open && !g_tw_open) { g_hs_ask_leave = 1; printf("menu: hall map: the EXIT button clicked: the question%c", 10); fflush(stdout); }
         vc_pill(dl, f, -(v1.x - es * 0.7f), e0.y, H);   /* (2026-12-16) the voice chat's microphone: the bottom right corner */
     }
 }

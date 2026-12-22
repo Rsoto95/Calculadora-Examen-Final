@@ -156,7 +156,7 @@ static void vc_range(ImDrawList *dl, ImFont *f, ImVec2 c, float z) {
  * A: the microphone on; B: not now (off). Either way it is never shown again (hall_map.txt voicemic=). */
 static int vc_card_on(void) {
     return g_hall_open && g_vc_where == VOICE_ROOM && vc_usable() && g_vc_mic < 0 && !g_vc.admin_muted && !g_hall_bg && !g_hm_intro && !g_hm_av_open
-        && !g_lr_open && !g_tv_open && !g_jk_open && !g_yt_open && !g_cl_open && !g_chat_panel && !g_ct_on
+        && !g_lr_open && !g_tv_open && !g_jk_open && !g_yt_open && !g_cl_open && !g_tw_open && !g_chat_panel && !g_ct_on
         && !g_hs_pick_open && !g_hs_stage_open && !g_hs_ctl_open && !g_hs_ask_watch && !g_hs_ask_unqueue && !g_hs_ask_leave && !g_hs_ask_join;
 }
 static int vc_card_keys(uint64_t down) {

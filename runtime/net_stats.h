@@ -474,6 +474,32 @@ typedef struct {
 } NetColi;
 void net_coli_op(int op, int ft, uint32_t arg, int coins);
 int net_coli_state(NetColi *out);   /* 1: the lobby's latest (0: never heard of it: an older lobby, offline) */
+/* (2026-12-22, lobby 3.21) SMASH TOWN's own things (tools/net/town.py): the fountain's coin of the day and its streak, the
+ * week's missions, SE BUSCA's kings (the ranking's #1 and the last champion), the shop's clothes and pets, the statues, the
+ * square's ball. TOWN ops to the lobby, TOWN_STATE (text lines in parts) and BALL from it. */
+enum { NET_TW_LOOK = 0, NET_TW_TOSS, NET_TW_WEAR /* arg: kind 2 outfit / 3 hair / 4 accessory, arg2: its index */, NET_TW_PET, NET_TW_PET_SET, NET_TW_KICK /* arg: x i16 << 16 | y i16 */ };
+#define NET_TW_MISSIONS 3
+#define NET_TW_WEAR_MOST 16
+#define NET_TW_PETS 12
+#define NET_TW_FOLK 64
+typedef struct {
+    int off;                        /* the lobby has no town.py */
+    int fn_known, fn_thrown, fn_streak, fn_prize, fn_left;       /* the fountain: today's coin thrown, days in a row, today's prize, seconds to the next day */
+    int mi_left, nmis, mb_coins, mb_paid;                        /* the missions: seconds left in the week; the three done: its coins, paid */
+    struct { int have, need, coins, paid; char es[72], en[72]; } mis[NET_TW_MISSIONS];
+    int nwt; struct { int kind /* 1 the #1, 2 the champion */; uint32_t ip /* 0: not in this room */; int coins, defenses, claimed, av; uint32_t code; char name[33], by[33]; } wt[2];
+    int nsx; struct { int place /* 1..3 the week's, 4 the champion */, av; uint32_t code; char name[33]; } sx[4];
+    int ncs; struct { int kind, index, price, owned; char name[41]; } cs[NET_TW_WEAR_MOST];      /* the clothes on sale this week */
+    uint8_t lock[3][32], own[3][32];                             /* bit sets by piece index, kinds outfit / hair / accessory: the shop's pieces, this player's */
+    int npt, my_pet; struct { int id, price, owned; char name[41]; } pt[NET_TW_PETS];
+    int npr; struct { uint32_t ip; int pet; } pr[NET_TW_FOLK];   /* the room's pets */
+    int nsk; struct { uint32_t ip; int days; } sk[NET_TW_FOLK];  /* the room's fountain streaks (3 days and more) */
+    int msg_n; char msg[200];
+} NetTown;
+typedef struct { float x, y, vx, vy, age; int score[2], seq, goal; char last[33]; } NetBall;      /* the run's start (px, px / s) and its age (s) now */
+void net_town_op(int op, uint32_t arg, uint32_t arg2);
+int net_town_state(NetTown *out);   /* 1: the lobby's latest (0: never heard of it: an older lobby, offline) */
+int net_ball_state(NetBall *out);   /* 1: the ball, heard of in the last 5 s */
 int net_ladder_table(NetLadderRow *out, int max, int *state);
 int net_skin_status(uint32_t id, float *done);  /* 0 not on this PC, 1 downloading (done 0..1), 2 here, -1 failed */
 void net_skin_fetch(uint32_t id, uint32_t size, const char *sha);

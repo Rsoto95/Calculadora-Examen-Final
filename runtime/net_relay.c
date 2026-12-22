@@ -3151,6 +3151,130 @@ static void coli_tick(void) {                           /* (client thread, about
     menu_popup("PELEA EN EL PALENQUE", t);
     say("coliseo: announced: %s vs %s, first to %d (%s)", c.name[0], c.name[1], c.ft, kind == 1 && c.state == NET_COLI_COUNTDOWN ? "the countdown" : "the set is on");
 }
+/* ---- (2026-12-22, lobby 3.21) Smash Town (tools/net/town.py): TOWN (seq, op, arg, arg2) to the lobby; TOWN_STATE (text
+ * lines, in parts as SHOP_STATE) and BALL (the square's ball) from it */
+#define T_TOWN 80
+#define T_TOWN_STATE 81
+#define T_BALL 82
+#define TW_PART_MOST 12
+static SRWLOCK g_town_lock = SRWLOCK_INIT;
+static NetTown g_town; static uint64_t g_town_at; static uint16_t g_town_seq;
+static NetBall g_ball; static uint64_t g_ball_at;
+void net_town_op(int op, uint32_t arg, uint32_t arg2) {
+    if (!net_online() || !g_joined) return;
+    if (!g_town_seq) g_town_seq = (uint16_t)(ms_now() | 1);
+    if (op != NET_TW_LOOK && op != NET_TW_KICK) { g_town_seq++; if (!g_town_seq) g_town_seq = 1; }
+    uint8_t p[4 + 8 + 2 + 1 + 4 + 4];
+    hdr(p, T_TOWN); s64(p + 4, g_cookie); s16(p + 12, g_town_seq); p[14] = (uint8_t)op; s32(p + 15, arg); s32(p + 19, arg2);
+    tx(p, sizeof p, &g_lobby);
+    if (op != NET_TW_LOOK && op != NET_TW_KICK) say("town: to the lobby: op %d (%u, %u)", op, (unsigned)arg, (unsigned)arg2);
+}
+int net_town_state(NetTown *out) {
+    AcquireSRWLockShared(&g_town_lock);
+    int ok = g_town_at != 0 && g_joined;
+    if (ok) {
+        *out = g_town;
+        int gone = (int)((ms_now() - g_town_at) / 1000);
+        out->fn_left = out->fn_left > gone ? out->fn_left - gone : 0;
+        out->mi_left = out->mi_left > gone ? out->mi_left - gone : 0;
+    }
+    ReleaseSRWLockShared(&g_town_lock);
+    return ok;
+}
+int net_ball_state(NetBall *out) {
+    AcquireSRWLockShared(&g_town_lock);
+    uint64_t now = ms_now();
+    int ok = g_ball_at != 0 && g_joined && now - g_ball_at < 5000;
+    if (ok) { *out = g_ball; out->age += (float)(now - g_ball_at) / 1000.0f; }
+    ReleaseSRWLockShared(&g_town_lock);
+    return ok;
+}
+static void town_bits(uint8_t *set, const char *q) {    /* "12 140 141" -> their bits */
+    while (*q) {
+        int v = atoi(q);
+        if (v >= 0 && v < 256 && *q >= '0' && *q <= '9') set[v >> 3] |= (uint8_t)(1 << (v & 7));
+        while (*q && *q != ' ') q++; while (*q == ' ') q++;
+    }
+}
+static void town_parse(char *text) {                    /* the text lines of tools/net/town.py Town.lines */
+    static NetTown c; memset(&c, 0, sizeof c);
+    for (char *line = text; line && *line; ) {
+        char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+        unsigned ip = 0, code = 0; int a[6] = {0}, used = 0; char w[16];
+        if (!strncmp(line, "off ", 4)) c.off = 1;
+        else if (sscanf(line, "fn %15s %d %d %d %d", w, &a[0], &a[1], &a[2], &a[3]) == 5) { c.fn_known = 1; c.fn_thrown = a[0]; c.fn_streak = a[1]; c.fn_prize = a[2]; c.fn_left = a[3]; }
+        else if (sscanf(line, "mi %15s %d", w, &a[0]) == 2) c.mi_left = a[0];
+        else if (line[0] == 'm' && line[1] == ' ' && sscanf(line + 2, "%15s %d %d %d %d%n", w, &a[0], &a[1], &a[2], &a[3], &used) == 5 && used > 0 && line[2 + used] == '|' && c.nmis < NET_TW_MISSIONS) {
+            char *es = line + 2 + used + 1, *bar = strchr(es, '|');
+            if (bar) { *bar = 0; coli_name(c.mis[c.nmis].en, sizeof c.mis[0].en, bar + 1); }
+            coli_name(c.mis[c.nmis].es, sizeof c.mis[0].es, es);
+            c.mis[c.nmis].have = a[0]; c.mis[c.nmis].need = a[1]; c.mis[c.nmis].coins = a[2]; c.mis[c.nmis].paid = a[3]; c.nmis++;
+        }
+        else if (sscanf(line, "mb %d %d", &a[0], &a[1]) == 2) { c.mb_coins = a[0]; c.mb_paid = a[1]; }
+        else if (sscanf(line, "wt %d %x %d %d %d %d %u%n", &a[0], &ip, &a[1], &a[2], &a[3], &a[4], &code, &used) == 7 && used > 0 && line[used] == '|' && c.nwt < 2) {
+            char *nm = line + used + 1, *bar = strchr(nm, '|');
+            if (bar) { *bar = 0; coli_name(c.wt[c.nwt].by, sizeof c.wt[0].by, bar + 1); }
+            coli_name(c.wt[c.nwt].name, sizeof c.wt[0].name, nm);
+            c.wt[c.nwt].kind = a[0]; c.wt[c.nwt].ip = ip; c.wt[c.nwt].coins = a[1]; c.wt[c.nwt].defenses = a[2]; c.wt[c.nwt].claimed = a[3]; c.wt[c.nwt].av = a[4]; c.wt[c.nwt].code = code; c.nwt++;
+        }
+        else if (sscanf(line, "sx %d %d %u%n", &a[0], &a[1], &code, &used) == 3 && used > 0 && line[used] == '|' && c.nsx < 4) {
+            coli_name(c.sx[c.nsx].name, sizeof c.sx[0].name, line + used + 1);
+            c.sx[c.nsx].place = a[0]; c.sx[c.nsx].av = a[1]; c.sx[c.nsx].code = code; c.nsx++;
+        }
+        else if (sscanf(line, "cs %d %d %d %d%n", &a[0], &a[1], &a[2], &a[3], &used) == 4 && used > 0 && line[used] == '|' && c.ncs < NET_TW_WEAR_MOST) {
+            coli_name(c.cs[c.ncs].name, sizeof c.cs[0].name, line + used + 1);
+            c.cs[c.ncs].kind = a[0]; c.cs[c.ncs].index = a[1]; c.cs[c.ncs].price = a[2]; c.cs[c.ncs].owned = a[3]; c.ncs++;
+        }
+        else if (sscanf(line, "lk %d %n", &a[0], &used) >= 1 && used > 0 && a[0] >= 2 && a[0] <= 4) town_bits(c.lock[a[0] - 2], line + used);
+        else if (sscanf(line, "ow %d %n", &a[0], &used) >= 1 && used > 0 && a[0] >= 2 && a[0] <= 4) town_bits(c.own[a[0] - 2], line + used);
+        else if (sscanf(line, "pt %d %d %d%n", &a[0], &a[1], &a[2], &used) == 3 && used > 0 && line[used] == '|' && c.npt < NET_TW_PETS) {
+            coli_name(c.pt[c.npt].name, sizeof c.pt[0].name, line + used + 1);
+            c.pt[c.npt].id = a[0]; c.pt[c.npt].price = a[1]; c.pt[c.npt].owned = a[2]; c.npt++;
+        }
+        else if (sscanf(line, "pm %d", &a[0]) == 1) c.my_pet = a[0];
+        else if (!strncmp(line, "pr ", 3) || !strncmp(line, "sk ", 3)) {
+            const int pets = line[0] == 'p'; const char *q = line + 3;
+            while (*q) {
+                unsigned who = 0; int v = 0;
+                if (sscanf(q, "%x:%d", &who, &v) == 2 && v > 0) {
+                    if (pets && c.npr < NET_TW_FOLK) { c.pr[c.npr].ip = who; c.pr[c.npr].pet = v; c.npr++; }
+                    else if (!pets && c.nsk < NET_TW_FOLK) { c.sk[c.nsk].ip = who; c.sk[c.nsk].days = v; c.nsk++; }
+                }
+                while (*q && *q != ' ') q++; while (*q == ' ') q++;
+            }
+        }
+        else if (sscanf(line, "ms %d %n", &a[0], &used) >= 1 && used > 0) { c.msg_n = a[0]; coli_name(c.msg, sizeof c.msg, line + used); }
+        line = nl ? nl + 1 : NULL;
+    }
+    AcquireSRWLockExclusive(&g_town_lock);
+    int first = g_town_at == 0;
+    g_town = c; g_town_at = ms_now();
+    ReleaseSRWLockExclusive(&g_town_lock);
+    if (first) say("town: the lobby has Smash Town's things%s (%d missions, %d wanted, %d clothes, %d pets)", c.off ? ": OFF" : "", c.nmis, c.nwt, c.ncs, c.npt);
+}
+static void town_state_rx(const uint8_t *p, int n) {    /* (client thread) a TOWN_STATE body: its parts put together */
+    static char part_[TW_PART_MOST][1200]; static int len_[TW_PART_MOST], got_[TW_PART_MOST], have_, parts_;
+    if (n < 4) return;
+    int part = p[2], parts = p[3];
+    if (parts < 1 || parts > TW_PART_MOST || part >= parts || n - 4 > (int)sizeof part_[0]) return;
+    if (parts != parts_ || got_[part]) { parts_ = parts; have_ = 0; memset(got_, 0, sizeof got_); }      /* (another state began) */
+    memcpy(part_[part], p + 4, (size_t)(n - 4)); len_[part] = n - 4; got_[part] = 1; have_++;
+    if (have_ != parts) return;
+    static char all[TW_PART_MOST * 1200 + 1]; int len = 0;
+    for (int i = 0; i < parts; i++) { memcpy(all + len, part_[i], (size_t)len_[i]); len += len_[i]; }
+    all[len] = 0; have_ = 0; memset(got_, 0, sizeof got_);
+    town_parse(all);
+}
+static void ball_rx(const uint8_t *p, int n) {          /* (client thread) a BALL body */
+    if (n < 17) return;
+    NetBall b; memset(&b, 0, sizeof b);
+    b.x = (float)(int16_t)g16(p); b.y = (float)(int16_t)g16(p + 2); b.vx = (float)(int16_t)g16(p + 4); b.vy = (float)(int16_t)g16(p + 6);
+    b.age = (float)g16(p + 8) / 1000.0f; b.score[0] = g16(p + 10); b.score[1] = g16(p + 12); b.seq = g16(p + 14); b.goal = p[16];
+    if (n >= 17 + 32) { memcpy(b.last, p + 17, 32); b.last[32] = 0; }
+    AcquireSRWLockExclusive(&g_town_lock);
+    g_ball = b; g_ball_at = ms_now();
+    ReleaseSRWLockExclusive(&g_town_lock);
+}
 static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
     if (n < 1) return;
     int k = p[0];
@@ -4804,6 +4928,12 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_COLI_STATE:                              /* (lobby 3.10) the Coliseo */
             if (g_joined) coli_state_rx(buf + 4, n - 4);
+            break;
+        case T_TOWN_STATE:                              /* (lobby 3.21) Smash Town */
+            if (g_joined) town_state_rx(buf + 4, n - 4);
+            break;
+        case T_BALL:
+            if (g_joined) ball_rx(buf + 4, n - 4);
             break;
         case T_ARC_STATE:                               /* (lobby 3.8) the arcade machines */
             if (g_joined) arc_state_rx(buf + 4, n - 4);

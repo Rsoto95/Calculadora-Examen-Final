@@ -134,6 +134,9 @@ void net_juke_op(int op, int kind, uint64_t id, const char *title) { (void)op; (
 int net_juke_state(NetJuke *out) { (void)out; return 0; }
 void net_coli_op(int op, int ft, uint32_t arg, int coins) { (void)op; (void)ft; (void)arg; (void)coins; }
 int net_coli_state(NetColi *out) { (void)out; return 0; }
+void net_town_op(int op, uint32_t arg, uint32_t arg2) { (void)op; (void)arg; (void)arg2; }
+int net_town_state(NetTown *out) { (void)out; return 0; }
+int net_ball_state(NetBall *out) { (void)out; return 0; }
 void net_tv_op(int op, int arg, const char *vid, uint32_t secs, const char *title) { (void)op; (void)arg; (void)vid; (void)secs; (void)title; }
 int net_tv_state(NetTv *out) { (void)out; return 0; }
 void net_voice_hello(int flags) { (void)flags; }
