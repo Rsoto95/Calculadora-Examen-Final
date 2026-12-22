@@ -159,6 +159,8 @@ static char g_vc_dev[128];                              /* (2026-12-16) the micr
 static int g_vc_mic = -1, g_vc_hear = 1, g_vc_vol = 100;      /* (hall_map.txt voicemic= / voicehear= / voicevol=) the microphone: -1 never turned on yet (off), 0 off, 1 on */
 static void vc_settings(void);
 static int vc_keys(uint64_t b, uint64_t down);
+static int vc_card_on(void);                            /* (2026-12-21) the voice chat's first-time card */
+static void vc_draw_card(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H);
 extern "C" int rbn_spectating(void);                    /* (net_session.c) this game watches a fight */
 /* (2026-12-09, owner: "el teclado sale atras del overlay ... que cuando estas escribiendo salga en el chat lo que estas
  * escribiendo") T types the message right in the chat box, as in any chat: the window thread takes the PC keyboard's
@@ -4696,6 +4698,7 @@ static void draw_hall_screen_(void) {
     if (full_) draw_hall_map(dl, f, F, h, ImVec2(0, 0), ImVec2(W, H * 0.918f), H);      /* (over everything above; the pop-ups below stay on top) */
     if (g_hm_av_open && !h.from) { int cw_ = 0, ch_ = 0, ct_ = hall_art(ART_OURS, "hall_chars", &cw_, &ch_); hm_draw_picker(dl, f, F, W, H, ct_, cw_, ch_); }      /* (2026-12-14) the mirror */
     if (g_hm_intro && !h.from) hm_draw_intro(dl, f, F, W, H);
+    if (vc_card_on() && !h.from) vc_draw_card(dl, f, F, W, H);      /* (2026-12-21) the first time: there is voice chat here */
     if (!h.from) jk_bar(dl, f, W, H, full_ ? H * 0.012f : H * 0.123f);      /* (2026-12-15) the jukebox: now playing */
     lr_draw(dl, f, F, W, H, h);                          /* (2026-12-15) the Ranking screen, over everything */
     tv_draw(dl, f, F, W, H);                             /* (2026-12-15) the stream on the whole screen */
