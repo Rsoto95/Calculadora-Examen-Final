@@ -39,7 +39,7 @@ FOUNTAIN = ((50, 55), (75, 25), (100, 14), (250, 5), (500, 1))     # (coins, cha
 STREAK_COINS, STREAK_MOST = 10, 70       # each day in a row after the first adds this, at most
 STREAK_FLAME = 3                         # days in a row from which the flame shows
 MISSIONS_SHOWN = 3
-MISSION_ALL = 500                        # the three done
+MISSION_ALL = 300                        # the three done (owner 2026-12-22: 500 -> 300, the furniture dearer instead)
 # id, coins, needed, Spanish, English ("%d": needed)
 MISSIONS = (
     ("play", 300, 15, "Juega %d partidas ranked", "Play %d ranked games"),
