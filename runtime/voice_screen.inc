@@ -204,14 +204,18 @@ static void vc_draw_card(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H)
     float bx = p0.x + W * 0.045f; hs_button(dl, f, H * 0.028f, &bx, p1.y - H * 0.055f, "A", es ? "Encender mi micrófono" : "Turn my microphone on");
     bx += W * 0.02f; hs_button(dl, f, H * 0.028f, &bx, p1.y - H * 0.055f, "B", es ? "Ahora no" : "Not now");
 }
-/* over a player on the map, right of its name: its voice is heard now (this player: its own goes out) */
+/* over a player on the map, right of its name: a microphone while its voice is heard (green, a halo by its level). This
+ * player's own is always there (2026-12-21, owner: "tiene que ser claro desde el mapa que hay voicechat"): struck through
+ * while its microphone is off, green while on, the halo while its voice goes out. */
 static void vc_speaking(ImDrawList *dl, uint32_t ip, int me, ImVec2 c, float r) {
     int lv = me ? (g_vc.speaking && g_vc_where ? (g_vc.level < 20 ? 20 : g_vc.level) : 0) : vc_talk(ip);
-    if (!lv) return;
-    float k = lv / 100.0f; if (k > 1) k = 1;
-    dl->AddCircleFilled(c, r * (1.25f + 0.9f * k), IM_COL32(90, 235, 130, 70));
-    dl->AddCircleFilled(c, r, IM_COL32(90, 235, 130, 255));
-    dl->AddCircle(c, r, IM_COL32(10, 40, 20, 255), 0, r * 0.25f);
+    const int mine = me && g_vc_where == VOICE_ROOM && vc_usable() && !g_hall_bg, on = mine && g_vc_mic == 1 && g_vc.mic > 0 && !g_vc.admin_muted;
+    if (!lv && !mine) return;
+    float R = r * 1.55f;
+    if (lv) { float k = lv / 100.0f; if (k > 1) k = 1; dl->AddCircleFilled(c, R * (1.25f + 0.8f * k), IM_COL32(90, 235, 130, 70)); }
+    dl->AddCircleFilled(c, R, lv || on ? IM_COL32(16, 70, 34, 245) : IM_COL32(30, 30, 44, 235));
+    dl->AddCircle(c, R, lv || on ? IM_COL32(110, 235, 145, 255) : IM_COL32(170, 170, 190, 230), 0, r * 0.22f);
+    vc_mic_icon(dl, c, R * 1.35f, lv || on ? IM_COL32(150, 255, 175, 255) : IM_COL32(225, 228, 240, 255), !lv && !on);
 }
 /* watching a fight: the microphone's pill and who speaks, top left (the frame is kept on for it: vc_hud_on) */
 static int vc_hud_on(void) { return g_vc_where == VOICE_WATCHING && vc_usable(); }
