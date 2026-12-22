@@ -951,6 +951,8 @@ class Ladder:
         for acc, opp in ((a, b), (b, a)):
             if acc is not None:
                 out[acc] = self.outcome(acc, seed, state, why_side[acc], deltas[acc], before[acc], weights[acc], opp)
+                out[acc]["gid"] = gid                    # (2026-12-22, bounty.py) the game's row, and who won it
+                out[acc]["won"] = (winner == (0 if acc == a else 1)) if state in ("ok", "left") and winner in (0, 1) else None
         return out
 
     def pair_history(self, a, b, before_id):

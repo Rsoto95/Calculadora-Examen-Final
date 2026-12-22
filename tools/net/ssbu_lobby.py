@@ -245,6 +245,12 @@ try:                         # (2026-12-15) coliseo.py, the same way: the Colise
     _spec.loader.exec_module(coliseo_mod)
 except (ImportError, OSError):
     coliseo_mod = None
+try:                         # (2026-12-22) bounty.py, the same way: SE BUSCA (a reward on a ranked win streak)
+    _spec = importlib.util.spec_from_file_location("bounty", os.path.join(os.path.dirname(os.path.abspath(__file__)), "bounty.py"))
+    bounty_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(bounty_mod)
+except (ImportError, OSError):
+    bounty_mod = None
 try:                         # (2026-12-10) shop.py, the same way: SotoCoins, the skin shop, moneymatches
     _spec = importlib.util.spec_from_file_location("shop", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shop.py"))
     shop_mod = importlib.util.module_from_spec(_spec)
@@ -265,7 +271,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.19"
+LOBBY_VERSION = "3.20"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -1599,7 +1605,13 @@ class TourneyMixin:
         ads = getattr(self, "ads", None)
         if ads is None:
             return []
-        return tournament_mod.ads_for(ads.all(), ts, time.time())
+        out = tournament_mod.ads_for(ads.all(), ts, time.time())
+        if self.bounty is not None and len(out) < tournament_mod.AD_SHOWN:      # 3.20: SE BUSCA, the longest streak online
+            best = max(((self.wanted_of(x), shown_name(x)) for x in self.by_at.values()), default=(0, ""))
+            if best[0]:
+                out.append({"id": -900001, "title": "SE BUSCA: %s" % best[1][:24], "style": "red",
+                            "sub": "Lleva %d victorias seguidas en ranked. ¡Gánale en la Ranked Room!" % best[0], "chips": []})
+        return out
 
     def t_pay(self, t):
         """(2026-12-08, owner: "the prizes are rating points: 150 to the first, 100 to the second and 50 to the third") once a
@@ -2636,6 +2648,7 @@ class Lobby(TourneyMixin):
         self.stats = {"relayed game datagrams": 0, "ldn messages": 0, "dropped": 0}
         self.shop = None          # 3.5: shop.Shop (main: with the ladder)
         self.coli = None          # 3.10: coliseo.Coliseo (main: with the shop)
+        self.bounty = None        # 3.20 (2026-12-22): bounty.Bounty, SE BUSCA (main: with the shop)
         self.coli_at = 0.0        # when COLI_STATE went to everyone last
         self.coli_wait = None     # when the countdown ended with a fighter away (COLI_WAIT_FOR)
         self.club_secret = None   # (2026-12-10) --club-invite-secret: signs the members' invitation links (alta.py checks them)
@@ -3069,6 +3082,46 @@ class Lobby(TourneyMixin):
         if out:
             st = next(iter(out.values()))["state"]
             self.say("ranked: game %016x %s: %s" % (seed, st, ", ".join(names)))
+        if out and self.bounty is not None:
+            self.bounty_told(self.bounty.settle(out))
+
+    # ---- 3.20 (2026-12-22, owner: "Se busca (recompensas)"): bounty.py
+    def wanted_of(self, c):
+        """c's ranked win streak if it is wanted (bounty.MIN wins in a row or more), else 0"""
+        if self.bounty is None or c.ladder_id is None:
+            return 0
+        n = self.bounty.streak(c.ladder_id)
+        return n if n >= bounty_mod.MIN else 0
+
+    def chat_all(self, text):
+        """a line of the room itself (kind 1) in every hall's chat"""
+        for h in list(self.halls.values()):
+            h.chat_seq += 1
+            h.chat.append((h.chat_seq, 1, "", text))
+            del h.chat[:-CHAT_KEEP]
+            outs = self.chat_packets(h, h.chat[-1:])
+            for x in h.members:
+                if x.chat_ok:
+                    for o in outs:
+                        self.send(o, x.at)
+
+    def bounty_told(self, ev):
+        """a ranked game ended a wanted player's streak, or made its winner wanted: the rooms are told (the chat's own
+        lines, Spanish as the Palenque's; the roster's "WT" block)"""
+        if ev is None:
+            return
+        wn, ln = (self.ladder.player(ev["winner"]) or ("?",))[0], (self.ladder.player(ev["loser"]) or ("?",))[0]
+        if ev["was_wanted"]:
+            self.chat_all("SE BUSCA: %s tumbo a %s y le corto la racha de %d victorias." % (wn, ln, ev["streak_lost"]))
+            x = self.client_of_acc(ev["winner"])
+            if x is not None and ev["paid"]:
+                self.chat_to(x, "Cobraste la recompensa por %s: %d SotoCoins." % (ln, ev["paid"]))
+        if ev["new"]:
+            self.chat_all("SE BUSCA: %s lleva %d victorias seguidas en ranked. Ganale una ranked y cobra la recompensa: %d SotoCoins."
+                          % (wn, ev["streak"], bounty_mod.coins_of(ev["streak"])))
+        if ev["was_wanted"] or ev["streak"] >= bounty_mod.MIN:
+            for h in list(self.halls.values()):
+                h.roster_dirty = True
 
     # ---- 1.8 score
     @staticmethod
@@ -4139,10 +4192,13 @@ class Lobby(TourneyMixin):
         """2.5: HALL_ROSTER to every member: the whole hall, HALL_ROSTER_PAGE members a packet: page u8, pages u8, members u8,
         n u8, then n x {address u32, name[32], state u8, station u8, rank u8 (ladder.py code, 0 none), rating u16 (0 none)};
         3.7 (2026-12-15, owner: "nobody knows which fighter someone uses"): then "FC" + n x u32, each one's fighter (CRC-32 of
-        "ui_chara_<name>", 0 none): its stock icon beside its name on the map (older games stop reading after the rows)"""
+        "ui_chara_<name>", 0 none): its stock icon beside its name on the map (older games stop reading after the rows);
+        3.20 (2026-12-22, SE BUSCA): then "WT" + the rule {wins from which one is wanted u8, coins / 10 at that many u8,
+        coins / 10 more a win u8, coins / 10 at most u8} + n x u8, each one's ranked wins in a row if it is wanted, else 0"""
         h.roster_dirty, h.roster_at = False, now
-        rows, fcs = [], []
+        rows, fcs, wts = [], [], []
         for x in h.members:
+            wts.append(min(self.wanted_of(x), 255))
             fcs.append(struct.pack(">I", (x.hall_chara or 0) & 0xffffffff))
             rk = self.rank_of(x)
             row = self.ladder.player(x.ladder_id) if self.ladder is not None and x.ladder_id is not None else None
@@ -4153,7 +4209,9 @@ class Lobby(TourneyMixin):
         pages = max(1, (len(rows) + HALL_ROSTER_PAGE - 1) // HALL_ROSTER_PAGE)
         outs = [hdr(HALL_ROSTER) + bytes((k, pages, min(len(rows), 255), len(rows[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE])))
                 + b"".join(rows[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE])
-                + b"FC" + b"".join(fcs[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE]) for k in range(pages)]
+                + b"FC" + b"".join(fcs[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE])
+                + ((b"WT" + bytes((bounty_mod.MIN, bounty_mod.COINS0 // 10, bounty_mod.STEP // 10, bounty_mod.CAP // 10))
+                    + bytes(wts[k * HALL_ROSTER_PAGE:(k + 1) * HALL_ROSTER_PAGE])) if self.bounty is not None else b"") for k in range(pages)]
         for c in h.members:
             for out in outs:
                 self.send(out, c.at)
@@ -5207,7 +5265,7 @@ def online_json(lobby, now):
             else:
                 state = "room"
         who.append({"name": shown_name(c), "rank": lobby.rank_of(c), "state": state, "station": stn,
-                    "vs": shown_name(opp) if opp is not None else ""})
+                    "vs": shown_name(opp) if opp is not None else "", "streak": lobby.wanted_of(c)})      # (3.20: SE BUSCA; 0: not wanted)
     who.sort(key=lambda w: ({"fight": 0, "station": 1, "line": 2, "watch": 3, "room": 4, "arena": 5}.get(w["state"], 6), -w["rank"], w["name"].lower()))
     stations = []                                   # (2026-12-08) every Ranked Room station with someone at it
     for h in list(lobby.halls.values()):
@@ -7592,6 +7650,8 @@ def main():
         lobby.shop = shop_mod.Shop(ladder.db, lobby.shop_dir, log=lobby.say)
         if coliseo_mod is not None:                      # 3.10: the Coliseo of Smash Town
             lobby.coli = coliseo_mod.Coliseo(lobby.shop, log=lobby.say)
+        if bounty_mod is not None:                       # 3.20: SE BUSCA
+            lobby.bounty = bounty_mod.Bounty(lobby.shop, ladder, log=lobby.say)
         if o.club_invite_secret:
             with open(o.club_invite_secret) as f:
                 lobby.club_secret = bytes.fromhex(f.read().strip())

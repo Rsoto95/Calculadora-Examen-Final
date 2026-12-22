@@ -107,6 +107,13 @@ static int hm_next_room(int from, int to) {
 static void cl_open(int tab, const char *why);          /* coli_screen.inc: the Coliseo's screen (0: the fight / the pool, 1: set up a fight) */
 static int cl_keys(uint64_t down);
 static void cl_drink_draw(ImDrawList *dl, uint32_t ip, ImVec2 at, float z);      /* (2026-12-21) the drink a player bought at the bar, in its hand */
+/* (2026-12-22, owner: "Se busca (recompensas)") SE BUSCA: the SotoCoins on the head of a player with this ranked win streak
+ * (the lobby's rule, tools/net/bounty.py; 0: not wanted) */
+static int hm_bounty(const NetHall *h, int streak) {
+    if (h->wt_min <= 0 || streak < h->wt_min) return 0;
+    int c = h->wt_c0 + h->wt_step * (streak - h->wt_min);
+    return c > h->wt_cap ? h->wt_cap : c;
+}
 static int cl_fight_on(void);                           /* a Coliseo fight is announced or being played */
 static int cl_es(void);                                 /* (coli_screen.inc) the game is in Spanish */
 static void cl_ring_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, int ctex, int cw, int ch);
@@ -1280,6 +1287,41 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
        lobby's tournament banner (the one with a tournament and a time: tools/net/tournament.py tourney_ad, while its
        sign-ups are open): its name, its day and hour in this PC's own time, and how long until then, or that the player is
        in. Its frame glows softly; a click opens the Tournament screen on it. Nothing when no tournament is scheduled. */
+    /* (2026-12-22, owner: "Se busca (recompensas)") THE WANTED POSTER beside Smash Town's board: the players online with the
+       longest ranked win streaks (3 at most), each with the SotoCoins its defeat pays. Nothing when nobody is wanted. */
+    if (room == HM_TOWN) {
+        int brd = -1, top3[3] = {-1, -1, -1};
+        for (int i = 0; i < g_hm.npl; i++) if (!strcmp(g_hm.pl[i].name, "board")) brd = i;
+        for (int i = 0; i < h.nmembers; i++) {
+            if (!h.members[i].wanted) continue;
+            int k = i;
+            for (int j = 0; j < 3; j++) if (top3[j] < 0 || h.members[k].wanted > h.members[top3[j]].wanted) { int sw = top3[j]; top3[j] = k; k = sw; if (k < 0) break; }
+        }
+        if (brd >= 0 && top3[0] >= 0) {
+            int nrow = top3[2] >= 0 ? 3 : top3[1] >= 0 ? 2 : 1;
+            float ts = H * 0.017f, pw = H * 0.25f, ph = ts * (2.9f + 1.25f * nrow);
+            ImVec2 foot = S((float)g_hm.pl[brd].x + 58, (float)g_hm.pl[brd].y - 6);
+            ImVec2 a(foot.x - pw * 0.5f, foot.y - ph - ts * 0.9f), b(foot.x + pw * 0.5f, foot.y - ts * 0.9f);
+            const ImU32 wood = IM_COL32(120, 78, 40, 255), ink = IM_COL32(60, 30, 14, 255);
+            dl->AddLine(ImVec2(foot.x, b.y), ImVec2(foot.x, foot.y), wood, ts * 0.35f);      /* its post */
+            dl->AddRectFilled(ImVec2(a.x + ts * 0.25f, a.y + ts * 0.3f), ImVec2(b.x + ts * 0.25f, b.y + ts * 0.3f), IM_COL32(0, 0, 0, 90));
+            dl->AddRectFilled(a, b, IM_COL32(232, 208, 160, 250));                            /* old paper */
+            dl->AddRect(a, b, ink, 0, 0, ts * 0.14f);
+            const char *t1 = cl_es() ? "SE BUSCA" : "WANTED";
+            hs_text(dl, F, ts * 1.5f, ImVec2((a.x + b.x - hs_w(F, ts * 1.5f, t1)) * 0.5f, a.y + ts * 0.25f), IM_COL32(150, 20, 20, 255), t1);
+            for (int r = 0; r < nrow; r++) {
+                const NetHallMember *m = &h.members[top3[r]];
+                char nm_[48], cs[40]; float y = a.y + ts * (2.0f + 1.25f * r);
+                snprintf(cs, sizeof cs, "x%d   %d", m->wanted, hm_bounty(&h, m->wanted));
+                hs_fit(nm_, sizeof nm_, f, ts, pw - hs_w(f, ts, cs) - ts * 1.6f, m->name);
+                dl->AddText(f, ts, ImVec2(a.x + ts * 0.5f, y), ink, nm_);
+                dl->AddText(f, ts, ImVec2(b.x - ts * 0.5f - hs_w(f, ts, cs), y), IM_COL32(150, 20, 20, 255), cs);
+            }
+            const char *t2 = cl_es() ? "Gánale una ranked: cobras sus SotoCoins" : "Beat them in ranked: their SotoCoins are yours";
+            float s2 = ts * 0.62f; char c2[96]; hs_fit(c2, sizeof c2, f, s2, pw - ts * 0.6f, t2);
+            dl->AddText(f, s2, ImVec2((a.x + b.x - hs_w(f, s2, c2)) * 0.5f, b.y - s2 * 1.35f), ink, c2);
+        }
+    }
     if (room == 0) {
         const NetTourney *tt = hm_tour();
         const NetAd *ad = NULL;
@@ -1432,7 +1474,14 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         float is = stex ? ns * 1.35f : 0, ig = stex ? ns * 0.25f : 0;
         float nw = hs_w(f, ns, nm), es = m->rank > NET_RANK_NONE ? ns * 1.25f : 0;
         float x0 = feet.x - (nw + es + is + ig) * 0.5f;
-        dl->AddRectFilled(ImVec2(x0 - ns * 0.3f, top - ns * 1.1f), ImVec2(x0 + nw + es + is + ig + ns * 0.3f, top + ns * 0.1f), IM_COL32(0, 0, 0, 120), ns * 0.4f);
+        dl->AddRectFilled(ImVec2(x0 - ns * 0.3f, top - ns * 1.1f), ImVec2(x0 + nw + es + is + ig + ns * 0.3f, top + ns * 0.1f), m->wanted ? IM_COL32(110, 10, 16, 200) : IM_COL32(0, 0, 0, 120), ns * 0.4f);
+        if (m->wanted) {                                /* (2026-12-22) SE BUSCA: a red tag, and the word on it */
+            dl->AddRect(ImVec2(x0 - ns * 0.3f, top - ns * 1.1f), ImVec2(x0 + nw + es + is + ig + ns * 0.3f, top + ns * 0.1f), IM_COL32(255, 70, 60, 255), ns * 0.4f, 0, ns * 0.12f);
+            char wt_[40]; snprintf(wt_, sizeof wt_, cl_es() ? "SE BUSCA  x%d" : "WANTED  x%d", m->wanted);
+            const float ws_ = ns * 0.62f, ww_ = hs_w(f, ws_, wt_);
+            dl->AddRectFilled(ImVec2(feet.x - ww_ * 0.5f - ws_ * 0.4f, top + ns * 0.12f), ImVec2(feet.x + ww_ * 0.5f + ws_ * 0.4f, top + ns * 0.12f + ws_ * 1.25f), IM_COL32(200, 30, 30, 240), ws_ * 0.4f);
+            dl->AddText(f, ws_, ImVec2(feet.x - ww_ * 0.5f, top + ns * 0.12f + ws_ * 0.1f), IM_COL32(255, 255, 255, 255), wt_);
+        }
         if (stex) dl->AddImage((ImTextureID)(intptr_t)stex, ImVec2(x0, top - ns * 0.5f - is * 0.5f), ImVec2(x0 + is, top - ns * 0.5f + is * 0.5f));
         x0 += is + ig;
         if (es > 0) draw_emblem(dl, ImVec2(x0 + es * 0.45f, top - ns * 0.5f), es, m->rank);

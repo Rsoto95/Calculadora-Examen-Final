@@ -4248,8 +4248,14 @@ static void draw_hall_screen_(void) {
             float is_ = mh * 0.62f; hs_text(dl, F, is_, ImVec2(b0.x + mh * 0.34f - hs_w(F, is_, ini) * 0.5f + km * 0.2f, y + (mh - is_) * 0.5f), white, ini); }
         float fs = H * 0.026f;
         snprintf(t, sizeof t, "%s%s", m->name, m->ip == h.me ? " (you)" : "");
-        hs_fit(cut, sizeof cut, f, fs, cw * 0.34f, t);
+        hs_fit(cut, sizeof cut, f, fs, cw * (m->wanted ? 0.22f : 0.34f), t);
         hs_text(dl, f, fs, ImVec2(x1 + mh * 0.62f + cw * 0.03f, y + (mh - fs) * 0.5f), m->ip == h.me ? gold : white, cut);
+        if (m->wanted) {                                /* (2026-12-22) SE BUSCA: wanted for its ranked win streak (tools/net/bounty.py) */
+            char wt_[40]; snprintf(wt_, sizeof wt_, "SE BUSCA x%d", m->wanted);
+            const float ws_ = fs * 0.6f, wx_ = x1 + mh * 0.62f + cw * 0.03f + hs_w(f, fs, cut) + fs * 0.5f, ww_ = hs_w(f, ws_, wt_);
+            dl->AddRectFilled(ImVec2(wx_, y + (mh - ws_ * 1.4f) * 0.5f), ImVec2(wx_ + ww_ + ws_ * 0.8f, y + (mh + ws_ * 1.4f) * 0.5f), IM_COL32(200, 30, 30, 240), ws_ * 0.4f);
+            dl->AddText(f, ws_, ImVec2(wx_ + ws_ * 0.4f, y + (mh - ws_) * 0.5f), IM_COL32(255, 255, 255, 255), wt_);
+        }
         {   /* the medal and the rating */
             float es = mh * 0.92f, ex = x1 + cw * 0.475f;
             int rk = m->rank > NET_RANK_NONE ? m->rank : NET_RANK_NONE;

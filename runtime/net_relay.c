@@ -2618,6 +2618,7 @@ const char *net_hall_name(const NetHall *h, uint32_t ip) {
 static void hall_name(char *out, const uint8_t *p);
 static NetHallMember g_ro_stage[NET_HALL_MEMBERS], g_ro[NET_HALL_MEMBERS];
 static int g_ro_n, g_ro_stage_n, g_ro_mask, g_ro_pages;
+static int g_ro_wt[4];                                 /* (lobby 3.20, SE BUSCA) the reward's rule, from the roster's "WT" block */
 static uint64_t g_ro_at;
 static void hall_roster(const uint8_t *p, int n) {     /* (client thread) */
     if (n < 4) return;
@@ -2633,6 +2634,11 @@ static void hall_roster(const uint8_t *p, int n) {     /* (client thread) */
     {   int o = 4 + 41 * k;                                 /* (lobby 3.7) "FC": each one's fighter, in the same order */
         if (o + 2 <= n && p[o] == 'F' && p[o + 1] == 'C')
             for (int i = 0; i < k && o + 2 + 4 * i + 4 <= n; i++) { int at = page * 30 + i; if (at < g_ro_stage_n) g_ro_stage[at].chara = g32(p + o + 2 + 4 * i); }
+        o += 2 + 4 * k;                                     /* (lobby 3.20, SE BUSCA) "WT": the rule, then each one's streak while wanted */
+        if (o + 6 <= n && p[o] == 'W' && p[o + 1] == 'T') {
+            g_ro_wt[0] = p[o + 2]; g_ro_wt[1] = p[o + 3] * 10; g_ro_wt[2] = p[o + 4] * 10; g_ro_wt[3] = p[o + 5] * 10;
+            for (int i = 0; i < k && o + 6 + i < n; i++) { int at = page * 30 + i; if (at < g_ro_stage_n) g_ro_stage[at].wanted = p[o + 6 + i]; }
+        }
     }
     g_ro_mask |= 1 << page;
     if (g_ro_mask != (1 << pages) - 1) return;
@@ -2650,6 +2656,7 @@ void net_hall_get(NetHall *o) {
     if (g_ro_n && GetTickCount64() - g_ro_at < 25000 && g_hall.status == NET_HALL_IN) {       /* (the whole room, newer lobby) */
         o->nmembers = g_ro_n; memcpy(o->members, g_ro, sizeof g_ro[0] * (size_t)g_ro_n);
         if (o->total < g_ro_n) o->total = g_ro_n;
+        o->wt_min = g_ro_wt[0]; o->wt_c0 = g_ro_wt[1]; o->wt_step = g_ro_wt[2]; o->wt_cap = g_ro_wt[3];
     }
     ReleaseSRWLockShared(&g_hall_lock);
     o->asked = (int)g_hall_in;
