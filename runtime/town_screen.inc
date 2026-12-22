@@ -234,40 +234,21 @@ static void tw_poster_draw(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &
     }
     const int nk = g_tw_known ? g_tw.nwt : 0, ns = top3[2] >= 0 ? 3 : top3[1] >= 0 ? 2 : top3[0] >= 0 ? 1 : 0;
     if (!nk && !ns) return;
-    const float ts = H * 0.017f, pw = H * 0.27f, ph = ts * (2.5f + 1.25f * (nk + ns) + (nk ? 1.0f : 0) + (ns ? 1.0f : 0));
-    ImVec2 a(foot.x - pw * 0.5f, foot.y - ph - ts * 0.9f), b(foot.x + pw * 0.5f, foot.y - ts * 0.9f);
+    /* (2026-12-22, owner: "tapa demasiado ... mas pequeno y que solo se despliegue si le das la A") a small sign: its
+       title and how many are on it; the names and what is on their heads are in the panel A opens (TW_P_WANTED) */
+    const float ts = H * 0.0125f;
+    const char *t1 = CT("SE BUSCA", "WANTED");
+    char t2[32]; snprintf(t2, sizeof t2, CT("%d en el cartel", "%d on it"), nk + ns);
+    float w1 = hs_w(F, ts, t1), w2 = hs_w(f, ts * 0.8f, t2);
+    const float pw = (w1 > w2 ? w1 : w2) + ts * 1.2f, ph = ts * 2.5f;
+    ImVec2 a(foot.x - pw * 0.5f, foot.y - ph - ts * 1.4f), b(foot.x + pw * 0.5f, foot.y - ts * 1.4f);
     const ImU32 wood = IM_COL32(120, 78, 40, 255), ink = IM_COL32(60, 30, 14, 255), red = IM_COL32(150, 20, 20, 255);
-    dl->AddLine(ImVec2(foot.x, b.y), ImVec2(foot.x, foot.y), wood, ts * 0.35f);      /* its post */
+    dl->AddLine(ImVec2(foot.x, b.y), ImVec2(foot.x, foot.y), wood, ts * 0.45f);      /* its post */
     dl->AddRectFilled(ImVec2(a.x + ts * 0.25f, a.y + ts * 0.3f), ImVec2(b.x + ts * 0.25f, b.y + ts * 0.3f), IM_COL32(0, 0, 0, 90));
     dl->AddRectFilled(a, b, IM_COL32(232, 208, 160, 250));                            /* old paper */
-    dl->AddRect(a, b, ink, 0, 0, ts * 0.14f);
-    const char *t1 = CT("SE BUSCA", "WANTED");
-    hs_text(dl, F, ts * 1.5f, ImVec2((a.x + b.x - hs_w(F, ts * 1.5f, t1)) * 0.5f, a.y + ts * 0.25f), red, t1);
-    float y = a.y + ts * 2.0f; const float s2 = ts * 0.66f;
-    auto row = [&](const char *left, const char *right, int gone) {
-        char nm_[64]; hs_fit(nm_, sizeof nm_, f, ts, pw - hs_w(f, ts, right) - ts * 1.6f, left);
-        dl->AddText(f, ts, ImVec2(a.x + ts * 0.5f, y), gone ? IM_COL32(130, 110, 90, 255) : ink, nm_);
-        dl->AddText(f, ts, ImVec2(b.x - ts * 0.5f - hs_w(f, ts, right), y), gone ? IM_COL32(130, 110, 90, 255) : red, right);
-        if (gone) dl->AddLine(ImVec2(a.x + ts * 0.4f, y + ts * 0.55f), ImVec2(b.x - ts * 0.4f, y + ts * 0.55f), IM_COL32(130, 110, 90, 255), ts * 0.1f);
-        y += ts * 1.25f;
-    };
-    auto note = [&](const char *t) {
-        char c2[96]; hs_fit(c2, sizeof c2, f, s2, pw - ts * 0.6f, t);
-        dl->AddText(f, s2, ImVec2((a.x + b.x - hs_w(f, s2, c2)) * 0.5f, y + ts * 0.05f), ink, c2); y += ts * 1.0f;
-    };
-    for (int i = 0; i < nk; i++) {
-        char l[80], r[24];
-        snprintf(l, sizeof l, "%s %s", g_tw.wt[i].kind == 1 ? "#1" : CT("CAMPEON", "CHAMP"), g_tw.wt[i].name);
-        snprintf(r, sizeof r, "%d", g_tw.wt[i].coins);
-        row(l, r, g_tw.wt[i].claimed);
-    }
-    if (nk) note(CT("Ganales un set en EL PALENQUE", "Beat them in a set at EL PALENQUE"));
-    for (int i = 0; i < ns; i++) {
-        const NetHallMember *m = &h.members[top3[i]];
-        char r[40]; snprintf(r, sizeof r, "x%d   %d", m->wanted, hm_bounty(&h, m->wanted));
-        row(m->name, r, 0);
-    }
-    if (ns) note(CT("Rachas: ganales una ranked", "Streaks: beat them in ranked"));
+    dl->AddRect(a, b, ink, 0, 0, ts * 0.16f);
+    dl->AddText(F, ts, ImVec2((a.x + b.x - w1) * 0.5f, a.y + ts * 0.2f), red, t1);
+    dl->AddText(f, ts * 0.8f, ImVec2((a.x + b.x - w2) * 0.5f, a.y + ts * 1.35f), ink, t2);
 }
 
 /* ---- the panels */
