@@ -79,7 +79,7 @@ if [ "$LADDER" != off ] && [ "$LADDER" != 0 ]; then
     if [ -f "$HERE/tournament.py" ]; then install -m 644 "$HERE/tournament.py" /opt/ssbu-lobby/tournament.py   # (tournaments: with the ladder)
     else echo "note: tournament.py is not next to this script: no tournaments"; fi
     if [ -f "$HERE/shop.py" ]; then install -m 644 "$HERE/shop.py" /opt/ssbu-lobby/shop.py; fi   # (2026-12-10) SotoCoins: shop + moneymatch
-    for extra in juke.py juke_songs.tsv coliseo.py tv.py bounty.py town.py town_wear.json; do   # (2026-12-15) the Rocola and the Coliseo: beside the lobby, loaded when there
+    for extra in juke.py juke_songs.tsv coliseo.py tv.py bounty.py town.py town_wear.json houses.py furn_catalog.py; do   # (2026-12-15) the Rocola and the Coliseo: beside the lobby, loaded when there
         if [ -f "$HERE/$extra" ]; then install -m 644 "$HERE/$extra" "/opt/ssbu-lobby/$extra"; fi
     done
     if [ -f "$HERE/live.py" ]; then install -m 644 "$HERE/live.py" /opt/ssbu-lobby/live.py   # (2026-12-04) /live: the players' streams

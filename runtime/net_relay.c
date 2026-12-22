@@ -2831,9 +2831,12 @@ long net_hall_chat_version(void) { return g_chat_ver; }
 static SRWLOCK g_walk_lock = SRWLOCK_INIT;
 static NetHallWalker g_walk[NET_HALL_MEMBERS];          /* (g_walk_lock) */
 static int g_walk_n;
+static volatile LONG g_walk_where;                      /* (lobby 3.21) team house * 16 + room of this game's walker */
+void net_hall_walk_where(int house) { InterlockedExchange(&g_walk_where, house); }
 void net_hall_walk_send(int x, int y, int look, int avatar, uint32_t code) {      /* (any thread: one datagram) */
     if (!net_online() || !g_joined || !g_hall_in || !gfx_hall()) return;
-    uint8_t p[4 + 8 + 10];
+    uint8_t p[4 + 8 + 10 + 2];
+    s16(p + 22, (uint16_t)(look == 0xFF ? 0 : g_walk_where));      /* (lobby 3.21; an older lobby reads the first 22 bytes) */
     hdr(p, T_HALL_POS);
     s64(p + 4, g_cookie);
     s16(p + 12, (uint16_t)(x < 0 ? 0 : x > 8191 ? 8191 : x)); s16(p + 14, (uint16_t)(y < 0 ? 0 : y > 8191 ? 8191 : y));
@@ -3275,6 +3278,69 @@ static void ball_rx(const uint8_t *p, int n) {          /* (client thread) a BAL
     g_ball = b; g_ball_at = ms_now();
     ReleaseSRWLockExclusive(&g_town_lock);
 }
+/* ---- (2026-12-22, lobby 3.21) the team houses: tools/net/ssbu_lobby.py HOUSE / HOUSE_STATE, houses.py state_lines ---- */
+#define T_HOUSE 76
+#define T_HOUSE_STATE 77
+static NetHouse g_house, g_house_stage; static uint64_t g_house_at;
+static SRWLOCK g_house_lock = SRWLOCK_INIT;
+static char g_house_part[32][1104]; static int g_house_len[32]; static unsigned g_house_pver = 0xFFFFFFFFu, g_house_mask;
+void net_house_op(int op, uint32_t a, uint32_t b, uint32_t c, const char *text) {
+    if (!net_online() || !g_joined) return;
+    uint8_t p[4 + 8 + 1 + 12 + 1 + 255];
+    size_t tl = text ? strlen(text) : 0; if (tl > 200) tl = 200;
+    hdr(p, T_HOUSE); s64(p + 4, g_cookie); p[12] = (uint8_t)op; s32(p + 13, a); s32(p + 17, b); s32(p + 21, c); p[25] = (uint8_t)tl;
+    if (tl) memcpy(p + 26, text, tl);
+    tx(p, 26 + (int)tl, &g_lobby);
+    if (op != NET_HOUSE_LOOK) say("houses: to the lobby: op %d (%u, %u, %u, '%s')", op, (unsigned)a, (unsigned)b, (unsigned)c, text ? text : "");
+}
+int net_house_state(NetHouse *out) {
+    AcquireSRWLockShared(&g_house_lock);
+    int ok = g_house_at != 0 && g_joined;
+    if (ok) *out = g_house;
+    ReleaseSRWLockShared(&g_house_lock);
+    return ok;
+}
+static void house_text(char *out, size_t n, const char *s) {      /* (a line's last field: the rest of it) */
+    size_t k = 0;
+    while (*s == ' ') s++;
+    for (; s[k] && s[k] != '\r' && s[k] != '\n' && k + 1 < n; k++) out[k] = s[k];
+    out[k] = 0;
+}
+static void house_state_rx(const uint8_t *p, int n) {  /* (client thread) one part of the state's text lines */
+    if (n < 6) return;
+    int part = p[0], parts = p[1]; unsigned ver = g32(p + 2);
+    if (parts < 1 || parts > 32 || part >= parts || n - 6 > 1100) return;
+    if (ver != g_house_pver) { g_house_pver = ver; g_house_mask = 0; }
+    memcpy(g_house_part[part], p + 6, (size_t)(n - 6)); g_house_len[part] = n - 6; g_house_mask |= 1u << part;
+    if (g_house_mask != (parts >= 32 ? 0xFFFFFFFFu : (1u << parts) - 1)) return;
+    NetHouse *c = &g_house_stage;
+    memset(c, 0, sizeof *c);
+    c->ver = ver;
+    for (int k = 0; k < parts; k++) {
+        char *txt = g_house_part[k]; txt[g_house_len[k]] = 0;
+        for (char *line = txt, *nx; line && *line; line = nx) {
+            nx = strchr(line, '\n'); if (nx) *nx++ = 0;
+            int a[6], used = 0;
+            if (!strncmp(line, "off ", 4)) c->off = 1;
+            else if (sscanf(line, "me %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4]) == 5) { c->my_house = a[0]; c->my_slot = a[1]; c->founder = a[2]; c->balance = a[3]; c->held = a[4]; }
+            else if (sscanf(line, "hl %d %d %d %d %n", &a[0], &a[1], &a[2], &a[3], &used) >= 4 && used > 0) {
+                if (c->nlist < NET_HOUSE_LIST) { c->list[c->nlist].id = a[0]; c->list[c->nlist].colour = a[1]; c->list[c->nlist].members = a[2]; c->list[c->nlist].inside = a[3]; house_text(c->list[c->nlist].name, sizeof c->list[0].name, line + used); c->nlist++; } }
+            else if (sscanf(line, "iv %d %n", &a[0], &used) >= 1 && used > 0) { if (c->ninv < 4) { c->inv[c->ninv].house = a[0]; house_text(c->inv[c->ninv].name, sizeof c->inv[0].name, line + used); c->ninv++; } }
+            else if (sscanf(line, "vw %d %d %d %d %d %n", &a[0], &a[1], &a[2], &a[3], &a[4], &used) >= 5 && used > 0) { c->v_house = a[0]; c->v_room = a[1]; c->v_open = a[2]; c->v_may = a[3]; c->v_colour = a[4]; house_text(c->v_name, sizeof c->v_name, line + used); }
+            else if (sscanf(line, "hm %d %d %d %n", &a[0], &a[1], &a[2], &used) >= 3 && used > 0) { if (c->nmem < NET_HOUSE_MEMBERS) { c->mem[c->nmem].slot = a[0]; c->mem[c->nmem].founder = a[1]; c->mem[c->nmem].online = a[2]; house_text(c->mem[c->nmem].name, sizeof c->mem[0].name, line + used); c->nmem++; } }
+            else if (sscanf(line, "fp %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6) { if (c->nfurn < NET_HOUSE_FURN) { c->furn[c->nfurn].item = a[0]; c->furn[c->nfurn].piece = a[1]; c->furn[c->nfurn].x = a[2]; c->furn[c->nfurn].y = a[3]; c->furn[c->nfurn].flip = a[4]; c->furn[c->nfurn].slot = a[5]; c->nfurn++; } }
+            else if (!strncmp(line, "fo ", 3)) {
+                const char *q = line + 3;
+                while (*q && c->nown < 80) { if (sscanf(q, "%d:%d", &a[0], &a[1]) == 2) { c->own[c->nown].piece = a[0]; c->own[c->nown].n = a[1]; c->nown++; } while (*q && *q != ' ') q++; while (*q == ' ') q++; }
+            }
+            else if (sscanf(line, "ms %d %n", &a[0], &used) >= 1 && used > 0) { c->msg_n = a[0]; house_text(c->msg, sizeof c->msg, line + used); }
+        }
+    }
+    AcquireSRWLockExclusive(&g_house_lock);
+    g_house = *c; g_house_at = ms_now();
+    ReleaseSRWLockExclusive(&g_house_lock);
+    g_house_mask = 0; g_house_pver = ver + 0x80000000u;      /* (a part of this state again: not built twice) */
+}
 static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
     if (n < 1) return;
     int k = p[0];
@@ -3296,6 +3362,8 @@ static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HAL
         }
         NetHallWalker *w = &g_walk[at];
         w->ip = ip; w->x = g16(e + 4); w->y = g16(e + 6); w->look = look; w->avatar = e[9]; w->code = g32(e + 10); w->seen = now;
+        w->house = 0;                                   /* (lobby 3.21) "HS" after the rows: the team house each one is in */
+        if (1 + 14 * k + 2 + 2 * i + 2 <= n && p[1 + 14 * k] == 'H' && p[1 + 14 * k + 1] == 'S') w->house = g16(p + 1 + 14 * k + 2 + 2 * i);
     }
     for (int j = 0; j < g_walk_n; )                     /* (not heard of in 6 s: the lobby sends everyone every 2 s) */
         if (now - g_walk[j].seen > 6000) g_walk[j] = g_walk[--g_walk_n]; else j++;
@@ -4934,6 +5002,9 @@ static DWORD WINAPI client_thread(LPVOID unused) {
             break;
         case T_BALL:
             if (g_joined) ball_rx(buf + 4, n - 4);
+            break;
+        case T_HOUSE_STATE:                             /* (lobby 3.21) the team houses */
+            if (g_joined) house_state_rx(buf + 4, n - 4);
             break;
         case T_ARC_STATE:                               /* (lobby 3.8) the arcade machines */
             if (g_joined) arc_state_rx(buf + 4, n - 4);

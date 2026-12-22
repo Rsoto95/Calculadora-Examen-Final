@@ -520,9 +520,30 @@ long net_hall_chat_version(void);                            /* changes with eve
 /* (2026-12-14, lobby 3.6) the Ranked Room's map: the other players walking on it (seated and in-line players are drawn at
  * their station from NetHall instead). x, y: the walker's feet in the map's pixels; look: bits 0-1 the direction (0 right,
  * 1 up, 2 left, 3 down), bit 2 walking; avatar: its look (hall_chars.rgba row); seen: (net_hall_walk_get) ms since heard of */
-typedef struct { uint32_t ip; int x, y, look, avatar; uint32_t code; unsigned long long seen; } NetHallWalker;   /* look bit 3: in the Tournament Room, bit 4: seated; code: its character of parts (0: the premade avatar) */
+typedef struct { uint32_t ip; int x, y, look, avatar; uint32_t code; unsigned long long seen; int house /* (lobby 3.21) the team house it walks in * 16 + its room (0: in no house) */; } NetHallWalker;   /* look bit 3: in the Tournament Room, bit 4: seated; code: its character of parts (0: the premade avatar) */
 void net_hall_walk_send(int x, int y, int look, int avatar, uint32_t code);      /* this game's walker (look 0xFF: off the map, the list is shown) */
-int net_hall_walk_get(NetHallWalker *out, int max);              /* never blocks; -> walkers copied */
+int net_hall_walk_get(NetHallWalker *out, int max);
+void net_hall_walk_where(int house);                             /* (lobby 3.21) where this game's walker is: team house * 16 + room, 0 in no house (sent with every position) */
+/* (2026-12-22, lobby 3.21, owner: "casas ... para cada uno de los equipos y que ellos puedan decorar"; "cuartos tambien para
+ * cada integrante") the team houses of Smash Town (tools/net/houses.py; HOUSE / HOUSE_STATE). */
+enum { NET_HOUSE_LOOK = 1, NET_HOUSE_FOUND, NET_HOUSE_INVITE, NET_HOUSE_ACCEPT, NET_HOUSE_DECLINE, NET_HOUSE_LEAVE, NET_HOUSE_KICK, NET_HOUSE_BUY, NET_HOUSE_PLACE, NET_HOUSE_PICK };
+#define NET_HOUSE_LIST 60
+#define NET_HOUSE_MEMBERS 8
+#define NET_HOUSE_FURN 64
+typedef struct {
+    int off;                                /* the lobby has no houses */
+    int my_house, my_slot, founder, balance, held;      /* this player's house (0 none), its room there, whether it founded it; its SotoCoins */
+    int nlist; struct { int id, colour, members, inside; char name[64]; } list[NET_HOUSE_LIST];
+    int ninv; struct { int house; char name[64]; } inv[4];      /* invitations to this player */
+    int v_house, v_room, v_open, v_may, v_colour; char v_name[64];      /* the house and room looked at: open (2 members or more), this player may decorate that room */
+    int nmem; struct { int slot, founder, online; char name[33]; } mem[NET_HOUSE_MEMBERS];
+    int nfurn; struct { int item, piece, x, y, flip, slot; } furn[NET_HOUSE_FURN];      /* that room's furniture: the piece (hall_furn.map), its bottom left tile */
+    int nown; struct { int piece, n; } own[80];      /* this player's bought pieces not placed */
+    int msg_n; char msg[200];
+    unsigned ver;                           /* changes with each state */
+} NetHouse;
+void net_house_op(int op, uint32_t a, uint32_t b, uint32_t c, const char *text);
+int net_house_state(NetHouse *out);         /* 1: the lobby's latest (0: never heard of it) */              /* never blocks; -> walkers copied */
 int net_hall_chat_say(const char *utf8);                     /* 1: on its way; 0: not in the room */
 /* (2026-12-04, lobby 2.1) every hall is public: net_hall_op(NET_HALL_LOOK) asks the lobby for the open halls of this
  * build and lobby code (the Custom Room page's "Join a room"); the answer, the fullest first: */

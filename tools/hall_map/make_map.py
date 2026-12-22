@@ -378,10 +378,10 @@ def town():
     block(31, 10, 32, 10, on=False)
     obj("door", 31, 10, to=3, w=2, h=1, dir=3)
     obj("place", 32.0, 11.7, name="coliseo")
-    # the fronts below the avenue: the left one is still closed (the team houses come there); (2026-12-22) the right one
+    # the fronts below the avenue: the left one is LAS CASAS (the team houses); (2026-12-22) the right one
     # is THE SHOP (clothes and pets). Its place keeps the name soon2: a game from before reads "coming soon" there.
     for i, x in enumerate((3, 31)):
-        rect("building", x, 18, 10, 7, name="shop" if i else "soon")
+        rect("building", x, 18, 10, 7, name="shop" if i else "casas")      # (the left one: the team houses; its place keeps the name "soon1")
         block(x, 18, x + 9, 24)
         obj("place", x + 5.0, 25.7, name="soon%d" % (i + 1))
     rect("fountain", 20, 16, 4, 4)
@@ -443,6 +443,32 @@ def coliseo():
     obj("entry", 20.0, H - 5.6)
 
 
+def house():
+    """(2026-12-22, owner: "casas ... para cada uno de los equipos y que ellos puedan decorar") A TEAM HOUSE's common room
+    (hall_house.tmj): one empty shell for every team, its furniture is the team's (drawn by the game from hall_furn).
+    Eight doors on the back wall, one per member ("cuarto1".."cuarto8": A there goes into that member's room); the way
+    out to Smash Town at the bottom. bake.py draws it (house_ground)."""
+    rim()
+    block(0, 0, W - 1, 2)                                  # the back wall
+    for k in range(8):
+        x = 2 + k * 3.4
+        rect("rdoor", x, 0, 2, 3, name=str(k + 1))
+        obj("place", x + 1.0, 3.7, name="cuarto%d" % (k + 1))
+    obj("door", W // 2 - 1, H - 2, to=2, w=2, h=1, dir=1)
+    obj("place", W / 2.0, H - 2.4, name="town")
+    obj("entry", W / 2.0, H - 4.5)
+
+
+def broom():
+    """(2026-12-22, owner: "que hayan cuartos tambien para cada integrante y que el integrante pueda decorar su cuarto") A
+    MEMBER'S ROOM (hall_broom.tmj): one empty shell for every member, its door at the bottom back to the house."""
+    rim()
+    block(0, 0, W - 1, 2)
+    obj("door", W // 2 - 1, H - 2, to=4, w=2, h=1, dir=1)
+    obj("place", W / 2.0, H - 2.4, name="casa")
+    obj("entry", W / 2.0, H - 4.0)
+
+
 def solid_png():
     """our own 16 px red tile for the solid layer (no pack file)"""
     row = b"\0" + bytes((220, 40, 40, 110)) * TS
@@ -460,7 +486,8 @@ def reset(w, h):
 
 
 ROOMS = (("hall_map.tmj", 48, 32, ranked_room, "ranked"), ("hall_tmap.tmj", 40, 39, tourney_room, "tourney"),
-         ("hall_town.tmj", 44, 30, town, "town"), ("hall_colis.tmj", 40, 30, coliseo, "coli"))
+         ("hall_town.tmj", 44, 30, town, "town"), ("hall_colis.tmj", 40, 30, coliseo, "coli"),
+         ("hall_house.tmj", 30, 20, house, "house"), ("hall_broom.tmj", 16, 13, broom, "broom"))      # (2026-12-22) the team houses
 
 
 def main():
