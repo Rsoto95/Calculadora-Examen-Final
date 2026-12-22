@@ -4870,7 +4870,7 @@ class Lobby(TourneyMixin):
             code = self.town.code_ok(c.ladder_id, code)
             new = (x, y, look, av, code)
             if c.ladder_id is not None:
-                self.town.look_save(c.ladder_id, av, code)
+                self.town.look_save(c.ladder_id, av & 31, code)      # (without the emote's bits)
         if new is not None:
             c.walk_last = (av, code)
         if new != c.walk:

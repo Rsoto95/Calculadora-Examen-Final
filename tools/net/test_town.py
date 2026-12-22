@@ -159,7 +159,7 @@ class TownTest(unittest.TestCase):
         ks = self.town.kings()
         self.assertEqual([(k["kind"], k["target"], k["coins"]) for k in ks], [("top", self.a, T.KING_COINS)])
         self.top = self.b                                     # the ranking changed: the week's poster stays
-        self.town.king_week = None
+        self.town.king_week = self.town.kcache = None
         self.assertEqual(self.town.kings()[0]["target"], self.a)
         self.assertTrue(self.town.champion(self.c, 12))
         self.assertFalse(self.town.champion(self.c, 12))

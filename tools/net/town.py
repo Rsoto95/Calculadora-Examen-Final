@@ -57,6 +57,7 @@ WEAR_KIND_N = {"outfit": 2, "hair": 3, "acc": 4}
 # (their pictures: tools/hall_map/bake.py PETS, the same numbers)
 PETS = ((1, "Gato", 2000), (2, "Gato negro", 2500), (3, "Honguito rojo", 2500), (4, "Honguito morado", 3000), (5, "Monstruito", 3500),
         (6, "Fantasmita", 4000), (7, "Hongo Rey", 5000))
+KINGS_S = 2.0                            # the posters are read from the database at most this often
 MISSIONS_S = 20.0                        # one account's missions are counted again at most this often
 STATUES_S = 600.0                        # the statues are worked out again this often
 WEEK = 7 * 86400.0
@@ -230,6 +231,7 @@ class Town:
         self.looks_dirty = False
         self.fires, self.mcache = {}, {}                  # account -> (day, streak); account -> (when, missions())
         self.king_week = None
+        self.kcache = None                                # (when, kings()): the posters are read at most every KINGS_S
         self.stat, self.stat_at = [], -1e9
         self.ball = Ball(time.monotonic())
 
@@ -400,13 +402,16 @@ class Town:
         """a tournament ended: its champion gets the poster (the last one's comes down). -> True when new"""
         cur = self.db.execute("INSERT OR IGNORE INTO town_kings (kind, key, target, made) VALUES ('champ', ?, ?, ?)", (str(tid), bytes(acc), self.now()))
         self.db.commit()
-        self.stat_at = -1e9
+        self.stat_at, self.kcache = -1e9, None
         if cur.rowcount:
             self.log("town: wanted: the champion of tournament %s is %s" % (tid, self.name(bytes(acc))))
         return bool(cur.rowcount)
 
     def kings(self):
         """the posters up now: [{"id", "kind" ("top" / "champ"), "target", "coins", "rejects", "defenses", "claimed_by"}]"""
+        t = self.now()
+        if self.kcache is not None and 0 <= t - self.kcache[0] < KINGS_S:
+            return self.kcache[1]
         self.kings_refresh()
         _start, key = self.week()
         rows = []
@@ -417,8 +422,10 @@ class Town:
                             " ORDER BY id DESC LIMIT 1", (self.now() - KING_CHAMP_DAYS * DAY,)).fetchone()
         if r:
             rows.append(r)
-        return [{"id": i, "kind": k, "target": bytes(tg), "coins": king_coins(rj), "rejects": rj, "defenses": df,
-                 "claimed_by": bytes(cb) if cb is not None else None} for i, k, tg, rj, df, cb in rows]
+        out = [{"id": i, "kind": k, "target": bytes(tg), "coins": king_coins(rj), "rejects": rj, "defenses": df,
+                "claimed_by": bytes(cb) if cb is not None else None} for i, k, tg, rj, df, cb in rows]
+        self.kcache = (t, out)
+        return out
 
     def king_open(self, acc):
         """the posters on acc that nobody took yet"""
@@ -435,6 +442,7 @@ class Town:
                 self.db.execute("UPDATE town_kings SET rejects = rejects + 1 WHERE id = ?", (k["id"],))
                 added += king_coins(k["rejects"] + 1) - k["coins"]
         self.db.commit()
+        self.kcache = None
         if added:
             self.log("town: wanted: %s refused %s: +%d on its head" % (self.name(target), self.name(challenger), added))
         return added
@@ -452,6 +460,7 @@ class Town:
             for k in self.king_open(winner):
                 self.db.execute("UPDATE town_kings SET defenses = defenses + 1 WHERE id = ?", (k["id"],))
         self.db.commit()
+        self.kcache = None
         if paid:
             self.log("town: wanted: %s beat %s at the Palenque: +%d SotoCoins" % (self.name(winner), self.name(loser), paid))
         return paid
