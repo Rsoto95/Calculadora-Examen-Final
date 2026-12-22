@@ -45,6 +45,8 @@ static void yt_open(const NetHall *h, const char *why);      /* (2026-12-16) yt_
 static int yt_seat_ip(uint32_t ip);
 static void vc_pill(ImDrawList *dl, ImFont *f, float x, float y, float H);      /* (2026-12-16) voice_screen.inc: the voice chat */
 static void vc_speaking(ImDrawList *dl, uint32_t ip, int me, ImVec2 c, float r);
+static void vc_range(ImDrawList *dl, ImFont *f, ImVec2 c, float z);      /* (2026-12-21) the circle of who hears this player */
+static int vc_card_keys(uint64_t down);                 /* (2026-12-21) the voice chat's first-time card */
 static char g_yt_on_now[96];                           /* what the TV plays, for the map ("" nothing; yt_frame writes it) */
 static void ad_when(long long when, char *big, size_t nb, char *brief, size_t nbr, char *left, size_t nl);      /* (ad_banner.inc) */
 static void test_shot(const char *what);                                                                         /* (menu.cpp, tests) */
@@ -934,6 +936,7 @@ static int hm_popup_keys(const NetHall *h, uint64_t down) {
         if (down & (BIT(B_A) | BIT(B_B) | BIT(B_PLUS))) { g_hm_intro = 0; g_hm_intro_seen = 1; hm_config_save(); }
         return 1;
     }
+    if (vc_card_keys(down)) return 1;                   /* (2026-12-21) the voice chat's first-time card: A on, B not now */
     if (!g_hm_av_open) return 0;
     int rows = hm_cz_rows();
     if (down & BIT(B_UP)) g_hm_cz_row = (g_hm_cz_row + rows - 1) % rows;
@@ -1377,6 +1380,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     struct HmTag { float x0, x1, top, top0; int ok; };
     static HmTag tg[NET_HALL_MEMBERS];
     struct HmPill { float x0, x1, y; const char *t; };
+    if (!g_hall_bg) vc_range(dl, f, S(meX, meY), z);    /* (2026-12-21) the microphone just turned on: the circle of who hears */
     static HmPill pills[NET_HALL_MEMBERS * 2]; int npills = 0;
     float tag_ns = 2.9f * z; if (tag_ns < H * 0.019f) tag_ns = H * 0.019f;
     for (int ei = 0; ei < nents && ei < NET_HALL_MEMBERS; ei++) {
