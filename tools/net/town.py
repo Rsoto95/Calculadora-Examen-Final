@@ -54,7 +54,9 @@ KING_CHAMP_DAYS = 30                     # a champion's poster comes down after 
 WEAR_SHOWN = 8
 WEAR_KINDS = ("outfit", "hair", "acc")   # (the look code's fields that the shop may lock; their numbers in the game: 2, 3, 4)
 WEAR_KIND_N = {"outfit": 2, "hair": 3, "acc": 4}
-PETS = ((1, "Gato", 2000), (2, "Perro", 2000), (3, "Pollito", 2500), (4, "Slime", 3000), (5, "Murcielago", 4000), (6, "Dragoncito", 5000))
+# (their pictures: tools/hall_map/bake.py PETS, the same numbers)
+PETS = ((1, "Gato", 2000), (2, "Gato negro", 2500), (3, "Honguito rojo", 2500), (4, "Honguito morado", 3000), (5, "Monstruito", 3500),
+        (6, "Fantasmita", 4000), (7, "Hongo Rey", 5000))
 MISSIONS_S = 20.0                        # one account's missions are counted again at most this often
 STATUES_S = 600.0                        # the statues are worked out again this often
 WEEK = 7 * 86400.0

@@ -1,0 +1,73 @@
+{
+ "outfit": [
+  {
+   "i": 132,
+   "price": 1200,
+   "name": "Traje dorado"
+  },
+  {
+   "i": 133,
+   "price": 900,
+   "name": "Traje neon"
+  },
+  {
+   "i": 134,
+   "price": 700,
+   "name": "Traje morado del club"
+  },
+  {
+   "i": 135,
+   "price": 600,
+   "name": "Traje negro"
+  },
+  {
+   "i": 136,
+   "price": 600,
+   "name": "Traje blanco"
+  }
+ ],
+ "hair": [
+  {
+   "i": 200,
+   "price": 500,
+   "name": "Pelo neon"
+  },
+  {
+   "i": 201,
+   "price": 800,
+   "name": "Pelo dorado"
+  },
+  {
+   "i": 202,
+   "price": 500,
+   "name": "Pelo morado"
+  }
+ ],
+ "acc": [
+  {
+   "i": 87,
+   "price": 1000,
+   "name": "Gorra dorada"
+  },
+  {
+   "i": 88,
+   "price": 400,
+   "name": "Gorro neon"
+  },
+  {
+   "i": 89,
+   "price": 300,
+   "name": "Lentes dorados"
+  },
+  {
+   "i": 90,
+   "price": 500,
+   "name": "Sombrero negro"
+  },
+  {
+   "i": 91,
+   "price": 1500,
+   "name": "Mochila del club"
+  }
+ ]
+}

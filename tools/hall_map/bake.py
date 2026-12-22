@@ -342,6 +342,36 @@ def town_art(lo, hi, doc, W, H, TS):
             d.rectangle((cx - TS - 6, y1 - 2 * TS - 12, cx + TS + 6, y1 - 2 * TS - 3), fill=(24, 18, 44, 255), outline=(60, 220, 255, 255))      # its sign
             for i, col in enumerate(((255, 70, 200), (170, 80, 255), (60, 220, 255))):
                 d.rectangle((cx - 16 + i * 12, y1 - 2 * TS - 10, cx - 8 + i * 12, y1 - 2 * TS - 5), fill=col + (255,))
+        elif name == "shop":                   # (2026-12-22) THE SHOP (clothes and pets): open, an awning, lit windows
+            wall, dark = (226, 150, 96, 255), (96, 52, 34, 255)
+            d.rectangle((x0, y0 + TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
+            for i in range(x0 + 2, x1 - 2, 8):                                          # its boards
+                d.line((i, y0 + TS + 2, i, y1 - 2), fill=(206, 130, 80, 255))
+            d.rectangle((x0 - 2, y0, x1 + 1, y0 + TS + 2), fill=(120, 60, 50, 255), outline=dark)                     # its flat roof
+            cx = (x0 + x1) // 2
+            for i, ax in enumerate(range(x0 - 2, x1 + 2, 10)):                          # the awning: the club's pink and white
+                d.polygon(((ax, y0 + 2 * TS + 4), (ax + 10, y0 + 2 * TS + 4), (ax + 10, y0 + 3 * TS + 2), (ax + 5, y0 + 3 * TS + 6), (ax, y0 + 3 * TS + 2)),
+                          fill=((255, 110, 190, 255), (250, 246, 240, 255))[i % 2], outline=dark)
+            d.rectangle((cx - TS, y1 - 2 * TS - 4, cx + TS, y1 - 1), fill=(60, 34, 30, 255), outline=dark)            # the door, open: warm light inside
+            d.rectangle((cx - TS + 3, y1 - 2 * TS - 1, cx + TS - 3, y1 - 1), fill=(255, 220, 140, 255))
+            d.rectangle((cx - TS + 3, y1 - 6, cx + TS - 3, y1 - 1), fill=(214, 170, 110, 255))
+            for k, wx in enumerate((x0 + 8, x1 - 40)):                                  # the windows: clothes on one side, a pet on the other
+                d.rectangle((wx, y0 + 3 * TS + 10, wx + 32, y1 - 8), fill=(255, 232, 170, 255), outline=dark)
+                d.line((wx, y1 - 14, wx + 32, y1 - 14), fill=(190, 140, 90, 255), width=2)
+                if k == 0:
+                    for j, col in enumerate(((230, 60, 80), (70, 120, 230), (250, 200, 60))):
+                        hx = wx + 5 + j * 10
+                        d.line((hx + 3, y0 + 3 * TS + 13, hx + 3, y0 + 3 * TS + 16), fill=dark)
+                        d.polygon(((hx, y0 + 3 * TS + 17), (hx + 7, y0 + 3 * TS + 17), (hx + 8, y0 + 3 * TS + 21), (hx + 6, y0 + 3 * TS + 21), (hx + 6, y1 - 17),
+                                   (hx + 1, y1 - 17), (hx + 1, y0 + 3 * TS + 21), (hx - 1, y0 + 3 * TS + 21)), fill=col + (255,), outline=dark)
+                else:
+                    d.ellipse((wx + 9, y1 - 26, wx + 23, y1 - 15), fill=(150, 150, 170, 255), outline=dark)           # a cat on the sill
+                    d.ellipse((wx + 17, y1 - 32, wx + 26, y1 - 23), fill=(150, 150, 170, 255), outline=dark)
+                    d.polygon(((wx + 18, y1 - 30), (wx + 19, y1 - 35), (wx + 21, y1 - 31)), fill=(150, 150, 170, 255), outline=dark)
+                    d.polygon(((wx + 23, y1 - 31), (wx + 25, y1 - 35), (wx + 26, y1 - 29)), fill=(150, 150, 170, 255), outline=dark)
+                    d.point(((wx + 20, y1 - 28), (wx + 23, y1 - 28)), fill=(30, 60, 30, 255))
+            d.rectangle((cx - 30, y0 + TS + 5, cx + 30, y0 + TS + 19), fill=(40, 28, 60, 255), outline=(255, 214, 90, 255))   # its sign
+            paint_text(lo, cx, y0 + TS + 8, "TIENDA", (255, 226, 120, 255), 1, centre=True)
         else:                                                                           # a closed front (what comes later)
             wall, dark = (150, 150, 160, 255), (84, 84, 96, 255)
             d.rectangle((x0, y0 + TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
@@ -354,6 +384,45 @@ def town_art(lo, hi, doc, W, H, TS):
                 d.rectangle((wx, y0 + 2 * TS + 4, wx + 24, y0 + 4 * TS), fill=(60, 66, 84, 255), outline=dark)        # dark windows, boarded
                 d.line((wx, y0 + 2 * TS + 4, wx + 24, y0 + 4 * TS), fill=(120, 90, 60, 255), width=2)
             d.rectangle((cx - 26, y0 + TS + 6, cx + 26, y0 + TS + 16), fill=(240, 210, 90, 255), outline=dark)        # its sign (the game writes COMING SOON under it)
+    for x0, y0, x1, y1, _n in rect_named(doc, "court", TS):                             # (2026-12-22) the ball's court
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        d.rectangle((x0 - 6, y0 - 6, x1 + 5, y1 + 5), fill=(196, 180, 150, 255), outline=joint)
+        d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(58, 150, 110, 255))
+        for i, sx in enumerate(range(x0, x1, 16)):                                      # mown stripes
+            if i % 2:
+                d.rectangle((sx, y0, min(sx + 15, x1 - 1), y1 - 1), fill=(66, 162, 118, 255))
+        white = (240, 246, 240, 255)
+        d.rectangle((x0, y0, x1 - 1, y1 - 1), outline=white)
+        d.line((cx, y0, cx, y1 - 1), fill=white)
+        d.ellipse((cx - 14, cy - 14, cx + 14, cy + 14), outline=white)
+        d.ellipse((cx - 1, cy - 1, cx + 1, cy + 1), fill=white)
+        hd = ImageDraw.Draw(hi)
+        for gx, sgn in ((x0, 1), (x1 - 1, -1)):                                         # the goals: their mouths y cy-16 .. cy+16
+            d.rectangle((min(gx, gx + sgn * 14), cy - 22, max(gx, gx + sgn * 14), cy + 22), outline=white)             # the area
+            d.rectangle((min(gx, gx - sgn * 7), cy - 16, max(gx, gx - sgn * 7), cy + 16), fill=(40, 110, 84, 255), outline=(230, 230, 236, 255))
+            for ny in range(cy - 13, cy + 16, 4):                                       # the net
+                d.line((gx, ny, gx - sgn * 7, ny), fill=(200, 214, 210, 255))
+            for py_ in (cy - 16, cy + 16):                                              # the posts
+                d.rectangle((gx - 1, py_ - 1, gx + 1, py_ + 1), fill=(250, 250, 250, 255), outline=(90, 90, 100, 255))
+            hd.line((gx, cy - 16, gx - sgn * 7, cy - 16), fill=(250, 250, 250, 255), width=2)       # the crossbar's far end, over the players
+    for x0, y0, x1, y1, _n in rect_named(doc, "podium", TS):                            # (2026-12-22) the champions' corner
+        paving(lo, (x0, y0 + TS, x1, y1 + 3 * TS), (214, 204, 190, 255), (176, 166, 152, 255))
+        d.rectangle((x0, y0 + TS, x1 - 1, y1 + 3 * TS - 1), outline=(150, 140, 128, 255))
+        cx = (x0 + x1) // 2
+        d.rectangle((cx - 36, y0 + TS + 3, cx + 36, y0 + TS + 15), fill=(60, 44, 90, 255), outline=(255, 214, 90, 255))
+        paint_text(lo, cx, y0 + TS + 5, "CAMPEONES", (255, 226, 120, 255), 1, centre=True)
+    for l in doc["layers"]:                                                             # ... its pedestals (the game stands the statues on them)
+        for o in l.get("objects", []) if l["type"] == "objectgroup" else []:
+            if (o.get("type") or o.get("class")) != "statue":
+                continue
+            px_, py_ = int(o["x"]), int(o["y"])
+            n = int(o.get("name") or 0)
+            top = {4: (250, 214, 90), 1: (250, 214, 90), 2: (200, 206, 216), 3: (206, 140, 90)}.get(n, (200, 200, 200))
+            hgt = {4: 12, 1: 10, 2: 8, 3: 6}.get(n, 6)
+            d.ellipse((px_ - 10, py_ - 3, px_ + 10, py_ + 4), fill=(120, 112, 104, 120))
+            d.rectangle((px_ - 8, py_ - hgt, px_ + 7, py_), fill=(170, 164, 158, 255), outline=(96, 90, 86, 255))
+            d.rectangle((px_ - 9, py_ - hgt - 3, px_ + 8, py_ - hgt), fill=top + (255,), outline=(96, 90, 86, 255))
+            d.line((px_ - 6, py_ - hgt + 3, px_ + 5, py_ - hgt + 3), fill=(140, 134, 128, 255))
     for x0, y0, x1, y1, _n in rect_named(doc, "board", TS):                             # the notice board
         d.rectangle((x0 + 6, y1 - 14, x0 + 9, y1 + 6), fill=(110, 76, 44, 255))
         d.rectangle((x1 - 10, y1 - 14, x1 - 7, y1 + 6), fill=(110, 76, 44, 255))
@@ -738,7 +807,7 @@ def coli_ground(lo, hi, doc, W, H, TS):
 
 ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "signup", "replays", "youtube", "mirror", "jukebox", "town"), 15),     # the Ranked Room
          ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit", "stage"), 15),                              # the Tournament Room
-         ("hall_town.tmj", "hall_town", ("house", "coliseo", "board"), 0),                              # (2026-12-15) Smash Town
+         ("hall_town.tmj", "hall_town", ("house", "coliseo", "board", "fountain", "wanted", "soon1", "soon2"), 0),                              # (2026-12-15) Smash Town
          ("hall_colis.tmj", "hall_colis", ("colidesk", "ring", "town", "bar"), 0))                      # (2026-12-15) the Coliseo; (2026-12-21) now EL PALENQUE, its bar
 
 
@@ -957,6 +1026,71 @@ HATS = (("acc", 20, 1, "Accessory_19_Party_Cone_01.png", "santa"), ("acc", 20, 2
         ("acc", 21, 1, "Accessory_19_Party_Cone_01.png", "elf"))
 
 
+def tint_paint(sh, mode):
+    """(2026-12-22) a piece only the town's shop gives: a pack piece's sheet in one colour, its shades and outline kept:
+    "gold", "neon" (aqua), "club" (the club's purple), "black", "white" """
+    import colorsys
+    hue, sat, gain, floor_ = {"gold": (0.125, 0.78, 1.25, 0.25), "neon": (0.47, 0.85, 1.35, 0.30), "club": (0.77, 0.66, 1.15, 0.22),
+                              "black": (0.70, 0.12, 0.42, 0.06), "white": (0.60, 0.05, 1.5, 0.55)}[mode]
+    sh = sh.copy()
+    px = sh.load()
+    for y in range(sh.size[1]):
+        for x in range(sh.size[0]):
+            p = px[x, y]
+            if not p[3]:
+                continue
+            h, s_, v = colorsys.rgb_to_hsv(p[0] / 255, p[1] / 255, p[2] / 255)
+            if v < 0.36 and s_ < 0.45:                     # (the outline)
+                continue
+            r, g, b = colorsys.hsv_to_rgb(hue, sat * (0.75 if v > 0.85 else 1.0), min(1.0, floor_ + v * gain * (1 - floor_)))
+            px[x, y] = (int(r * 255), int(g * 255), int(b * 255), p[3])
+    return sh
+
+
+# (2026-12-22) the pieces the town's shop sells, AFTER the hats (a saved character keeps its pieces: they only add):
+# kind, a new style number, the pack's file, its paint, SotoCoins, its name. tools/net/town_wear.json lists them for the lobby.
+WEAR = (("outfit", 34, "Outfits", "Outfit_01_01.png", "gold", 1200, "Traje dorado"),
+        ("outfit", 35, "Outfits", "Outfit_06_01.png", "neon", 900, "Traje neon"),
+        ("outfit", 36, "Outfits", "Outfit_10_01.png", "club", 700, "Traje morado del club"),
+        ("outfit", 37, "Outfits", "Outfit_18_01.png", "black", 600, "Traje negro"),
+        ("outfit", 38, "Outfits", "Outfit_25_01.png", "white", 600, "Traje blanco"),
+        ("hair", 30, "Hairstyles", "Hairstyle_01_01.png", "neon", 500, "Pelo neon"),
+        ("hair", 31, "Hairstyles", "Hairstyle_08_01.png", "gold", 800, "Pelo dorado"),
+        ("hair", 32, "Hairstyles", "Hairstyle_15_01.png", "club", 500, "Pelo morado"),
+        ("acc", 22, "Accessories", "Accessory_04_Snapback_01.png", "gold", 1000, "Gorra dorada"),
+        ("acc", 23, "Accessories", "Accessory_11_Beanie_01.png", "neon", 400, "Gorro neon"),
+        ("acc", 24, "Accessories", "Accessory_15_Glasses_01.png", "gold", 300, "Lentes dorados"),
+        ("acc", 25, "Accessories", "Accessory_08_Detective_Hat_01.png", "black", 500, "Sombrero negro"),
+        ("acc", 26, "Accessories", "Accessory_03_Backpack_01.png", "club", 1500, "Mochila del club"))
+
+# (2026-12-22) the pets (tools/net/town.py PETS: the same numbers): hall_pets.rgba, a row each of 12 cells of 32 x 32: 3
+# frames looking right, up, left, down (the walkers' order). The pack's cat lies down and looks right only; the rest are
+# fc/Characters' creatures (16 x 32: down, left, right, up).
+PETS = ((1, "cat", None), (2, "cat", "black"), (3, "Fungus - red.png", None), (4, "Fungus - violet.png", None), (5, "Sewers monster.png", None),
+        (6, "Fungus - Ghost.png", None), (7, "Fungus - King.png", None))
+
+
+def pets(art_root, out):
+    atlas = Image.new("RGBA", (12 * 32, len(PETS) * 32), (0, 0, 0, 0))
+    for row, (_pid, src, paint) in enumerate(PETS):
+        if src == "cat":
+            sh = Image.open(os.path.join(art_root, "mi/3_Animated_objects/16x16/spritesheets/animated_cat.png")).convert("RGBA")
+            if paint:
+                sh = tint_paint(sh, paint)
+            for f in range(3):
+                fr = sh.crop((f * 48, 0, f * 48 + 32, 16))
+                for d, flip in enumerate((0, 0, 1, 1)):
+                    atlas.alpha_composite(fr.transpose(Image.FLIP_LEFT_RIGHT) if flip else fr, ((d * 3 + f) * 32, row * 32 + 16))
+        else:
+            sh = Image.open(os.path.join(art_root, "fc/Characters", src)).convert("RGBA")
+            for d, srow in enumerate((2, 3, 1, 0)):        # right, up, left, down
+                for f in range(3):
+                    atlas.alpha_composite(sh.crop((f * 16, srow * 32, f * 16 + 16, srow * 32 + 32)), ((d * 3 + f) * 32 + 8, row * 32))
+    rle_file(os.path.join(out, "hall_pets.rgba"), atlas)
+    print("pets: %d, %d bytes" % (len(PETS), os.path.getsize(os.path.join(out, "hall_pets.rgba"))))
+    return atlas
+
+
 def parts(art_root, out):
     import re
     root = os.path.join(art_root, CG)
@@ -972,12 +1106,22 @@ def parts(art_root, out):
         found += [(kind, st, co, path) for st, co, path in rows]
     # (2026-12-16) the Christmas hats after the pack's accessories (a saved character keeps its pieces: they only add)
     found += [(kind, st, co, (os.path.join(root, "Accessories", "16x16", fn), paint)) for kind, st, co, fn, paint in HATS]
+    wear = {"outfit": [], "hair": [], "acc": []}       # (2026-12-22) the town's shop: after everything, each with its number within its kind
+    for kind, st, folder, fn, paint, price, name in WEAR:
+        wear[kind].append({"i": sum(1 for f in found if f[0] == kind), "price": price, "name": name})
+        found.append((kind, st, 1, (os.path.join(root, folder, "16x16", fn), "tint:" + paint)))
+    with open(os.path.join(HERE, "../net/town_wear.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(wear, f, indent=1)
+        f.write("\n")
+    pets(art_root, out)
     n = len(found)
     atlas = Image.new("RGBA", (PART_ROW * PART_W, ((n + PART_ROW - 1) // PART_ROW) * PART_H), (0, 0, 0, 0))
     emo = Image.new("RGBA", atlas.size, (0, 0, 0, 0))
     lines = ["parts %d %d %d %d" % (n, PART_W, PART_H, PART_ROW)]
     for i, (kind, st, co, path) in enumerate(found):
-        if isinstance(path, tuple):
+        if isinstance(path, tuple) and path[1].startswith("tint:"):
+            sh = tint_paint(Image.open(path[0]).convert("RGBA"), path[1][5:])
+        elif isinstance(path, tuple):
             sh = hat_paint(Image.open(path[0]).convert("RGBA"), path[1])
         else:
             sh = Image.open(path).convert("RGBA")
@@ -1211,9 +1355,12 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS
     for kind, name, x, y, p in spots:                 # (2026-12-14) the doors: to room, its rectangle (px), the way in
         if kind == "door":
             lines.append("door %d %d %d %d %d %d" % (int(p.get("to", 0)), round(x), round(y), round(x + int(p.get("w", 1)) * TS), round(y + int(p.get("h", 1)) * TS), int(p.get("dir", 3))))
-    for kind in ("stage", "bigscreen", "ring"):       # (2026-12-15) the stage, its giant screen, the Coliseo's ring: px rectangles, which older games skip
+    for kind in ("stage", "bigscreen", "ring", "court"):      # (2026-12-15) the stage, its giant screen, the Coliseo's ring; (2026-12-22) the town's court: px rectangles, which older games skip
         for r in rects(doc, kind, TS):
             lines.append("%s %d %d %d %d" % ((kind,) + r))
+    for kind, name, x, y, p in spots:                 # (2026-12-22) the statues' pedestals: which (1..3 the week's, 4 the champion), its feet (px)
+        if kind == "statue":
+            lines.append("statue %d %d %d" % (int(name or 0), round(x), round(y) - {4: 14, 1: 12, 2: 10, 3: 8}.get(int(name or 0), 8)))
     lines += extra
     with open(os.path.join(a.out, prefix + ".map"), "w", encoding="ascii", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
