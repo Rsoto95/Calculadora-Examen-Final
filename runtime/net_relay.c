@@ -3105,6 +3105,16 @@ static void coli_state_rx(const uint8_t *p, int n) {   /* (client thread) the te
             if (bar) { *bar = 0; coli_name(c.rs_name[0], sizeof c.rs_name[0], line + used); coli_name(c.rs_name[1], sizeof c.rs_name[1], bar + 1); }
         }
         else if (sscanf(line, "ms %d %n", &a[0], &used) >= 1 && used > 0) { c.msg_n = a[0]; coli_name(c.msg, sizeof c.msg, line + used); }
+        else if (!strncmp(line, "dp ", 3)) { const char *q = line + 3; for (int k = 0; k < NET_COLI_DRINKS && *q; k++) { c.drink_price[k] = atoi(q); while (*q && *q != ' ') q++; while (*q == ' ') q++; } }      /* (2026-12-21) the bar */
+        else if (sscanf(line, "dm %d %d", &a[0], &a[1]) == 2) { c.my_drink = a[0]; c.my_drink_left = a[1]; }
+        else if (!strncmp(line, "dr ", 3)) {
+            const char *q = line + 3;
+            while (*q && c.ndrink < NET_COLI_DRINKERS) {
+                unsigned dip = 0; int dk = 0;
+                if (sscanf(q, "%x:%d", &dip, &dk) == 2 && dk > 0) { c.drink[c.ndrink].ip = dip; c.drink[c.ndrink].kind = dk; c.ndrink++; }
+                while (*q && *q != ' ') q++; while (*q == ' ') q++;
+            }
+        }
         line = nl ? nl + 1 : NULL;
     }
     AcquireSRWLockExclusive(&g_coli_lock);
@@ -3126,12 +3136,12 @@ static void coli_tick(void) {                           /* (client thread, about
     if (c.state < NET_COLI_COUNTDOWN || c.role != 0) return;      /* (over already; the fighters know) */
     char t[320];
     if (kind == 1 && c.state == NET_COLI_COUNTDOWN)
-        snprintf(t, sizeof t, "%s vs %s: a %d games, %d SotoCoins cada uno.\nEmpieza en %d:%02d. Ve a verla: Ranked Room > puerta de abajo > Smash Town > COLISEO\n(en el mapa de la sala: Y te lleva caminando).",
+        snprintf(t, sizeof t, "%s vs %s: a %d games, %d SotoCoins cada uno.\nEmpieza en %d:%02d. Ve a verla: Ranked Room > puerta de abajo > Smash Town > EL PALENQUE\n(en el mapa de la sala: Y te lleva caminando).",
                  c.name[0], c.name[1], c.ft, c.coins, c.left / 60, c.left % 60);
     else
-        snprintf(t, sizeof t, "%s vs %s: a %d games. El set ya empezo (%d-%d).\nVe a verla: Ranked Room > puerta de abajo > Smash Town > COLISEO\n(en el mapa de la sala: Y te lleva caminando).",
+        snprintf(t, sizeof t, "%s vs %s: a %d games. El set ya empezo (%d-%d).\nVe a verla: Ranked Room > puerta de abajo > Smash Town > EL PALENQUE\n(en el mapa de la sala: Y te lleva caminando).",
                  c.name[0], c.name[1], c.ft, c.score[0], c.score[1]);
-    menu_popup("MONEYMATCH EN EL COLISEO", t);
+    menu_popup("PELEA EN EL PALENQUE", t);
     say("coliseo: announced: %s vs %s, first to %d (%s)", c.name[0], c.name[1], c.ft, kind == 1 && c.state == NET_COLI_COUNTDOWN ? "the countdown" : "the set is on");
 }
 static void walk_rx(const uint8_t *p, int n) {          /* (client thread) a HALL_WALK body */
@@ -3744,8 +3754,8 @@ static void tourney_state(const uint8_t *p, int n) {    /* (client thread) a TOU
     }
     if (old.known && old.set >= 0 && !strncmp(old.own_name, "Coliseo:", 8) && (now.set < 0 || now.own_id != old.own_id)) {      /* (2026-12-15) the Coliseo's set over */
         say("tournament: the Coliseo's set against %s is over (%d - %d at the lobby's last word)", old.opp, old.mine, old.theirs);
-        snprintf(m, sizeof m, "Tu moneymatch del Coliseo contra %s termino.\nEntra a la Ranked Room para ver el resultado y tus SotoCoins.", old.opp);
-        menu_popup("COLISEO", m);
+        snprintf(m, sizeof m, "Tu pelea del Palenque contra %s termino.\nEntra a la Ranked Room para ver el resultado y tus SotoCoins.", old.opp);
+        menu_popup("EL PALENQUE", m);
     }
     if (old.known && old.set >= 0 && !strncmp(old.own_name, "Moneymatch:", 11) && (now.set < 0 || now.own_id != old.own_id)) {      /* (2026-12-13) a moneymatch over: no tournament words */
         say("tournament: the moneymatch against %s is over (%d - %d at the lobby's last word)", old.opp, old.mine, old.theirs);

@@ -320,45 +320,8 @@ def town_art(lo, hi, doc, W, H, TS):
             hd.line((cx, cy - 12, cx + k, cy - 2), fill=(200, 235, 255, 200))
     for x0, y0, x1, y1, name in rect_named(doc, "building", TS):
         bw, bh = x1 - x0, y1 - y0
-        if name == "coliseo":                  # (owner: "estilo coliseo romano") the amphitheatre from the front and a little above
-            import math
-            wall, dark, light, hole = (226, 208, 170, 255), (150, 124, 88, 255), (244, 232, 204, 255), (64, 46, 38, 255)
-            cx, rx, ry = (x0 + x1) // 2, bw // 2 - 3, 56
-            ey = y0 + ry + 6                                                            # the oval's middle
-            hf = y1 - 1 - (ey + ry)                                                     # the front's height under the oval
-            arc = [(cx + rx * math.sin(math.radians(a)), ey + ry * math.cos(math.radians(a))) for a in range(-90, 91, 3)]
-            d.ellipse((cx - rx + 4, y1 - 14, cx + rx - 4, y1 + 6), fill=(60, 110, 66, 150))                       # its shadow on the ground
-            d.polygon(arc + [(x, y + hf) for x, y in reversed(arc)], fill=wall, outline=dark)                     # the curved front
-            d.ellipse((cx - rx, ey - ry, cx + rx, ey + ry), fill=(236, 228, 208, 255), outline=dark)              # the top: the awning's ring
-            for a in range(0, 360, 10):                                                 # (its ropes)
-                ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
-                d.line((cx + rx * ca, ey + ry * sa, cx + rx * 0.8 * ca, ey + ry * 0.76 * sa), fill=(196, 184, 160, 255))
-            ix, iy = rx * 0.8, ry * 0.76
-            tiers(d, cx, ey + 2, (ix * 0.5, iy * 0.46), (ix, iy), 5, [(196, 178, 142, 255), (214, 196, 158, 255)], dark)      # the tiers inside
-            crowd(lo, cx, ey + 2, [(ix * (0.56 + 0.1 * t), iy * (0.53 + 0.1 * t)) for t in range(5)], 77, step=4.0)
-            d.ellipse((cx - ix * 0.5, ey + 2 - iy * 0.46, cx + ix * 0.5, ey + 2 + iy * 0.46), fill=(150, 70, 50, 255), outline=dark)      # the arena's wall
-            d.ellipse((cx - ix * 0.46, ey + 5 - iy * 0.4, cx + ix * 0.46, ey + 2 + iy * 0.42), fill=(226, 200, 144, 255))                # its sand
-            # the nearer wall hides the near tiers: the front again from the oval's lower edge, a little inside
-            for row in range(3):                                                        # three storeys of arches, following the curve
-                oy = 4 + row * (hf - 6) / 3.0
-                d.line([(x, y + oy - 3) for x, y in arc], fill=light, width=2)           # its cornice
-                d.line([(x, y + oy - 1) for x, y in arc], fill=dark)
-                for a in range(-80, 81, 8):
-                    t = math.radians(a)
-                    ax, ay = cx + rx * math.sin(t), ey + ry * math.cos(t) + oy
-                    hw = max(1.5, 4.6 * math.cos(t))
-                    if row == 2 and abs(a) < 8:
-                        continue                                                        # (the great door is there)
-                    arch(d, int(ax - hw), int(ay + 1), int(ax + hw), int(ay + (hf - 6) / 3.0 - 4), hole, dark)
-                    if row < 2 and a % 32 == 0 and hw > 3:                              # red cloths hang in some
-                        d.rectangle((int(ax - hw) + 1, int(ay + 5), int(ax + hw) - 1, int(ay + 11)), fill=(180, 44, 44, 255))
-            d.line([(x, y + hf - 1) for x, y in arc], fill=dark, width=2)                 # its foot
-            arch(d, cx - 13, y1 - 30, cx + 13, y1 - 1, (30, 20, 18, 255), dark)           # the great door
-            d.rectangle((cx - 16, y1 - 34, cx + 16, y1 - 31), fill=light, outline=dark)
-            for bx in (cx - 30, cx + 20):                                               # banners beside it
-                d.rectangle((bx, y1 - 30, bx + 9, y1 - 10), fill=(190, 40, 50, 255), outline=(110, 20, 30, 255))
-                d.polygon(((bx, y1 - 10), (bx + 5, y1 - 5), (bx + 9, y1 - 10)), fill=(190, 40, 50, 255))
-                d.ellipse((bx + 2, y1 - 26, bx + 7, y1 - 21), fill=(255, 200, 70, 255))
+        if name == "coliseo":                  # (2026-12-21, owner: "un palenque, un estanco de mala muerte") the shed's front
+            palenque_front(lo, hi, x0, y0, x1, y1, TS)
         elif name == "house":
             wall, dark = (70, 52, 120, 255), (36, 26, 66, 255)
             d.rectangle((x0, y0 + 2 * TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
@@ -418,83 +381,365 @@ def town_art(lo, hi, doc, W, H, TS):
             d.rectangle((xx, y + 4, xx + 3, y + 15), fill=(150, 110, 70, 255), outline=(90, 62, 36, 255))
 
 
+def paint_text(im, x, y, text, fill, scale=1, centre=False):
+    """small painted letters (Pillow's own bitmap font, no file), scale times bigger, their top left (or top middle) at x, y"""
+    from PIL import ImageFont
+    font = ImageFont.load_default()
+    box = ImageDraw.Draw(im).textbbox((0, 0), text, font=font)
+    t = Image.new("RGBA", (box[2] + 2, box[3] + 2), (0, 0, 0, 0))
+    ImageDraw.Draw(t).text((0, 0), text, font=font, fill=fill)
+    t = t.crop(t.getbbox() or (0, 0, 1, 1))
+    if scale != 1:
+        t = t.resize((t.width * scale, t.height * scale), Image.NEAREST)
+    im.alpha_composite(t, (int(x - (t.width // 2 if centre else 0)), int(y)))
+    return t.width, t.height
+
+
+def blocks(im, box, seed):
+    """an unpainted cinder block wall with stains"""
+    paving(im, box, (150, 148, 142, 255), (118, 116, 112, 255), step=16, shift=8)
+    speckle(im, box, [(136, 134, 128, 255), (160, 158, 150, 255), (126, 120, 110, 255)], (box[2] - box[0]) * (box[3] - box[1]) // 40, seed)
+
+
+def lamina(im, box, seed):
+    """corrugated tin sheets, rusty, with patches"""
+    import random
+    rnd = random.Random(seed)
+    d = ImageDraw.Draw(im)
+    x0, y0, x1, y1 = box
+    d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(150, 154, 158, 255))
+    for x in range(x0, x1, 3):
+        d.line((x, y0, x, y1 - 1), fill=(122, 126, 132, 255))
+    for x in range(x0, x1, 28):                                                          # each sheet's edge
+        d.line((x, y0, x, y1 - 1), fill=(86, 88, 94, 255))
+    for _ in range((x1 - x0) // 14):                                                     # rust
+        rx, ry, rw, rh = rnd.randrange(x0, x1 - 6), rnd.randrange(y0, max(y0 + 1, y1 - 5)), rnd.randint(4, 16), rnd.randint(3, 9)
+        d.rectangle((rx, ry, min(x1 - 1, rx + rw), min(y1 - 1, ry + rh)), fill=rnd.choice([(150, 84, 44, 255), (128, 66, 36, 255), (170, 104, 56, 255)]))
+        for x in range(rx, min(x1 - 1, rx + rw), 3):
+            d.line((x, ry, x, min(y1 - 1, ry + rh)), fill=(104, 54, 30, 255))
+
+
+def crates(d, x, y, n, seed):
+    """n beer crates stacked from the ground at (x, y: their foot) upwards"""
+    cols = [((222, 178, 44, 255), (150, 110, 20, 255)), ((196, 52, 44, 255), (120, 26, 24, 255)), ((60, 120, 70, 255), (30, 70, 40, 255))]
+    for k in range(n):
+        c, e = cols[(seed + k) % 3]
+        yy = y - 10 * (k + 1)
+        d.rectangle((x, yy, x + 15, yy + 9), fill=c, outline=e)
+        d.line((x + 5, yy, x + 5, yy + 9), fill=e); d.line((x + 10, yy, x + 10, yy + 9), fill=e)
+        d.line((x, yy + 4, x + 15, yy + 4), fill=e)
+
+
+def drum(d, x, y):
+    """an oil drum, its foot at (x, y)"""
+    d.rectangle((x, y - 20, x + 13, y), fill=(44, 92, 150, 255), outline=(22, 48, 86, 255))
+    d.ellipse((x, y - 24, x + 13, y - 16), fill=(60, 112, 172, 255), outline=(22, 48, 86, 255))
+    for yy in (y - 13, y - 6):
+        d.line((x, yy, x + 13, yy), fill=(22, 48, 86, 255))
+    d.rectangle((x + 3, y - 4, x + 8, y - 1), fill=(150, 84, 44, 255))
+
+
+def bulbs(im, x0, y0, x1, sag, seed, flags=False):
+    """a string of bare bulbs between two points at the same height, sagging; flags: papel picado instead"""
+    import random
+    rnd = random.Random(seed)
+    d = ImageDraw.Draw(im)
+    n = max(2, (x1 - x0) // (9 if flags else 14))
+    pts = []
+    for k in range(n + 1):
+        f = k / float(n)
+        pts.append((x0 + (x1 - x0) * f, y0 + sag * 4 * f * (1 - f)))
+    d.line(pts, fill=(40, 34, 30, 255))
+    paper = [(232, 60, 90), (250, 190, 40), (60, 170, 210), (120, 200, 90), (240, 120, 40), (190, 90, 200)]
+    for k, (x, y) in enumerate(pts[1:-1]):
+        if flags:
+            c = paper[(k + seed) % len(paper)] + (235,)
+            d.rectangle((x - 3, y + 1, x + 3, y + 6), fill=c)
+            d.point((x - 1, y + 3), fill=(0, 0, 0, 0)); d.point((x + 1, y + 4), fill=(0, 0, 0, 0))
+        else:
+            c = rnd.choice([(255, 232, 150), (255, 240, 190), (255, 120, 90), (130, 230, 140)])
+            d.ellipse((x - 4, y - 1, x + 4, y + 7), fill=c + (70,))
+            d.rectangle((x - 1, y + 1, x + 1, y + 4), fill=c + (255,))
+
+
+def rooster(d, x, y, k=1):
+    """a painted fighting cock, about 22 x 20 px times k, its top left at (x, y)"""
+    P = lambda *q: [(x + a * k, y + b * k) for a, b in zip(q[0::2], q[1::2])]
+    d.polygon(P(0, 4, 3, 0, 6, 3, 8, 1, 9, 6, 7, 12, 2, 11), fill=(30, 40, 60, 255))                    # the tail
+    d.polygon(P(4, 2, 7, 0, 8, 5), fill=(40, 110, 90, 255))
+    d.ellipse((x + 6 * k, y + 7 * k, x + 17 * k, y + 15 * k), fill=(176, 60, 30, 255), outline=(90, 26, 14, 255))      # the body
+    d.polygon(P(14, 9, 17, 2, 20, 3, 18, 11), fill=(226, 150, 40, 255), outline=(120, 70, 14, 255))     # the neck
+    d.ellipse((x + 16 * k, y + 1 * k, x + 21 * k, y + 6 * k), fill=(226, 150, 40, 255), outline=(120, 70, 14, 255))
+    d.polygon(P(17, 1, 18, -2, 19, 0, 20, -2, 21, 1), fill=(210, 30, 36, 255))                           # the comb
+    d.polygon(P(21, 3, 24, 4, 21, 5), fill=(240, 200, 60, 255))                                          # the beak
+    d.rectangle((x + 19 * k, y + 5 * k, x + 20 * k, y + 7 * k), fill=(210, 30, 36, 255))
+    for lx in (9, 13):                                                                                   # the legs, the spurs
+        d.line(P(lx, 15, lx, 19), fill=(240, 200, 60, 255), width=max(1, k))
+        d.line(P(lx - 1, 19, lx + 2, 19), fill=(240, 200, 60, 255), width=max(1, k))
+
+
+def people(im, box, seed, step=7, along="y"):
+    """the public on a straight bench: a head and a body every few px inside box (the same every time)"""
+    import random
+    rnd = random.Random(seed)
+    d = ImageDraw.Draw(im)
+    cloth = [(200, 60, 60), (60, 90, 190), (230, 200, 80), (240, 240, 235), (120, 170, 90), (150, 90, 170), (220, 130, 60), (90, 170, 200)]
+    skin = [(240, 200, 160), (210, 160, 120), (160, 110, 80), (250, 220, 190)]
+    x0, y0, x1, y1 = box
+    for q in range((y0 if along == "y" else x0) + 3, (y1 if along == "y" else x1) - 3, step):
+        if rnd.random() < 0.18:
+            continue
+        x, y = ((x0 + x1) // 2 + rnd.randint(-1, 1), q) if along == "y" else (q, (y0 + y1) // 2 + rnd.randint(-1, 1))
+        d.rectangle((x - 2, y, x + 2, y + 4), fill=rnd.choice(cloth) + (255,))
+        d.rectangle((x - 1, y - 3, x + 1, y - 1), fill=rnd.choice(skin) + (255,))
+        if rnd.random() < 0.3:                                                           # a hat
+            d.rectangle((x - 2, y - 4, x + 2, y - 4), fill=(226, 206, 150, 255))
+
+
+def palenque_front(lo, hi, x0, y0, x1, y1, TS):
+    """(2026-12-21, owner: "un palenque, un estanco de mala muerte que vendan bebidas") EL PALENQUE from the street: a
+    shed of unpainted block under rusty tin sheets (a tyre and stones keep them down), a hand-painted sign with a
+    fighting cock, cantina doors, barred windows, a string of bulbs, beer crates, a drum, a puddle."""
+    d = ImageDraw.Draw(lo)
+    cx = (x0 + x1) // 2
+    roof = y0 + 60
+    d.ellipse((x0 + 6, y1 - 10, x1 - 6, y1 + 8), fill=(56, 104, 62, 150))                # its shadow on the grass
+    blocks(lo, (x0 + 4, roof, x1 - 4, y1), 21)
+    d.rectangle((x0 + 4, roof, x1 - 5, y1 - 1), outline=(70, 68, 66, 255))
+    band = Image.new("RGBA", lo.size, (0, 0, 0, 0))                                      # the lower wall once painted: peeling
+    ImageDraw.Draw(band).rectangle((x0 + 5, y1 - 46, x1 - 6, y1 - 2), fill=(40, 128, 132, 210))
+    speckle(band, (x0 + 5, y1 - 46, x1 - 6, y1 - 2), [(0, 0, 0, 0)], 260, 4, size=(2, 7))
+    lo.alpha_composite(band)
+    for sx in (x0 + 30, x1 - 80):                                                        # damp stains under the roof
+        d.polygon(((sx, roof + 1), (sx + 40, roof + 1), (sx + 30, roof + 22), (sx + 8, roof + 30)), fill=(118, 116, 110, 255))
+    lamina(lo, (x0 - 2, y0 + 8, x1 + 2, roof + 6), 9)                                    # the tin roof, leaning
+    d.rectangle((x0 - 2, y0 + 8, x1 + 1, roof + 5), outline=(60, 62, 68, 255))
+    d.rectangle((x0 - 2, roof + 6, x1 + 1, roof + 9), fill=(54, 40, 30, 255))            # its beam's shadow
+    d.ellipse((x0 + 40, y0 + 20, x0 + 66, y0 + 38), fill=(26, 26, 30, 255), outline=(10, 10, 12, 255))       # the tyre
+    d.ellipse((x0 + 47, y0 + 25, x0 + 59, y0 + 33), fill=(120, 124, 130, 255), outline=(10, 10, 12, 255))
+    for sx, sy in ((x0 + 120, y0 + 30), (x1 - 60, y0 + 22), (x1 - 130, y0 + 40), (x0 + 200, y0 + 18)):       # stones
+        d.ellipse((sx, sy, sx + 9, sy + 6), fill=(110, 108, 104, 255), outline=(60, 58, 56, 255))
+    d.rectangle((x1 - 40, y0 + 12, x1 - 20, y0 + 30), fill=(170, 60, 40, 255), outline=(90, 26, 14, 255))    # a patch of another colour
+    # the sign: a board hung over the door
+    sw = 150
+    d.rectangle((cx - sw // 2, roof - 18, cx + sw // 2, roof + 16), fill=(238, 196, 60, 255), outline=(96, 60, 20, 255))
+    d.rectangle((cx - sw // 2 + 2, roof - 16, cx + sw // 2 - 2, roof + 14), outline=(180, 40, 36, 255))
+    paint_text(lo, cx + 12, roof - 13, "EL PALENQUE", (170, 26, 30, 255), scale=2, centre=True)
+    rooster(d, cx - sw // 2 + 6, roof - 10, 1)
+    paint_text(lo, cx + 12, roof + 21, "CERVEZA BIEN FRIA", (236, 236, 226, 255), centre=True)
+    # the door: a dark opening, two half doors
+    d.rectangle((cx - 17, y1 - 40, cx + 17, y1 - 1), fill=(22, 16, 14, 255), outline=(60, 40, 26, 255))
+    for sx in (cx - 16, cx + 1):
+        d.rectangle((sx, y1 - 30, sx + 15, y1 - 8), fill=(134, 86, 46, 255), outline=(70, 42, 20, 255))
+        for yy in range(y1 - 27, y1 - 9, 3):
+            d.line((sx + 2, yy, sx + 13, yy), fill=(96, 58, 28, 255))
+    d.ellipse((cx - 10, y1 - 39, cx + 10, y1 - 31), fill=(255, 220, 120, 60))            # the light inside
+    # windows with bars; one boarded up
+    for i, wx in enumerate((x0 + 28, x0 + 78, x1 - 106, x1 - 56)):
+        d.rectangle((wx, roof + 34, wx + 28, roof + 58), fill=(34, 30, 34, 255) if i != 1 else (88, 60, 36, 255), outline=(70, 68, 66, 255))
+        if i == 1:
+            d.line((wx, roof + 36, wx + 28, roof + 56), fill=(134, 92, 52, 255), width=3); d.line((wx, roof + 56, wx + 28, roof + 36), fill=(134, 92, 52, 255), width=3)
+        else:
+            if i == 2:
+                d.rectangle((wx + 2, roof + 36, wx + 26, roof + 56), fill=(120, 90, 40, 255))          # a light on inside
+            for bx in range(wx + 4, wx + 28, 5):
+                d.line((bx, roof + 34, bx, roof + 58), fill=(20, 20, 22, 255))
+    paint_text(lo, x0 + 20, y1 - 40, "NO FIAMOS", (236, 236, 226, 255))
+    paint_text(lo, x1 - 96, y1 - 40, "HOY PELEA", (238, 196, 60, 255))
+    # at its foot: crates, a drum, a bench, a puddle, bottles
+    crates(d, x0 + 12, y1 + 2, 3, 0); crates(d, x0 + 29, y1 + 2, 2, 1); crates(d, x1 - 30, y1 + 2, 2, 2)
+    drum(d, x1 - 50, y1 + 2)
+    d.rectangle((cx + 40, y1 - 8, cx + 78, y1 - 5), fill=(120, 80, 44, 255), outline=(70, 42, 20, 255))      # a plank bench
+    for bx in (cx + 43, cx + 73):
+        d.rectangle((bx, y1 - 5, bx + 2, y1 + 1), fill=(70, 42, 20, 255))
+    d.ellipse((cx - 70, y1 + 3, cx - 36, y1 + 12), fill=(70, 110, 130, 170), outline=(50, 84, 100, 200))     # the puddle
+    for bx, col in ((cx - 30, (90, 60, 30, 255)), (cx + 84, (40, 110, 60, 255)), (cx + 90, (90, 60, 30, 255))):
+        d.rectangle((bx, y1 - 4, bx + 2, y1 + 1), fill=col); d.point((bx + 1, y1 - 5), fill=col)
+    bulbs(hi, x0 + 2, roof + 8, x1 - 2, 9, 31)                                           # bare bulbs under the roof's edge
+
+
 def coli_ground(lo, hi, doc, W, H, TS):
-    """(2026-12-15, owner: "estilo coliseo romano ... no son sillones si no como graderias") the Coliseo's inside, drawn
-    here: a Roman amphitheatre from above. From the outside in: the awning (velarium) and its ropes, the public's tiers
-    (full), the tiers the players walk on with their stairways, the arena's red wall, the sand."""
-    import math
+    """(2026-12-21, owner: "un palenque, un estanco de mala muerte que vendan bebidas y ahi se apueste") EL PALENQUE's
+    inside, drawn here: a dirt floor, block walls, the round pit behind its red and white planks, wooden bleachers full
+    of public on both sides, the bar and its shelves of bottles along the back wall, the betting table under a chalkboard,
+    plastic tables with buckets of beer, crates, strings of bulbs and of papel picado overhead."""
     w, h = W * TS, H * TS
     d = ImageDraw.Draw(lo)
-    ring = rect_named(doc, "ring", TS)[0]; st = rect_named(doc, "stands", TS)[0]; cr = rect_named(doc, "crowd", TS)[0]
+    hd = ImageDraw.Draw(hi)
+    ring = rect_named(doc, "ring", TS)[0]
     cx, cy = (ring[0] + ring[2]) / 2.0, (ring[1] + ring[3]) / 2.0
-    r_ar = ((ring[2] - ring[0]) / 2.0, (ring[3] - ring[1]) / 2.0)
-    r_st = ((st[2] - st[0]) / 2.0, (st[3] - st[1]) / 2.0)
-    r_cr = ((cr[2] - cr[0]) / 2.0, (cr[3] - cr[1]) / 2.0)
-    stone, stone2, edge = (222, 206, 170, 255), (206, 188, 150, 255), (150, 126, 92, 255)
-    d.rectangle((0, 0, w, h), fill=(236, 228, 208, 255))                                   # the awning, to the edges
-    for a in range(0, 360, 6):                                                           # its ropes and seams
-        ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
-        d.line((cx + r_cr[0] * ca, cy + r_cr[1] * sa, cx + 2.2 * r_cr[0] * ca, cy + 2.2 * r_cr[1] * sa), fill=(200, 188, 164, 255))
-    d.ellipse((cx - r_cr[0] - 5, cy - r_cr[1] - 5, cx + r_cr[0] + 5, cy + r_cr[1] + 5), fill=(170, 146, 110, 255), outline=(110, 90, 64, 255))      # the top wall
-    tiers(d, cx, cy, r_st, r_cr, 4, [(176, 158, 124, 255), (190, 172, 136, 255)], (120, 100, 74, 255))      # the public's tiers
+    wood, wood2, wdark = (134, 92, 52, 255), (116, 78, 44, 255), (70, 44, 24, 255)
+    # the floor: packed dirt, worn boards in front of the bar, stains, bottle caps
+    d.rectangle((0, 0, w, h), fill=(146, 112, 80, 255))
+    speckle(lo, (0, 0, w, h), [(132, 100, 70, 255), (158, 124, 90, 255), (124, 94, 66, 255)], 5200, 3, size=(1, 4))
+    for by in range(6 * TS, 8 * TS, 8):                                                  # the boards
+        d.rectangle((2 * TS, by, 19 * TS, by + 7), fill=wood if (by // 8) % 2 else wood2, outline=wdark)
+        for bx in range(2 * TS + (by * 5) % 40, 19 * TS, 46):
+            d.line((bx, by, bx, by + 7), fill=wdark)
+    stain = Image.new("RGBA", lo.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(stain)
+    for sx, sy, rw, rh in ((90, 330, 30, 12), (520, 120, 26, 10), (430, 400, 36, 12), (250, 110, 22, 9), (580, 380, 20, 8), (150, 150, 18, 8)):
+        sd.ellipse((sx, sy, sx + rw, sy + rh), fill=(70, 50, 36, 90))
+    sd.ellipse((330, 420, 372, 434), fill=(60, 100, 120, 120))                           # a puddle of who knows what
+    lo.alpha_composite(stain)
+    speckle(lo, (TS, 6 * TS, w - TS, h - TS), [(210, 210, 214, 255), (236, 200, 80, 255), (190, 50, 50, 255)], 130, 17, size=(0, 0))      # caps
+    # the walls
+    blocks(lo, (0, 0, w, 3 * TS), 5)
+    d.rectangle((0, 3 * TS - 3, w, 3 * TS - 1), fill=(84, 82, 80, 255))
+    band = Image.new("RGBA", lo.size, (0, 0, 0, 0))
+    ImageDraw.Draw(band).rectangle((0, 26, w, 3 * TS - 4), fill=(150, 44, 40, 215))        # painted once: peeling red
+    speckle(band, (0, 26, w, 3 * TS - 4), [(0, 0, 0, 0)], 420, 8, size=(2, 8))
+    lo.alpha_composite(band)
+    for x0_ in (0, w - TS):                                                              # the side walls, the front wall
+        blocks(lo, (x0_, 3 * TS, x0_ + TS, h), 6 + x0_)
+    blocks(lo, (0, h - TS, w, h), 7)
     door = None
     for l in doc["layers"]:
         if l["type"] == "objectgroup":
             for o in l["objects"]:
                 if (o.get("type") or o.get("class")) == "door":
                     door = int(o["x"])
-    gap = (lambda a: abs(math.degrees(a) - 90) < 7)                                       # (nobody over the passage)
-    crowd(lo, cx, cy, [(r_st[0] + (r_cr[0] - r_st[0]) * f, r_st[1] + (r_cr[1] - r_st[1]) * f) for f in (0.14, 0.38, 0.62, 0.86)], 5, skip=gap)
-    tiers(d, cx, cy, (r_ar[0] + 12, r_ar[1] + 10), r_st, 5, [stone, stone2], edge)        # the tiers the players stand on
-    speckle(lo, (int(cx - r_st[0]), int(cy - r_st[1]), int(cx + r_st[0]), int(cy + r_st[1])), [(216, 200, 164, 255), (200, 182, 146, 255)], 500, 3)
-    for a in (22, 68, 112, 158, 202, 248, 292, 338):                                      # stairways down through the tiers
-        ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
-        nx, ny = -sa * 5, ca * 5
-        p0 = (cx + (r_ar[0] + 13) * ca, cy + (r_ar[1] + 11) * sa); p1 = (cx + (r_st[0] - 2) * ca, cy + (r_st[1] - 2) * sa)
-        d.polygon(((p0[0] - nx, p0[1] - ny), (p0[0] + nx, p0[1] + ny), (p1[0] + nx, p1[1] + ny), (p1[0] - nx, p1[1] - ny)), fill=(236, 222, 190, 255), outline=edge)
-        for k in range(1, 12):
-            f = k / 12.0
-            qx, qy = p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f
-            d.line((qx - nx, qy - ny, qx + nx, qy + ny), fill=edge)
-    if door is not None:                                                                 # the passage from the door, its red carpet
-        d.rectangle((door - 3, cy + r_st[1] - 20, door + 2 * TS + 2, h - TS), fill=(120, 100, 76, 255), outline=(80, 64, 46, 255))
-        d.rectangle((door + 4, ring[3] + 14, door + 2 * TS - 5, h - TS), fill=(150, 36, 44, 255), outline=(250, 200, 80, 255))
-    # the arena: its wall (podium), the sand
-    d.ellipse((ring[0] - 9, ring[1] - 6, ring[2] + 9, ring[3] + 10), fill=(232, 220, 190, 255), outline=edge)
-    d.ellipse((ring[0] - 5, ring[1] - 3, ring[2] + 5, ring[3] + 7), fill=(150, 58, 44, 255), outline=(96, 34, 28, 255))
-    d.ellipse(ring[:4], fill=(226, 200, 144, 255), outline=(150, 120, 80, 255))
+    if door is not None:                                                                 # the way out: light from the street
+        d.rectangle((door - 2, h - 2 * TS, door + 2 * TS + 1, h), fill=(170, 136, 100, 255), outline=wdark)
+        d.rectangle((door + 2, h - TS - 4, door + 2 * TS - 3, h), fill=(214, 196, 150, 255))
+        paint_text(lo, door + TS, h - 2 * TS - 12, "SALIDA", (236, 236, 226, 255), centre=True)
+    # the bar: shelves of bottles on the wall, the fridge, the barman, the counter
+    for x0, y0, x1, y1, _n in rect_named(doc, "bar", TS):
+        for sy in (8, 24):
+            d.rectangle((x0 + 4, sy + 12, x1 - 40, sy + 14), fill=wdark)
+            import random
+            rnd = random.Random(sy)
+            for bx in range(x0 + 7, x1 - 44, 5):
+                col = rnd.choice([(60, 130, 70), (150, 90, 40), (220, 200, 120), (200, 60, 50), (240, 240, 235), (70, 110, 180), (30, 30, 34)])
+                bh = rnd.randint(6, 10)
+                d.rectangle((bx, sy + 12 - bh, bx + 2, sy + 11), fill=col + (255,))
+                d.point((bx + 1, sy + 11 - bh), fill=col + (255,))
+                d.point((bx + 1, sy + 9), fill=(250, 250, 240, 255))
+        d.rectangle((x1 - 36, 4, x1 - 8, 3 * TS - 2), fill=(228, 232, 236, 255), outline=(90, 96, 104, 255))      # the beer fridge
+        d.rectangle((x1 - 34, 8, x1 - 10, 14), fill=(200, 40, 40, 255))
+        d.rectangle((x1 - 33, 17, x1 - 11, 3 * TS - 5), fill=(150, 200, 220, 255), outline=(90, 96, 104, 255))
+        for fy in (22, 30, 38):
+            for fx in range(x1 - 31, x1 - 13, 4):
+                d.rectangle((fx, fy, fx + 1, fy + 5), fill=(150, 90, 40, 255) if (fx + fy) % 3 else (60, 130, 70, 255))
+        paint_text(lo, (x0 + x1) // 2 - 20, 0, "BAR", (238, 196, 60, 255), centre=True)
+        d.rectangle((x0, y0, x1 - 1, y0 + TS - 1), fill=(98, 76, 58, 255))                # the barman's lane
+        bx = (x0 + x1) // 2 + 30                                                         # the barman: an apron, a moustache
+        d.rectangle((bx - 4, y0 - 2, bx + 4, y0 + 12), fill=(236, 236, 226, 255), outline=(90, 90, 90, 255))
+        d.rectangle((bx - 3, y0 - 10, bx + 3, y0 - 3), fill=(210, 160, 120, 255), outline=(110, 70, 50, 255))
+        d.rectangle((bx - 4, y0 - 12, bx + 4, y0 - 10), fill=(40, 30, 26, 255))
+        d.line((bx - 2, y0 - 5, bx + 2, y0 - 5), fill=(40, 30, 26, 255))
+        d.rectangle((x0, y0 + TS, x1 - 1, y1 - 9), fill=(150, 100, 54, 255), outline=wdark)               # the counter's top
+        d.line((x0 + 2, y0 + TS + 2, x1 - 3, y0 + TS + 2), fill=(176, 124, 70, 255))
+        d.rectangle((x0, y1 - 8, x1 - 1, y1 - 1), fill=(104, 66, 36, 255), outline=wdark)                 # its front
+        for px_ in range(x0 + 12, x1 - 4, 24):
+            d.line((px_, y1 - 8, px_, y1 - 1), fill=wdark)
+        for k, gx in enumerate(range(x0 + 10, x1 - 10, 19)):                             # on it: bottles, glasses, a bucket
+            gy = y0 + TS + 6 + (k * 7) % 9
+            if k % 5 == 2:
+                d.rectangle((gx, gy, gx + 9, gy + 7), fill=(170, 176, 184, 255), outline=(90, 96, 104, 255))
+                for q in range(3):
+                    d.rectangle((gx + 1 + q * 3, gy - 3, gx + 2 + q * 3, gy + 1), fill=(150, 90, 40, 255))
+            elif k % 2:
+                d.rectangle((gx, gy, gx + 3, gy + 5), fill=(240, 200, 90, 255), outline=(250, 250, 240, 255))
+            else:
+                d.rectangle((gx, gy - 3, gx + 2, gy + 5), fill=(60, 130, 70, 255)); d.point((gx + 1, gy - 4), fill=(60, 130, 70, 255))
+        for sx in range(x0 + 14, x1 - 8, 26):                                            # the stools
+            d.ellipse((sx, y1 + 3, sx + 9, y1 + 10), fill=(170, 40, 40, 255), outline=(80, 16, 16, 255))
+            d.point((sx + 4, y1 + 6), fill=(230, 120, 110, 255))
+    # the betting table and its chalkboard
+    for x0, y0, x1, y1, _n in rect_named(doc, "table", TS):
+        d.rectangle((x0 - 4, 4, x1 + 4, 3 * TS - 6), fill=(30, 46, 40, 255), outline=wood)
+        d.rectangle((x0 - 5, 3, x1 + 5, 3 * TS - 5), outline=wdark)
+        paint_text(lo, (x0 + x1) // 2, 6, "APUESTAS", (236, 236, 226, 255), centre=True)
+        for k, ly in enumerate((20, 27, 34)):
+            d.line((x0 + 2, ly, x0 + 30 + k * 6, ly), fill=(214, 214, 204, 255))
+            d.line((x1 - 22, ly, x1 - 6 - k * 4, ly), fill=(238, 196, 60, 255))
+        d.rectangle((x0 + 2, y0 + 8, x1 - 3, y1 + 2), fill=(70, 44, 24, 255))            # its shadow
+        d.rectangle((x0, y0 + 2, x1 - 1, y1 - 5), fill=wood, outline=wdark)
+        d.rectangle((x0 + 4, y0 + 5, x1 - 5, y1 - 8), fill=(40, 110, 70, 255), outline=(24, 70, 44, 255))      # green cloth
+        d.rectangle((x0 + 10, y0 + 8, x0 + 24, y0 + 16), fill=(246, 240, 220, 255), outline=(150, 126, 92, 255))  # the notebook
+        for k in range(5):                                                               # coins in piles
+            d.ellipse((x1 - 40 + k * 6, y0 + 9 + (k % 2) * 4, x1 - 35 + k * 6, y0 + 13 + (k % 2) * 4), fill=(250, 206, 70, 255), outline=(150, 110, 20, 255))
+        d.rectangle((x0 + 30, y0 + 9, x0 + 44, y0 + 15), fill=(120, 170, 110, 255), outline=(60, 100, 60, 255))  # bills
+        for lx in (x0 + 2, x1 - 6):
+            d.rectangle((lx, y1 - 5, lx + 3, y1 + 2), fill=wdark)
+    rooster(d, 20 * TS, 6, 2)                                                            # painted on the back wall
+    paint_text(lo, 24 * TS, 28, "NO FIAMOS", (236, 236, 226, 255))
+    paint_text(lo, 24 * TS, 4, "PROHIBIDO", (238, 196, 60, 255)); paint_text(lo, 24 * TS, 15, "LLORAR", (238, 196, 60, 255))
+    # the bleachers: wooden steps, the public on them
+    for i, (x0, y0, x1, y1, _n) in enumerate(rect_named(doc, "stands", TS)):
+        left = x0 < w // 2
+        d.rectangle((x0 + (3 if not left else 0), y0 + 5, x1 + (0 if not left else 3), y1 + 5), fill=(84, 60, 40, 255))      # its shadow
+        n = (x1 - x0) // TS
+        for c in range(n):
+            sx = x0 + c * TS
+            lvl = (n - 1 - c) if left else c                                             # the step farthest from the pit is the highest
+            shade = tuple(min(255, v + lvl * 9) for v in wood2[:3]) + (255,)
+            d.rectangle((sx, y0, sx + TS - 1, y1 - 1), fill=shade, outline=wdark)
+            for yy in range(y0 + 12, y1, 24):
+                d.line((sx, yy, sx + TS - 1, yy), fill=wdark)
+            people(lo, (sx, y0, sx + TS, y1), 40 + i * 9 + c, step=8)
+        d.rectangle((x0, y0 - 4, x1 - 1, y0), fill=wdark); d.rectangle((x0, y1 - 1, x1 - 1, y1 + 3), fill=wdark)
+    # the pit: its plank fence, the dirt, the chalk circle
+    import math
+    fx0, fy0, fx1, fy1 = ring[0] - 8, ring[1] - 6, ring[2] + 8, ring[3] + 9
+    d.ellipse((fx0 - 2, fy0 + 3, fx1 + 2, fy1 + 6), fill=(96, 70, 48, 255))              # its shadow
+    d.ellipse((fx0, fy0, fx1, fy1), fill=(120, 84, 52, 255), outline=wdark)
+    for a in range(0, 360, 6):
+        d.arc((fx0, fy0, fx1, fy1), a, a + 6, fill=(196, 44, 40, 255) if (a // 6) % 2 else (236, 232, 220, 255), width=7)
+    d.ellipse((fx0, fy0, fx1, fy1), outline=wdark)
+    d.ellipse((ring[0] - 1, ring[1] - 1, ring[2] + 1, ring[3] + 1), fill=(184, 146, 100, 255), outline=wdark)
     sand = Image.new("RGBA", lo.size, (0, 0, 0, 0))
-    speckle(sand, ring[:4], [(206, 178, 124, 255), (240, 218, 168, 255), (190, 160, 108, 255)], 800, 11)
+    speckle(sand, ring[:4], [(166, 130, 88, 255), (204, 168, 120, 255), (150, 114, 76, 255)], 900, 11)
+    for k in range(26):                                                                  # feathers
+        a = k * 2.4; r = 0.2 + (k * 37 % 70) / 100.0
+        fx, fy = cx + math.cos(a) * r * (ring[2] - ring[0]) * 0.45, cy + math.sin(a) * r * (ring[3] - ring[1]) * 0.45
+        ImageDraw.Draw(sand).line((fx, fy, fx + 3, fy + 1), fill=(236, 232, 220, 255) if k % 3 else (176, 60, 30, 255))
     mask = Image.new("L", lo.size, 0)
     ImageDraw.Draw(mask).ellipse((ring[0] + 3, ring[1] + 3, ring[2] - 3, ring[3] - 3), fill=255)
     lo.paste(sand, (0, 0), ImageChops.multiply(mask, sand.split()[3]))
+    d.ellipse((cx - 46, cy - 24, cx + 46, cy + 30), outline=(236, 232, 220, 255))        # the chalk circle
     for side, col in ((-1, (200, 50, 60, 255)), (1, (50, 90, 200, 255))):                  # the two fighters' marks
         d.rectangle((cx + side * 22 - 5, cy + 9, cx + side * 22 + 5, cy + 11), fill=col)
-    for gx in (ring[0] + 4, ring[2] - 14):                                                # the two gates of the arena
-        arch(d, int(gx), int(cy - 9), int(gx + 10), int(cy + 8), (40, 28, 26, 255), (96, 34, 28, 255))
-    hd = ImageDraw.Draw(hi)
-    hd.arc((ring[0] - 5, ring[1] - 9, ring[2] + 5, ring[3] + 1), 15, 165, fill=(150, 58, 44, 255), width=5)      # the wall's near side, over the players
-    hd.arc((ring[0] - 5, ring[1] - 11, ring[2] + 5, ring[3] - 1), 15, 165, fill=(232, 220, 190, 255), width=2)
-    bx, by = int(cx), int(cy - r_st[1]) + 4                                               # the box of honour at the top: a red canopy
-    d.rectangle((bx - 30, by - 4, bx + 30, by + 22), fill=(214, 198, 162, 255), outline=edge)
-    d.rectangle((bx - 26, by - 12, bx + 26, by + 4), fill=(170, 36, 44, 255), outline=(250, 200, 80, 255))
-    for k in range(-24, 25, 8):
-        d.polygon(((bx + k - 4, by + 4), (bx + k, by + 9), (bx + k + 4, by + 4)), fill=(170, 36, 44, 255))
-    for px_ in (bx - 28, bx + 26):
-        d.rectangle((px_, by - 10, px_ + 2, by + 22), fill=(244, 232, 204, 255), outline=edge)
-    for x0, y0, x1, y1, _n in rect_named(doc, "table", TS):                               # the stone table, a red cloth, a scroll
-        d.rectangle((x0 + 2, y0 + 6, x1 - 2, y1 + 2), fill=(120, 100, 76, 255))
-        d.rectangle((x0, y0, x1 - 1, y1 - 6), fill=(236, 224, 196, 255), outline=edge)
-        d.rectangle((x0 + 10, y0, x1 - 11, y1 - 2), fill=(170, 36, 44, 255), outline=(250, 200, 80, 255))
-        d.rectangle((x0 + 22, y0 + 6, x0 + 40, y0 + 14), fill=(250, 244, 220, 255), outline=(150, 126, 92, 255))
-        for cxp in (x0 + 2, x1 - 6):
-            d.rectangle((cxp, y1 - 6, cxp + 3, y1 + 2), fill=(206, 188, 150, 255), outline=edge)
+    for a in range(18, 162, 6):                                                          # the fence's near side, over the players
+        hd.arc((fx0, fy0 - 6, fx1, fy1 - 6), a, a + 6, fill=(196, 44, 40, 255) if (a // 6) % 2 else (236, 232, 220, 255), width=7)
+    hd.arc((fx0, fy0 - 6, fx1, fy1 - 6), 18, 162, fill=wdark)
+    # plastic tables: a bucket of beers, chairs around
+    for i, (x0, y0, x1, y1, _n) in enumerate(rect_named(doc, "ptable", TS)):
+        for qx, qy in ((x0 - 9, y0 + 10), (x1 + 1, y0 + 10), (x0 + 11, y0 - 7), (x0 + 11, y1 + 1)):      # the chairs
+            if (i + qx) % 4 == 0:
+                continue
+            c = (196, 44, 40, 255) if i % 2 else (236, 236, 230, 255)
+            d.rectangle((qx, qy, qx + 8, qy + 8), fill=c, outline=(90, 90, 96, 255))
+        d.ellipse((x0 + 2, y0 + 8, x1 - 2, y1 + 4), fill=(96, 72, 50, 255))
+        d.ellipse((x0, y0, x1 - 1, y1 - 3), fill=(240, 240, 234, 255), outline=(130, 130, 136, 255))
+        d.ellipse((x0 + 11, y0 + 9, x0 + 21, y0 + 18), fill=(170, 176, 184, 255), outline=(90, 96, 104, 255))  # the bucket
+        for q in range(3):
+            d.rectangle((x0 + 12 + q * 3, y0 + 6, x0 + 13 + q * 3, y0 + 12), fill=(150, 90, 40, 255) if q != 1 else (60, 130, 70, 255))
+        d.rectangle((x0 + 5, y0 + 12, x0 + 6, y0 + 17), fill=(150, 90, 40, 255))        # one fallen, one standing
+        d.rectangle((x0 + 22, y0 + 20, x0 + 27, y0 + 21), fill=(60, 130, 70, 255))
+    for i, (x0, y0, x1, y1, _n) in enumerate(rect_named(doc, "crates", TS)):
+        if i == 2:
+            drum(d, x0 + 4, y1 - 2); drum(d, x0 + 22, y1 - 6); crates(d, x0 + 30, y1 - 2, 2, 1)
+        else:
+            crates(d, x0 + 2, y1 - 2, 3, i); crates(d, x0 + 19, y1 - 2, 2, i + 1); crates(d, x0 + 34, y1 - 2, 1, i + 2)
+    # overhead: light pools on the floor, strings of bulbs and of papel picado
+    glow = Image.new("RGBA", lo.size, (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    for gx, gy in ((int(cx), int(cy)), (160, 110), (500, 110), (140, 400), (500, 400)):
+        for r, al in ((120, 10), (84, 12), (50, 14)):
+            gd.ellipse((gx - r, gy - r * 0.6, gx + r, gy + r * 0.6), fill=(255, 220, 130, al))
+    lo.alpha_composite(glow)
+    bulbs(hi, TS, 6 * TS + 4, w - TS, 10, 3)
+    bulbs(hi, TS, 21 * TS, w - TS, 12, 4)
+    bulbs(hi, TS, 7 * TS + 8, w - TS, 16, 5, flags=True)
+    bulbs(hi, TS, 23 * TS + 4, w - TS, 14, 6, flags=True)
 
 
 ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "signup", "replays", "youtube", "mirror", "jukebox", "town"), 15),     # the Ranked Room
          ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit", "stage"), 15),                              # the Tournament Room
          ("hall_town.tmj", "hall_town", ("house", "coliseo", "board"), 0),                              # (2026-12-15) Smash Town
-         ("hall_colis.tmj", "hall_colis", ("colidesk", "ring", "town"), 0))                             # (2026-12-15) the Coliseo
+         ("hall_colis.tmj", "hall_colis", ("colidesk", "ring", "town", "bar"), 0))                      # (2026-12-15) the Coliseo; (2026-12-21) now EL PALENQUE, its bar
 
 
 # ---- (2026-12-16, owner: "decora el lugar ... dale con las tres") Christmas: each room's lo / hi baked a second time as

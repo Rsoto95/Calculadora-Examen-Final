@@ -397,27 +397,38 @@ def town():
 
 
 def coliseo():
-    """(2026-12-15, owner: "tiene que ser estilo coliseo romano por dentro tambien no son sillones si no como graderias")
-    the COLISEO (hall_colis.tmj), a Roman amphitheatre seen from above: the oval sand ARENA in the middle (the two
-    fighters are drawn in it by the game during their set; nobody else walks on it), stone tiers (graderias) all around
-    it where the players stand and watch, more tiers behind them full of public, the awning over the top. A stone table
-    where a fight is set up, the passage at the bottom out to Smash Town. All of it is drawn by bake.py (coli_ground)
-    from the rectangles here."""
+    """(2026-12-21, owner: "en lugar de ser coliseo tiene que ser como un palenque, un estanco de mala muerte que vendan
+    bebidas y ahi se apueste") EL PALENQUE (hall_colis.tmj; the file and the room keep their names): a shabby shed seen
+    from above. The round dirt pit (redondel) in the middle behind its plank fence (the two fighters are drawn in it by
+    the game during their set; nobody else walks in it), wooden bleachers with the public on both sides, the BAR along
+    the back wall (drinks are bought there: the place "bar"), the betting table with its chalkboard (the place
+    "colidesk": a fight is set up there), plastic tables, beer crates. The door at the bottom goes out to Smash Town.
+    All of it is drawn by bake.py (coli_ground) from the rectangles here."""
     rim()
     CX, CY = 20.0, 14.0
-    rect("ring", 12, 9, 16, 10)                            # the arena: x 12..27, y 9..18
-    rect("stands", CX - 15.5, CY - 11, 31, 22)             # the tiers the players walk on (an ellipse in this box)
-    rect("crowd", CX - 19.5, CY - 13.6, 39, 27.2)          # the tiers of the public, behind (an ellipse in this box)
+    rect("ring", 12, 9, 16, 10)                            # the pit: x 12..27, y 9..18
     for y in range(H):
         for x in range(W):
             u, v = x + 0.5 - CX, y + 0.5 - CY
-            if (u / 15.5) ** 2 + (v / 11.0) ** 2 > 1.0 or (u / 8.0) ** 2 + (v / 5.0) ** 2 <= 1.0:
+            if (u / 8.6) ** 2 + (v / 5.6) ** 2 <= 1.0:
                 layers["solid"][y * W + x] = FIRST["solid"]
-    block(19, 24, 20, H - 2, on=False)                     # the passage under the public's tiers, to the door
-    obj("place", 20.0, 20.4, name="ring")                  # (A here: the fight, the pool, watch)
-    rect("table", 9, 19, 4, 2)                             # the stone table: a fight is set up here
-    block(9, 19, 12, 20)
-    obj("place", 11.0, 21.7, name="colidesk")
+    block(0, 0, W - 1, 2)                                  # the back wall
+    rect("bar", 3, 3, 15, 3)                               # the bar: the barman's lane (row 3), the counter (rows 4..5)
+    block(3, 3, 17, 5)
+    obj("place", 10.5, 6.6, name="bar")                    # (A here: the drinks)
+    rect("table", 29, 3, 5, 2)                             # the betting table, its chalkboard on the wall over it
+    block(29, 3, 33, 4)
+    obj("place", 31.5, 5.7, name="colidesk")               # (A here: a fight is set up)
+    for x in (1, 34):                                      # the bleachers, left and right
+        rect("stands", x, 8, 5, 14)
+        block(x, 8, x + 4, 21)
+    for x, y in ((8, 22), (13, 25), (25, 25), (30, 22)):   # plastic tables
+        rect("ptable", x, y, 2, 2)
+        block(x, y, x + 1, y + 1)
+    for x, y in ((1, 24), (36, 24), (36, 4)):              # beer crates, a drum
+        rect("crates", x, y, 3, 3)
+        block(x, y + 1, x + 2, y + 2)
+    obj("place", 20.0, 20.4, name="ring")                  # (A here: the fight, the bets, watch)
     obj("door", 19, H - 2, to=2, w=2, h=1, dir=1)
     obj("place", 20.0, H - 2.4, name="town")
     obj("entry", 20.0, H - 5.6)

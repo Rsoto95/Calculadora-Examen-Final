@@ -454,7 +454,9 @@ int net_tv_url(const char *key, const char *mine, char *out, int n);      /* the
 /* (2026-12-15, lobby 3.10) the Coliseo of Smash Town (tools/net/coliseo.py): ONE big moneymatch at a time, first to 3 / 5 /
  * 7 / 10, announced to the whole club; the public puts SotoCoins in a pool. COLI ops to the lobby, COLI_STATE from it (to
  * every game on the lobby, in a room or not). */
-enum { NET_COLI_OFFER = 1, NET_COLI_ACCEPT, NET_COLI_DECLINE, NET_COLI_CANCEL, NET_COLI_START, NET_COLI_PUT, NET_COLI_LOOK };
+enum { NET_COLI_OFFER = 1, NET_COLI_ACCEPT, NET_COLI_DECLINE, NET_COLI_CANCEL, NET_COLI_START, NET_COLI_PUT, NET_COLI_LOOK, NET_COLI_DRINK /* (2026-12-21) the bar: arg = the drink 1.. */ };
+#define NET_COLI_DRINKS 4
+#define NET_COLI_DRINKERS 16
 enum { NET_COLI_IDLE = 0, NET_COLI_OFFERED, NET_COLI_AGREED, NET_COLI_COUNTDOWN, NET_COLI_SET };
 typedef struct {
     int off, busy;                  /* the lobby has no Coliseo; two others are setting up a fight */
@@ -465,6 +467,9 @@ typedef struct {
     int role, side, put, would, pressed[2]; /* role 0 public, 1 fighter A, 2 fighter B; my side (0 none, 1 A, 2 B), my coins, what they would become */
     int rs_fight, rs_winner, rs_delta, rs_score[2]; char rs_name[2][33];      /* the last fight (rs_fight 0: none): winner 0 none / 1 / 2, my coins won or lost */
     int msg_n; char msg[200];       /* the lobby's last message for this game (shown when msg_n changes) */
+    /* (2026-12-21) EL PALENQUE's bar: the drinks' prices (0: a lobby without a bar), this player's drink (0 none) and its
+     * seconds left, who carries one now */
+    int drink_price[NET_COLI_DRINKS], my_drink, my_drink_left, ndrink; struct { uint32_t ip; int kind; } drink[NET_COLI_DRINKERS];
 } NetColi;
 void net_coli_op(int op, int ft, uint32_t arg, int coins);
 int net_coli_state(NetColi *out);   /* 1: the lobby's latest (0: never heard of it: an older lobby, offline) */

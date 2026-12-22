@@ -143,6 +143,25 @@ class ColiseoTest(unittest.TestCase):
         self.assertFalse(col.open())
         self.assertIn("cerro", col.put(self.acc["Eli"], 1, 100))
 
+    def test_bar_drinks(self):
+        """(2026-12-21) the Palenque's bar: a drink is paid, carried DRINK_S seconds, refused without coins"""
+        col, caro, dani = self.col, self.acc["Caro"], self.acc["Dani"]
+        have = self.shop.balance(caro)
+        self.assertIn("no esta", col.drink(caro, 0))
+        self.assertIn("no esta", col.drink(caro, len(C.DRINKS) + 1))
+        self.assertIsNone(col.drink(caro, 2))
+        self.assertEqual(self.shop.balance(caro), have - C.DRINKS[1][1])
+        self.assertEqual(col.drinkers()[caro][0], 2)
+        self.assertIsNone(col.drink(caro, 4))                  # another one: it replaces the first, both are paid
+        self.assertEqual(self.shop.balance(caro), have - C.DRINKS[1][1] - C.DRINKS[3][1])
+        self.assertEqual(col.drinkers()[caro][0], 4)
+        self.shop.give(dani, 5 - self.shop.balance(dani))
+        self.assertIn("No te alcanza", col.drink(dani, 1))
+        self.assertEqual(self.shop.balance(dani), 5)
+        self.assertNotIn(dani, col.drinkers())
+        self.clock.t += C.DRINK_S + 1
+        self.assertEqual(col.drinkers(), {})
+
     def test_same_home_cannot_put(self):
         twin, _ = self.ld.identify(b"T" * 16, "Twin", key=b"\x09" * 32, machine=bytes([9]) * 16, ip="10.0.1.5")     # Ana's home
         self.shop.give(twin, 500)

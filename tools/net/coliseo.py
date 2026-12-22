@@ -31,6 +31,10 @@ import time
 OFFER_S = 90.0                    # an offer not answered expires
 AGREED_S = 300.0                  # agreed but START not pressed by both: the fight is dropped
 COUNTDOWN_S = float(os.environ.get("SSBU_COLI_COUNTDOWN", "300"))     # owner: "tienen que esperar 5mins" (tests: shorter)
+# (2026-12-21, owner: "un palenque, un estanco de mala muerte que vendan bebidas") the Palenque's bar: a drink costs a few
+# coins (they leave the game: nobody gets them) and its buyer carries it for DRINK_S seconds, seen by the others. Kinds 1..4.
+DRINKS = (("Agua de horchata", 10), ("Cerveza", 20), ("Michelada", 30), ("Tequila", 50))
+DRINK_S = float(os.environ.get("SSBU_COLI_DRINK", "180"))
 FTS = (3, 5, 7, 10)               # first to N games (a set of 2N - 1)
 COINS_MIN, COINS_MAX = 100, 5000  # a fighter's stake (owner: "mas alto en el Coliseo")
 PUT_MIN, PUT_MAX = 10, 1000       # one of the public, in all, in one fight
@@ -110,6 +114,7 @@ class Coliseo:
         self.f = None
         self.last = None            # the last fight's result, shown a while: {"id", "names", "winner", "pay": {acc: delta}, "at"}
         self.n = 0                  # the announcements' counter (a new countdown: +1)
+        self.drinks, self.dn = {}, 0    # (2026-12-21) the bar: {account: (kind, until)}; the purchases' counter
         if lobby:                   # a lobby that stopped with a fight on: its set is gone: the public's coins back
             for (fid,) in self.db.execute("SELECT id FROM coli_fights WHERE state = 'open'").fetchall():
                 self._return_all(fid, "the lobby restarted")
@@ -129,15 +134,15 @@ class Coliseo:
         if a == b:
             return "No puedes retarte a ti mismo."
         if ft not in FTS:
-            return "El set del Coliseo es a %s games." % ", ".join(str(x) for x in FTS)
+            return "El set del Palenque es a %s games." % ", ".join(str(x) for x in FTS)
         if not COINS_MIN <= coins <= COINS_MAX:
-            return "En el Coliseo cada peleador pone de %d a %d SotoCoins." % (COINS_MIN, COINS_MAX)
+            return "En el Palenque cada peleador apuesta de %d a %d SotoCoins." % (COINS_MIN, COINS_MAX)
         for x, who in ((a, "Tu"), (b, "Tu rival")):
             row = self.db.execute("SELECT banned FROM players WHERE id = ?", (x,)).fetchone()
             if row is None or row[0]:
                 return "%s no tiene cuenta ranked." % who
             if sh.counted(x) < MIN_GAMES:
-                return "%s necesita %d partidas ranked para pelear en el Coliseo." % (who, MIN_GAMES)
+                return "%s necesita %d partidas ranked para pelear en el Palenque." % (who, MIN_GAMES)
             if sh.balance(x) < coins:
                 return "No tienes %d SotoCoins." % coins if x == a else "Tu rival no tiene %d SotoCoins." % coins
             if sh.active_challenge(x) is not None:
@@ -152,7 +157,7 @@ class Coliseo:
     def offer(self, a, b, names, ratings, ft, coins):
         """a offers b a fight. -> None (b has OFFER_S to answer), or why not"""
         if self.f is not None and not (self.f["state"] == OFFER and self.f["a"] == a):
-            return "El Coliseo esta ocupado: solo hay una pelea a la vez. Espera a que termine."
+            return "El Palenque esta ocupado: solo hay una pelea a la vez. Espera a que termine."
         why = self.can_fight(a, b, ft, coins)
         if why:
             return why
@@ -302,24 +307,24 @@ class Coliseo:
         """one of the public puts coins on a fighter. -> None, or why not"""
         f, sh = self.f, self.shop
         if f is None or f["state"] not in (COUNTDOWN, SET):
-            return "No hay pelea en el Coliseo ahora."
+            return "No hay pelea en el Palenque ahora."
         if not self.open():
             return "El pozo ya cerro: un peleador esta a un game de ganar."
         if side not in (0, 1):
             return "Elige a un peleador."
         if acc in (f["a"], f["b"]):
-            return "Los peleadores no pueden poner SotoCoins en el pozo."
+            return "Los peleadores no pueden apostar en el pozo."
         if self.db.execute("SELECT 1 FROM players WHERE id = ? AND NOT banned", (acc,)).fetchone() is None:
             return "Necesitas una cuenta ranked."
         if sh.same_home(acc, f["a"]) or sh.same_home(acc, f["b"]):
             return "No se puede: tu cuenta es de la misma casa o PC que un peleador."
         mine_side, have, _ = self.mine(acc)
         if mine_side is not None and mine_side != side:
-            return "Ya pusiste SotoCoins a %s: solo se puede a un lado." % f["names"][mine_side]
+            return "Ya apostaste a %s: solo se puede a un lado." % f["names"][mine_side]
         if coins < PUT_MIN:
             return "Lo minimo son %d SotoCoins." % PUT_MIN
         if have + coins > PUT_MAX:
-            return "Lo maximo por pelea son %d SotoCoins (ya pusiste %d)." % (PUT_MAX, have)
+            return "Lo maximo por pelea son %d SotoCoins (ya apostaste %d)." % (PUT_MAX, have)
         if sh.balance(acc) < coins:
             return "No tienes %d SotoCoins." % coins
         w = self.weight(side)
@@ -328,6 +333,30 @@ class Coliseo:
                                   (f["id"], acc, side, coins, coins * w, self.now(), "%d-%d" % tuple(f["score"])))
             sh.move(acc, -coins, "coli_hold", "%d:%d" % (f["id"], cur.lastrowid), "coliseo %d: %s" % (f["id"], f["names"][side]))
         return None
+
+    # ---- (2026-12-21) the bar
+    def drink(self, acc, kind):
+        """acc buys the drink kind (1..len(DRINKS)) at the bar. -> None, or why not"""
+        if not isinstance(kind, int) or not 1 <= kind <= len(DRINKS):
+            return "Esa bebida no esta en la barra."
+        if self.db.execute("SELECT 1 FROM players WHERE id = ? AND NOT banned", (acc,)).fetchone() is None:
+            return "Necesitas una cuenta ranked."
+        name, price = DRINKS[kind - 1]
+        if self.shop.balance(acc) - self.shop.held(acc) < price:
+            return "No te alcanza: %s cuesta %d SotoCoins. Aqui no fiamos." % (name, price)
+        self.dn += 1
+        with self.db:
+            self.shop.move(acc, -price, "coli_drink", "%d:%d" % (int(self.now() * 1000), self.dn), name)
+        self.drinks[acc] = (kind, self.now() + DRINK_S)
+        self.log("coliseo: bar: %s for %d coins" % (name, price))
+        return None
+
+    def drinkers(self):
+        """who carries a drink now: {account: (kind, seconds left)}"""
+        t = self.now()
+        for acc in [a for a, (_k, until) in self.drinks.items() if until <= t]:
+            del self.drinks[acc]
+        return {acc: (k, int(until - t)) for acc, (k, until) in self.drinks.items()}
 
     # ---- the end
     def _return_all(self, fid, why):

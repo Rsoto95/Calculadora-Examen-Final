@@ -377,8 +377,9 @@ static void jk_time(char *out, size_t n, float s) { int t = (int)(s < 0 ? 0 : s)
 static int jk_ambient(int hm_room, uint64_t *id, double *start) {
     static const uint64_t town[] = {0x34ac463be1ull /* Pokemon Center */, 0x3ff31338aaull /* Road to Viridian City */, 0x3004807723ull /* Lumiose City */,
                                     0x334a36fed0ull /* Saffron City */, 0x3243f7f563ull /* Route 209 */};
-    static const uint64_t coli[] = {0x3196685701ull /* Fire Emblem: the Coliseum medley */, 0x35fe6a258aull /* Pokemon Stadium */, 0x2fad4889d5ull /* Duel Zone */,
-                                    0x3b39e922ceull /* Pokemon Stadium 2 */, 0x36b5a492a1ull /* the Champion's battle */};
+    /* (2026-12-21, owner: the Coliseo is EL PALENQUE now: "cambiarla a ambiente de cantina") guitars and a party band */
+    static const uint64_t coli[] = {0x34788e563eull /* Zelda: Gerudo Valley */, 0x34b5b3e8e9ull /* Street Fighter II: Vega's stage */, 0x3249b92219ull /* Mario Sunshine: Delfino Plaza */,
+                                    0x39ec9f0f8full /* Mario Odyssey: the Mario theme by the town's band */, 0x373719cc51ull /* Mario Odyssey: Jump Up, Super Star! */};
     const uint64_t *L = hm_room == HM_TOWN ? town : coli; const int n = 5;
     static int was_room = -1, was_i = -1; static double began;
     uint32_t ms[5]; uint64_t total = 0;

@@ -49,7 +49,7 @@ class ColiseoLobbyTest(M.MoneymatchTest):
         v = coli(a, 1, ft, b.ip, coins)
         self.assertEqual(v["st"][0], "1", "".join(self.lines[-10:]))
         vb = coli(b)
-        self.assertIn("te reta en el Coliseo", vb["ms"][1])
+        self.assertIn("te reta en el Palenque", vb["ms"][1])
         self.assertEqual((vb["st"][0], vb["me"][0]), ("1", "2"))
         self.assertEqual(coli(b, 2)["st"][0], "2")
         self.assertEqual(self.balance("Rober"), 2000)
@@ -59,6 +59,18 @@ class ColiseoLobbyTest(M.MoneymatchTest):
         self.assertEqual((v["st"][0], v["st"][2], v["st"][3], v["st"][6]), ("3", str(ft), str(coins), "1"), "".join(self.lines[-10:]))
         self.assertEqual((self.balance("Rober"), self.balance("napky")), (2000 - coins, 2000 - coins))
         return a, b
+
+    def test_bar_drink(self):
+        """(2026-12-21) the Palenque's bar over UDP: op 8 buys a drink; its buyer and the others see it"""
+        a, b = self.ready_player("Rober", 2000), self.ready_player("napky", 2000)
+        v = coli(a, 8, 0, 2)
+        self.assertIn("Salud", v["ms"][1], "".join(self.lines[-10:]))
+        self.assertEqual(v["dm"][0], "2")
+        self.assertEqual(v["dp"], ["10", "20", "30", "50"])
+        self.assertEqual(self.balance("Rober"), 2000 - 20)
+        self.assertIn("%08x:2" % a.ip, coli(b)["dr"])
+        self.assertIn("no esta", coli(a, 8, 0, 9)["ms"][1])
+        self.assertEqual(self.balance("Rober"), 2000 - 20)
 
     def test_fight_paid(self):
         c, d = self.ready_player("Caro", 500), self.ready_player("Dani", 500)

@@ -1072,7 +1072,7 @@ static void draw_tourney_screen_(void) {
         else hs_slant(dl, ImVec2(-k, hy0), ImVec2(W * 0.36f, hy1), k, IM_COL32(236, 54, 62, 255), IM_COL32(150, 16, 30, 255));
         hs_slant(dl, ImVec2(W * 0.36f - k * 0.2f, hy0), ImVec2(W * 0.375f, hy1), k, IM_COL32(255, 200, 70, 255), IM_COL32(230, 140, 20, 255));
         float ts = H * 0.062f;
-        hs_text_outline(dl, F, ts, ImVec2(W * 0.035f, (hy0 + hy1 - ts) * 0.5f), white, money ? IM_COL32(0, 60, 30, 255) : IM_COL32(110, 0, 10, 255), tt_coli(&t) ? "COLISEO" : money ? "MONEYMATCH" : "TOURNAMENT");
+        hs_text_outline(dl, F, ts, ImVec2(W * 0.035f, (hy0 + hy1 - ts) * 0.5f), white, money ? IM_COL32(0, 60, 30, 255) : IM_COL32(110, 0, 10, 255), tt_coli(&t) ? "EL PALENQUE" : money ? "MONEYMATCH" : "TOURNAMENT");
         if (money) {
             float ns = H * 0.034f;
             if (t.set >= 0 && t.opp[0]) snprintf(tx, sizeof tx, "Against %s", t.opp); else snprintf(tx, sizeof tx, "Moneymatch");

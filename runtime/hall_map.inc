@@ -92,8 +92,8 @@ static HmRoom g_hmr[HM_ROOMS];
 static int g_hm_room;                                   /* the room this player is in */
 #define g_hm (g_hmr[g_hm_room])
 static const char *const k_hm_base[HM_ROOMS] = {"hall_map", "hall_tmap", "hall_town", "hall_colis"};
-static const char *const k_hm_name[HM_ROOMS] = {"the Ranked Room", "the Tournament Room", "Smash Town", "the Coliseo"};
-static const char *const k_hm_title[HM_ROOMS] = {"RANKED ROOM", "TOURNAMENT ROOM", "SMASH TOWN", "COLISEO"};
+static const char *const k_hm_name[HM_ROOMS] = {"the Ranked Room", "the Tournament Room", "Smash Town", "the Palenque"};
+static const char *const k_hm_title[HM_ROOMS] = {"RANKED ROOM", "TOURNAMENT ROOM", "SMASH TOWN", "EL PALENQUE"};
 static int hm_look_room(int look) { return ((look & 8) ? 1 : 0) | ((look & 0x40) ? 2 : 0); }
 static int hm_room_bits(int room) { return ((room & 1) ? 8 : 0) | ((room & 2) ? 0x40 : 0); }
 /* the room to walk into next on the way from one room to another (the town is between the Smash House and the Coliseo) */
@@ -106,6 +106,7 @@ static int hm_next_room(int from, int to) {
 }
 static void cl_open(int tab, const char *why);          /* coli_screen.inc: the Coliseo's screen (0: the fight / the pool, 1: set up a fight) */
 static int cl_keys(uint64_t down);
+static void cl_drink_draw(ImDrawList *dl, uint32_t ip, ImVec2 at, float z);      /* (2026-12-21) the drink a player bought at the bar, in its hand */
 static int cl_fight_on(void);                           /* a Coliseo fight is announced or being played */
 static int cl_es(void);                                 /* (coli_screen.inc) the game is in Spanish */
 static void cl_ring_draw(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 o, float z, float H, int ctex, int cw, int ch);
@@ -365,10 +366,11 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "jukebox")) return "Choose a SONG at the ROCOLA";
     if (!strcmp(name, "town")) return g_hm_room == HM_COLI ? "Out to SMASH TOWN" : g_hmr[HM_TOWN].ok ? "Go out to SMASH TOWN" : "SMASH TOWN (close and open the game to get it)";
     if (!strcmp(name, "house")) return "Into the SMASH HOUSE (the Ranked Room)";
-    if (!strcmp(name, "coliseo")) return g_hmr[HM_COLI].ok ? "Into the COLISEO" : "The COLISEO (close and open the game to get it)";
-    if (!strcmp(name, "board")) return cl_fight_on() ? "The Coliseo's fight: who, when" : "The Coliseo's board";
-    if (!strcmp(name, "colidesk")) return "Set up a MONEYMATCH (sin dinero)";
-    if (!strcmp(name, "ring")) return cl_fight_on() ? "The fight: watch it, the pool" : "The ring: nobody fights now";
+    if (!strcmp(name, "coliseo")) return g_hmr[HM_COLI].ok ? "Into EL PALENQUE" : "EL PALENQUE (close and open the game to get it)";
+    if (!strcmp(name, "board")) return cl_fight_on() ? "The Palenque's fight: who, when" : "The Palenque's board";
+    if (!strcmp(name, "colidesk")) return "Set up a fight at the BETTING TABLE";
+    if (!strcmp(name, "bar")) return "Buy a DRINK at the BAR";      /* (2026-12-21) EL PALENQUE's bar */
+    if (!strcmp(name, "ring")) return cl_fight_on() ? "The fight: bet on it, watch it" : "The pit: nobody fights now";
     if (!strncmp(name, "soon", 4)) return "Coming soon";
     return name;
 }
@@ -388,10 +390,11 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "jukebox")) return "ROCOLA";
     if (!strcmp(name, "town")) return "SMASH TOWN";
     if (!strcmp(name, "house")) return "SMASH HOUSE";
-    if (!strcmp(name, "coliseo")) return "COLISEO";
+    if (!strcmp(name, "coliseo")) return "EL PALENQUE";
     if (!strcmp(name, "board")) return "BOARD";
-    if (!strcmp(name, "colidesk")) return "MONEYMATCH";
-    if (!strcmp(name, "ring")) return "RING";
+    if (!strcmp(name, "colidesk")) return "APUESTAS";
+    if (!strcmp(name, "bar")) return "BARRA";
+    if (!strcmp(name, "ring")) return "REDONDEL";
     if (!strncmp(name, "soon", 4)) return "COMING SOON";
     return name;
 }
@@ -461,8 +464,8 @@ static void hm_enter_room(int room, float x, float y, const char *why) {
     g_hm_dir = room ? 1 : 3;
     hm_send(NULL, 1);
     printf("menu: hall map: in %s (%s)\n", k_hm_name[room], why); fflush(stdout);
-    if (room == HM_TOWN && ImGui::GetCurrentContext()) hs_toast(cl_fight_on() ? "SMASH TOWN: a moneymatch is on at the COLISEO (the big building)" : "SMASH TOWN: the Coliseo is the big building; the Smash House is behind you", IM_COL32(255, 196, 60, 255));
-    if (room == HM_COLI && ImGui::GetCurrentContext()) { net_coli_op(NET_COLI_LOOK, 0, 0, 0); hs_toast("COLISEO: one moneymatch (sin dinero) at a time. The desk sets one up; the ring shows it", IM_COL32(255, 196, 60, 255)); }
+    if (room == HM_TOWN && ImGui::GetCurrentContext()) hs_toast(cl_fight_on() ? "SMASH TOWN: a fight is on at EL PALENQUE (the shed with the tin roof)" : "SMASH TOWN: EL PALENQUE is the shed with the tin roof; the Smash House is behind you", IM_COL32(255, 196, 60, 255));
+    if (room == HM_COLI && ImGui::GetCurrentContext()) { net_coli_op(NET_COLI_LOOK, 0, 0, 0); hs_toast(cl_es() ? "EL PALENQUE: una pelea a la vez. La mesa de APUESTAS la arma, el REDONDEL la muestra, la BARRA vende bebidas" : "EL PALENQUE: one fight at a time. The BETTING TABLE sets it up, the PIT shows it, the BAR sells drinks", IM_COL32(255, 196, 60, 255)); }
     if (room == 1 && ImGui::GetCurrentContext()) {
         const NetTourney *t = hm_tour();
         if (!t->focus && t->own_id) net_tourney_look(t->own_id);      /* (the stations' sets: of this player's tournament) */
@@ -750,7 +753,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
     if (g_hm_room != 0 && !g_hm_tsit && (down & BIT(B_B))) { hm_door_go(g_hm_room == HM_COLI ? HM_TOWN : 0, "B"); return BIT(B_B); }
     /* (2026-12-15) a Coliseo fight is announced or on, and this player is free somewhere else: Y walks it there */
     if ((down & BIT(B_Y)) && !sitting && g_hm_room != HM_COLI && cl_fight_on() && hm_room_can(HM_TOWN) && hm_room_can(HM_COLI)) {
-        g_hm_auto_want = -1; hs_toast("Walking to the COLISEO (a direction or B: walk yourself)", IM_COL32(255, 196, 60, 255)); return used | BIT(B_Y);
+        g_hm_auto_want = -1; hs_toast("Walking to EL PALENQUE (a direction or B: walk yourself)", IM_COL32(255, 196, 60, 255)); return used | BIT(B_Y);
     }
     /* (2026-12-16) the emotes: hold X (tap X: the fighter list, as before), E: the wheel; 1..7: one at once */
     if (!sitting) {
@@ -869,6 +872,7 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         else if (!strcmp(nm, "coliseo")) hm_door_go(HM_COLI, "A at the Coliseo's door");
         else if (!strcmp(nm, "board") || !strcmp(nm, "ring")) cl_open(0, nm);      /* coli_screen.inc */
         else if (!strcmp(nm, "colidesk")) cl_open(1, nm);
+        else if (!strcmp(nm, "bar")) cl_open(2, nm);      /* (2026-12-21) EL PALENQUE's bar: the drinks */
         else if (!strncmp(nm, "soon", 4)) hs_toast("Coming soon: more places for Smash Town", IM_COL32(200, 210, 240, 255));
         else if (!strcmp(nm, "replays")) {
             if (h->state == NET_HP_FREE) rs_open(0, "the map's replays");
@@ -1224,6 +1228,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         else if (e.emo) hm_emo_draw(dl, ct, cw, ch, e, feet, z, now);
         else hm_sprite(dl, ct, cw, ch, e.av, e.dir, e.walk, e.walk ? fr_walk : fr_idle, feet, z, 32, IM_COL32(255, 255, 255, 255), e.code);
     }
+    if (room >= HM_TOWN) for (int ei = 0; ei < nents; ei++) if (!ents[ei].sit) cl_drink_draw(dl, ents[ei].ip, S(ents[ei].x + 6.5f, ents[ei].y - 9.0f), z);      /* (2026-12-21) the bar's drinks */
     for (int ei = 0; ei < nents; ei++) {                /* (2026-12-16) the emotes' bubbles, over everyone; a gift: over the nearest player too */
         const HmEnt &e = ents[ei];
         if (e.sit || !e.emo) continue;
@@ -1555,15 +1560,15 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         char what[120];
         if (h.from) what[0] = 0;
         else if (g_hm_near.kind != HM_NONE) snprintf(what, sizeof what, "%s", g_hm_near.label);
-        else if (g_hm_auto < 0) snprintf(what, sizeof what, "%s", "Walking to the COLISEO...  (a direction or B: walk yourself)");
+        else if (g_hm_auto < 0) snprintf(what, sizeof what, "%s", "Walking to EL PALENQUE...  (a direction or B: walk yourself)");
         else if (g_hm_auto) snprintf(what, sizeof what, "Walking to your set's station %d...  (a direction or B: walk yourself)", g_hm_auto);
         else if (g_hm_tsit) snprintf(what, sizeof what, "%s", "A on the station: your set's screen. B: stand up");
         else if (h.state != NET_HP_FREE) snprintf(what, sizeof what, "%s", h.state == NET_HP_QUEUED ? "B: leave the line to walk again" : "B: stand up to walk again");
         else if (room == 1 && my_t && hm_tour()->onst_tid && hm_tour()->onst_station == my_t) snprintf(what, sizeof what, "%s", "Your set is ON THE STAGE: walk up to the stage's desk (gold) and sit down");
         else if (room == 1 && my_t) snprintf(what, sizeof what, "Your set: walk to station %d (gold) and sit down", my_t);
-        else if (room != HM_COLI && cl_fight_on()) snprintf(what, sizeof what, "%s", "A MONEYMATCH at the COLISEO: press Y to walk there");
-        else if (room == HM_TOWN) snprintf(what, sizeof what, "%s", "Smash Town: walk to the COLISEO or back into the SMASH HOUSE (B)");
-        else if (room == HM_COLI) snprintf(what, sizeof what, "%s", "Coliseo: the desk sets up a moneymatch, the ring shows the fight (B: out)");
+        else if (room != HM_COLI && cl_fight_on()) snprintf(what, sizeof what, "%s", "A FIGHT at EL PALENQUE: press Y to walk there");
+        else if (room == HM_TOWN) snprintf(what, sizeof what, "%s", "Smash Town: walk to EL PALENQUE or back into the SMASH HOUSE (B)");
+        else if (room == HM_COLI) snprintf(what, sizeof what, "%s", "El Palenque: the betting table sets up a fight, the pit shows it, the bar sells drinks (B: out)");
         else snprintf(what, sizeof what, "%s", room == 1 ? "Walk to a station, the BRACKET TV or the door (B: back)  -  hold X: emotes" : room ? "Walk to a station, the board or the door (B: back)  -  hold X: emotes" : "Walk to a stool, a bench, a player or a place  -  hold X (or E): emotes");
         if (what[0]) {
             int a_ = g_hm_near.kind != HM_NONE;
@@ -1609,7 +1614,7 @@ static void hm_draw_intro(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H
         "Tournaments: their own room (the door on the right). When your",
         "set is ready you get a station there: sit, and the bans open.",
         "The mirror: make your character.",
-        "The door at the bottom: SMASH TOWN, and its COLISEO.",
+        "The door at the bottom: SMASH TOWN, and EL PALENQUE.",
         "ZL (keyboard: M) goes back to the list. Everything else is the same.",
     };
     float y = p0.y + H * 0.12f, s = H * 0.026f;

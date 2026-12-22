@@ -369,7 +369,7 @@ COLI_WAIT_FOR = float(os.environ.get("SSBU_COLI_WAIT_FOR", "480"))     # s after
 COLI_EVERY, COLI_LAST_FOR = 5.0, 120.0
 _COLI_NOSHOW = int(os.environ.get("SSBU_COLI_NOSHOW", "480"))
 COLI_RULES = {"kind": "ladder", "coli": 1, "checkin": False, "bans": 3, "stocks": 3, "noshow": _COLI_NOSHOW, "noshow_first": _COLI_NOSHOW,
-              "turn_for": 60, "organizer_name": "Coliseo"}             # (+ bo = 2 ft - 1; cid, coins, fight)
+              "turn_for": 60, "organizer_name": "Palenque"}             # (+ bo = 2 ft - 1; cid, coins, fight)
 # 3.6 (2026-12-14, owner: "the tournaments in a room of their own with about 15 setups; when your set comes it gives you a
 # station, you go and sit there, and sitting opens the stage bans and all the rest"): every set being played (a bracket's,
 # an arena's) gets one of T_STATIONS stations of the Tournament Room while it is on, the lowest free one; with more sets
@@ -3779,7 +3779,7 @@ class Lobby(TourneyMixin):
         op, ft, arg, coins = struct.unpack_from(">BBIH", p, 12)
         if col is None or c.ladder_id is None:
             if op != 7:
-                self.coli_say(c, "El Coliseo necesita una cuenta ranked." if col is not None else "Este servidor no tiene Coliseo.")
+                self.coli_say(c, "El Palenque necesita una cuenta ranked." if col is not None else "Este servidor no tiene Palenque.")
             return self.coli_send(c, now)
         acc, f = c.ladder_id, col.f
         other = None
@@ -3795,8 +3795,8 @@ class Lobby(TourneyMixin):
                 if why:
                     self.coli_say(c, why)
                 else:
-                    self.coli_say(c, "Retaste a %s en el Coliseo: a %d games por %d SotoCoins. Tiene %d s para aceptar." % (o.ladder_why, ft, coins, int(coliseo_mod.OFFER_S)))
-                    self.coli_say(o, "%s te reta en el Coliseo: a %d games por %d SotoCoins cada uno." % (c.ladder_why, ft, coins))
+                    self.coli_say(c, "Retaste a %s en el Palenque: a %d games por %d SotoCoins. Tiene %d s para aceptar." % (o.ladder_why, ft, coins, int(coliseo_mod.OFFER_S)))
+                    self.coli_say(o, "%s te reta en el Palenque: a %d games por %d SotoCoins cada uno." % (c.ladder_why, ft, coins))
                     self.say("coliseo: %s challenges %s (first to %d, %d coins each)" % (c.ladder_why, o.ladder_why, ft, coins))
         elif op == 2:
             why = col.accept(acc)
@@ -3808,7 +3808,7 @@ class Lobby(TourneyMixin):
         elif op == 3:
             if col.decline(acc):
                 self.coli_say(c, "Reto retirado.")
-                self.coli_say(other, "%s no acepto la pelea del Coliseo." % c.ladder_why)
+                self.coli_say(other, "%s no acepto la pelea del Palenque." % c.ladder_why)
         elif op == 4:
             if f is not None and f["state"] == coliseo_mod.SET:
                 self.coli_say(c, "El set ya empezo: no se puede cancelar. Si te vas tienes 8 minutos para volver o pierdes el set.")
@@ -3816,7 +3816,7 @@ class Lobby(TourneyMixin):
                 self.say("coliseo: %s cancelled the fight: everything back" % c.ladder_why)
                 self.coli_wait = None
                 for x in (c, other):
-                    self.coli_say(x, "La pelea del Coliseo se cancelo: todas las SotoCoins se devolvieron.")
+                    self.coli_say(x, "La pelea del Palenque se cancelo: todas las SotoCoins se devolvieron.")
         elif op == 5:
             got = col.start(acc)
             if got == "wait":
@@ -3826,7 +3826,7 @@ class Lobby(TourneyMixin):
                 f = col.f
                 self.say("coliseo %d: %s, first to %d, %d coins each: the countdown began" % (f["id"], self.coli_names(f), f["ft"], f["coins"]))
                 for x in (c, other):
-                    self.coli_say(x, "La cuenta empezo: el set comienza en %d minutos. Quedate en el Coliseo." % int(coliseo_mod.COUNTDOWN_S // 60))
+                    self.coli_say(x, "La cuenta empezo: el set comienza en %d minutos. Quedate en el Palenque." % int(coliseo_mod.COUNTDOWN_S // 60))
             elif got:
                 for x in (c, other):
                     self.coli_say(x, got)
@@ -3837,9 +3837,17 @@ class Lobby(TourneyMixin):
                 self.coli_say(c, why)
             else:
                 f = col.f
-                self.coli_say(c, "Pusiste %d SotoCoins a %s." % (coins, f["names"][side]))
+                self.coli_say(c, "Apostaste %d SotoCoins a %s." % (coins, f["names"][side]))
                 self.say("coliseo %d: %s puts %d coins on %s (%d-%d)" % (f["id"], c.ladder_why, coins, f["names"][side], f["score"][0], f["score"][1]))
-        if op == 7:
+        elif op == 8:               # (2026-12-21) the Palenque's bar: arg = the drink (1..)
+            why = col.drink(acc, arg)
+            if why:
+                self.coli_say(c, why)
+            else:
+                name, price = coliseo_mod.DRINKS[arg - 1]
+                self.coli_say(c, "Salud! %s: %d SotoCoins. Los demas te la ven en la mano %d minutos." % (name, price, int(coliseo_mod.DRINK_S // 60)))
+                self.say("coliseo: %s buys %s at the bar (%d coins)" % (c.ladder_why, name, price))
+        if op in (7, 8):            # (a drink: its buyer now; the others see it at their next look, every 3 s in there)
             self.coli_send(c, now)
         else:
             self.coli_all(now)
@@ -3869,6 +3877,18 @@ class Lobby(TourneyMixin):
                 role = 1 if acc == f["a"] else 2 if acc == f["b"] else 0
                 side, put, would = col.mine(acc) if (acc is not None and f["state"] >= cm.COUNTDOWN) else (None, 0, 0)
                 out.append("me %d %d %d %d %d %d" % (role, 0 if side is None else side + 1, put, would, 1 if f["a"] in f["start"] else 0, 1 if f["b"] in f["start"] else 0))
+        # (2026-12-21) the bar: the drinks' prices, this game's own drink, who carries one (an older game skips these lines)
+        out.append("dp " + " ".join(str(p) for _n, p in cm.DRINKS))
+        dk = col.drinkers()
+        if acc in dk:
+            out.append("dm %d %d" % dk[acc])
+        who = []
+        for a, (k, _left) in dk.items():
+            x = self.client_of_acc(a)
+            if x is not None and len(who) < 16:
+                who.append("%08x:%d" % (x.ip, k))
+        if who:
+            out.append("dr " + " ".join(who))
         last = col.last
         if last is not None and time.time() - last["at"] < COLI_LAST_FOR:
             w = last["winner"]
@@ -3898,7 +3918,7 @@ class Lobby(TourneyMixin):
         got = col.tick()
         if got == "expired":
             for acc in (f["a"], f["b"]):
-                self.coli_say(self.client_of_acc(acc), "El reto del Coliseo vencio.")
+                self.coli_say(self.client_of_acc(acc), "El reto del Palenque vencio.")
             return self.coli_all(now)
         f = col.f
         if f is not None and f["state"] == cm.COUNTDOWN and col.left() == 0:
@@ -3911,13 +3931,13 @@ class Lobby(TourneyMixin):
                 if self.coli_wait is None:
                     self.coli_wait = now
                     for x in (a, b):
-                        self.coli_say(x, "El set del Coliseo te espera: termina lo que haces y vuelve ya.")
+                        self.coli_say(x, "El set del Palenque te espera: termina lo que haces y vuelve ya.")
                 if now - self.coli_wait >= COLI_WAIT_FOR or self.tourneys is None:
                     self.coli_wait = None
                     self.say("coliseo %d: a fighter was not there %d s after the countdown: cancelled, everything back" % (f["id"], COLI_WAIT_FOR))
                     col.settle(None, "a fighter was not there")
                     for x in (a, b):
-                        self.coli_say(x, "La pelea del Coliseo se cancelo porque un peleador no llego: todas las SotoCoins se devolvieron.")
+                        self.coli_say(x, "La pelea del Palenque se cancelo porque un peleador no llego: todas las SotoCoins se devolvieron.")
             return self.coli_all(now)
         active = col.f is not None and col.f["state"] >= cm.COUNTDOWN
         recent = col.last is not None and time.time() - col.last["at"] < 15.0
@@ -3947,7 +3967,7 @@ class Lobby(TourneyMixin):
         self.shop.set_tid(f["cid"], t.id)
         col.set_started(t.id)
         for x, y in ((a, b), (b, a)):
-            self.coli_say(x, "Empieza el set del Coliseo contra %s: a %d games. Se abre la pantalla del set." % (y.ladder_why, f["ft"]))
+            self.coli_say(x, "Empieza el set del Palenque contra %s: a %d games. Se abre la pantalla del set." % (y.ladder_why, f["ft"]))
         self.say("coliseo %d: %s: the set began (set %d, first to %d)" % (f["id"], self.coli_names(f), t.id, f["ft"]))
         self.t_changed(t, now)
 
@@ -3995,13 +4015,13 @@ class Lobby(TourneyMixin):
             if x is None:
                 continue
             if res["winner"] is None:
-                self.coli_say(x, "La pelea del Coliseo se cancelo: tus SotoCoins se devolvieron.")
+                self.coli_say(x, "La pelea del Palenque se cancelo: tus SotoCoins se devolvieron.")
             elif acc in (f["a"], f["b"]):
-                self.coli_say(x, "Ganaste en el Coliseo: +%d SotoCoins." % d if d > 0 else "Perdiste en el Coliseo: %d SotoCoins." % d)
+                self.coli_say(x, "Ganaste en el Palenque: +%d SotoCoins." % d if d > 0 else "Perdiste en el Palenque: %d SotoCoins." % d)
             else:
-                self.coli_say(x, "%s gano en el Coliseo: +%d SotoCoins del pozo." % (f["names"][res["winner"]], d) if d > 0 else
-                              "%s gano en el Coliseo: tus SotoCoins volvieron (nadie puso al otro lado)." % f["names"][res["winner"]] if d == 0 else
-                              "%s gano en el Coliseo: perdiste %d SotoCoins." % (f["names"][res["winner"]], -d))
+                self.coli_say(x, "%s gano en el Palenque: +%d SotoCoins del pozo." % (f["names"][res["winner"]], d) if d > 0 else
+                              "%s gano en el Palenque: tus SotoCoins volvieron (nadie aposto al otro lado)." % f["names"][res["winner"]] if d == 0 else
+                              "%s gano en el Palenque: perdiste %d SotoCoins." % (f["names"][res["winner"]], -d))
         self.coli_all(now)
 
     def mm_block(self, c, h):
