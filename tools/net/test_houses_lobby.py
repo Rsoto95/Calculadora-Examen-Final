@@ -108,7 +108,7 @@ class HousesLobbyTest(M.MoneymatchTest):
         self.assertEqual(v["vw"], ["%d 0 1 1 3 Casa Legacy" % hid])
         self.assertEqual(sorted(v["hm"]), ["1 1 1 Rober", "2 0 1 napky"])
         self.assertIn("Comprado", house(b, 8, 28)["ms"][0])
-        self.assertEqual(self.balance("napky"), 850)
+        self.assertEqual(self.balance("napky"), 700)
         house(b, 1, hid, 2)
         v = house(b, 9, 28, 4, 5 | 1 << 8)
         self.assertEqual([x.split()[1:] for x in v["fp"]], [["28", "4", "5", "1", "2"]])

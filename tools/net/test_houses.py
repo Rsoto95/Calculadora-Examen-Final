@@ -131,17 +131,18 @@ class HousesTest(unittest.TestCase):
         hid = self.team()
         self.assertIsNone(self.hs.place(self.a, hid, 0, 1, 5, 6, 0))       # a free piece: no purchase
         self.assertIn("compralo", self.hs.place(self.a, hid, 0, 34, 8, 8, 0))
-        self.assertIsNone(self.hs.buy(self.a, 34))                         # a piano: 350
-        self.assertEqual(self.shop.balance(self.a), 650)
+        self.assertIsNone(self.hs.buy(self.a, 34))                         # a piano: 900
+        self.assertEqual(self.shop.balance(self.a), 100)
         self.assertEqual(self.hs.inventory(self.a), {34: 1})
         self.assertIsNone(self.hs.place(self.a, hid, 1, 34, 4, 5, 1))
         self.assertEqual(self.hs.inventory(self.a), {})
         self.assertIn("otro integrante", self.hs.place(self.b, hid, 1, 1, 3, 3, 0))     # another member's room
         self.assertIn("viven", self.hs.place(self.c, hid, 0, 1, 3, 3, 0))               # not of the house
-        self.assertIsNone(self.hs.buy(self.a, 35))                         # a grand piano: 500
-        self.assertIn("No te alcanza", self.hs.buy(self.a, 35))
-        self.assertEqual(self.shop.balance(self.a), 150)
-        self.assertIsNone(self.hs.place(self.a, hid, 0, 35, 12, 9, 0))
+        self.assertIn("No te alcanza", self.hs.buy(self.a, 35))            # a grand piano: 1500
+        self.assertIsNone(self.hs.buy(self.a, 44))                         # a ball: 100
+        self.assertIn("No te alcanza", self.hs.buy(self.a, 44))
+        self.assertEqual(self.shop.balance(self.a), 0)
+        self.assertIsNone(self.hs.place(self.a, hid, 0, 44, 12, 9, 0))
         item = self.hs.placed(hid, 1)[0]
         self.assertEqual(item[1:], (34, 4, 5, 1, 1))
         self.assertIn("otro integrante", self.hs.pick(self.b, item[0]))
@@ -149,7 +150,7 @@ class HousesTest(unittest.TestCase):
         self.assertEqual(self.hs.inventory(self.a), {34: 1})
         free = self.hs.placed(hid, 0)[0]
         self.assertIsNone(self.hs.pick(self.a, free[0]))                   # a free piece picked up: just gone
-        self.assertEqual([r[1] for r in self.hs.placed(hid, 0)], [35])
+        self.assertEqual([r[1] for r in self.hs.placed(hid, 0)], [44])
         self.assertIn("gratis", self.hs.buy(self.a, 1))
 
     def test_leaving(self):
