@@ -3946,7 +3946,8 @@ static void hs_background(ImDrawList *dl, float W, float H) {
 #include "juke_screen.inc"                             /* (2026-12-15) the Ranked Room's jukebox */
 #include "yt_screen.inc"                               /* (2026-12-16) the Ranked Room's YouTube TV */
 #include "voice_screen.inc"                            /* (2026-12-16) the voice chat */
-#include "coli_screen.inc"                             /* (2026-12-15) Smash Town's Coliseo: one big moneymatch at a time */
+#include "coli_screen.inc"
+#include "house_screen.inc"                            /* (2026-12-22) Smash Town's team houses: found one, invite, furniture */                             /* (2026-12-15) Smash Town's Coliseo: one big moneymatch at a time */
 #include "arcade_screen.inc"                           /* (2026-12-15) the arcade machines (after the map: its helpers) */                                 /* (2026-12-14) the Ranked Room's map */
 /* (2026-12-16, owner: "cuando me abre esta ventana si te fijas me saca de las rooms y me regresa al main menu eso esta
  * mal"; his choice: "la sala detras, oscurecida") the Tournament and the Replays / Shop screens close the rooms' screen
@@ -4008,6 +4009,7 @@ static void draw_hall_screen_(void) {
     hs_events(&h);
     jk_frame(&h);                                        /* (2026-12-15) the jukebox: the song of now (juke.c) */
     yt_frame(&h);                                        /* (2026-12-16) the YouTube TV: the lobby's state, the browser window */
+    ho_frame(&h);                                        /* (2026-12-22) the team houses: the lobby's state */
     cl_frame(&h);                                        /* (2026-12-15) the Coliseo: the lobby's state */
     char t[160], cut[160];
     /* the header: a dark band, the red title tab (Smash's), the room's code and counts on the right */
@@ -4731,7 +4733,7 @@ static void draw_hall_screen_(void) {
         else if (!rbn_hs_waiting() && !nnhid_pilot_on() && h.state != NET_HP_PLAYING) hs_button(dl, f, bs, &bx, by, "+", "Get ready");
         int wt_ = h.state == NET_HP_QUEUED && hall_watcher(&h, h.me);
         if (map_ && g_hm_tsit) hs_button(dl, f, bs, &bx, by, "B", "Stand up");      /* (2026-12-14) the Tournament Room */
-        else if (map_ && g_hm_room != 0 && h.state == NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "B", g_hm_room == HM_COLI ? "Out to Smash Town" : "Back to the Ranked Room");
+        else if (map_ && g_hm_room != 0 && h.state == NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "B", g_hm_room == HM_BROOM ? (cl_es() ? "Volver a la sala" : "Back to the house") : g_hm_room == HM_COLI || g_hm_room == HM_HOUSE ? "Out to Smash Town" : "Back to the Ranked Room");
         else hs_button(dl, f, bs, &bx, by, "B", h.state == NET_HP_FREE ? (cl_es() ? "Salir" : "Exit") : wt_ ? "Stop watching" : h.state == NET_HP_QUEUED ? "Leave the line" : h.ready_me == 1 ? "Cancel the start" : "Stand up");
         if (h.state == NET_HP_QUEUED) hs_button(dl, f, bs, &bx, by, "Y", wt_ ? "Stop watching" : "Leave the line"); else if (h.state != NET_HP_FREE) hs_button(dl, f, bs, &bx, by, "Y", "Stand up");
         else hs_button(dl, f, bs, &bx, by, "Y", "Replays");      /* (2026-12-05) */

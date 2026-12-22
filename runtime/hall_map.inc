@@ -87,23 +87,42 @@ struct HmRoom {
  * y ahi esta el edificio de el coliseo") four rooms: 0 the Ranked Room (the Smash House), 1 its Tournament Room, 2 SMASH TOWN
  * (outside: through the Ranked Room's door at the bottom), 3 the COLISEO (a building of the town; coli_screen.inc). A walker's
  * room is two bits of its look: 8 and 0x40 (lobby 3.10). */
-enum { HM_ROOMS = 4, HM_TOWN = 2, HM_COLI = 3 };
+/* (2026-12-22, owner: "casas ... para cada uno de los equipos y que ellos puedan decorar"; "cuartos tambien para cada
+ * integrante") two more rooms, each one shell for many: 4 a TEAM HOUSE's common room, 5 a member's room. Which house and
+ * which member's: g_hm_house / g_hm_hroom (house_screen.inc; on the wire: Smash Town's bits + house * 16 + room, lobby 3.21). */
+enum { HM_ROOMS = 6, HM_TOWN = 2, HM_COLI = 3, HM_HOUSE = 4, HM_BROOM = 5 };
+static int g_hm_house, g_hm_hroom;                      /* the team house this player is in (rooms 4 / 5) and, in room 5, whose room (the member's slot 1..8) */
 static HmRoom g_hmr[HM_ROOMS];
 static int g_hm_room;                                   /* the room this player is in */
 #define g_hm (g_hmr[g_hm_room])
-static const char *const k_hm_base[HM_ROOMS] = {"hall_map", "hall_tmap", "hall_town", "hall_colis"};
-static const char *const k_hm_name[HM_ROOMS] = {"the Ranked Room", "the Tournament Room", "Smash Town", "the Palenque"};
-static const char *const k_hm_title[HM_ROOMS] = {"RANKED ROOM", "TOURNAMENT ROOM", "SMASH TOWN", "EL PALENQUE"};
+static const char *const k_hm_base[HM_ROOMS] = {"hall_map", "hall_tmap", "hall_town", "hall_colis", "hall_house", "hall_broom"};
+static const char *const k_hm_name[HM_ROOMS] = {"the Ranked Room", "the Tournament Room", "Smash Town", "the Palenque", "a team house", "a member's room"};
+static const char *const k_hm_title[HM_ROOMS] = {"RANKED ROOM", "TOURNAMENT ROOM", "SMASH TOWN", "EL PALENQUE", "CASA", "CUARTO"};
 static int hm_look_room(int look) { return ((look & 8) ? 1 : 0) | ((look & 0x40) ? 2 : 0); }
-static int hm_room_bits(int room) { return ((room & 1) ? 8 : 0) | ((room & 2) ? 0x40 : 0); }
+static int hm_room_bits(int room) { return room >= HM_HOUSE ? 0x40 : ((room & 1) ? 8 : 0) | ((room & 2) ? 0x40 : 0); }      /* (a house: the town's bits, see above) */
+static int hm_where(void) { return g_hm_room >= HM_HOUSE ? g_hm_house * 16 + (g_hm_room == HM_BROOM ? g_hm_hroom : 0) : 0; }
+/* a walker the lobby told of is in the room (and the house, and the member's room) this player is in */
+static int hm_walk_here(const NetHallWalker *w) {
+    const int wr = w->house ? ((w->house & 15) ? HM_BROOM : HM_HOUSE) : hm_look_room(w->look);
+    return wr == g_hm_room && (g_hm_room < HM_HOUSE || w->house == hm_where());
+}
 /* the room to walk into next on the way from one room to another (the town is between the Smash House and the Coliseo) */
 static int hm_next_room(int from, int to) {
     if (from == to) return to;
+    if (from == HM_BROOM) return HM_HOUSE;
+    if (from == HM_HOUSE) return HM_TOWN;
     if (from == 1) return 0;
     if (from == HM_COLI) return HM_TOWN;
     if (from == HM_TOWN) return to == HM_COLI ? HM_COLI : 0;
     return to == 1 ? 1 : HM_TOWN;
 }
+static void ho_open(const char *why);                   /* house_screen.inc: the team houses' screen (the list; found one) */
+static void ho_decor(const char *why);                  /* ... the furniture of the room this player is in */
+static void ho_entered(void);                           /* ... this player walked into a house's room: its state is asked for */
+static const char *ho_room_of(int slot);                /* ... the member whose room that door of the house is ("": nobody's) */
+static int ho_solid(int tx, int ty);                    /* ... a piece of furniture stands on that tile of the room */
+static void ho_furn_draw(ImDrawList *dl, ImVec2 o, float z, int pass, float y0, float y1);      /* ... the room's furniture: pass 0 the flat pieces, 1 the standing ones whose foot is in y0 < y <= y1 */
+static void ho_map_draw(ImDrawList *dl, ImFont *f, ImVec2 o, float z, float H);      /* ... the piece being placed, the cursor */
 static void cl_open(int tab, const char *why);          /* coli_screen.inc: the Coliseo's screen (0: the fight / the pool, 1: set up a fight) */
 static int cl_keys(uint64_t down);
 static void cl_drink_draw(ImDrawList *dl, uint32_t ip, ImVec2 at, float z);      /* (2026-12-21) the drink a player bought at the bar, in its hand */
@@ -333,7 +352,7 @@ static int hm_solid(float x, float y) {
     if (x < 0 || y < 0) return 1;
     int tx = (int)(x / g_hm.ts), ty = (int)(y / g_hm.ts);
     if (tx >= g_hm.w || ty >= g_hm.h) return 1;
-    return g_hm.solid[ty * g_hm.w + tx];
+    return g_hm.solid[ty * g_hm.w + tx] || (g_hm_room >= HM_HOUSE && ho_solid(tx, ty));      /* (2026-12-22: a house's furniture) */
 }
 static int hm_blocked(float x, float y) {               /* the feet: 10 px wide, 6 px deep */
     return hm_solid(x - 5, y - 1) || hm_solid(x + 5, y - 1) || hm_solid(x - 5, y - 6) || hm_solid(x + 5, y - 6);
@@ -373,6 +392,9 @@ static const char *hm_place_label(const char *name) {
     if (!strcmp(name, "jukebox")) return "Choose a SONG at the ROCOLA";
     if (!strcmp(name, "town")) return g_hm_room == HM_COLI ? "Out to SMASH TOWN" : g_hmr[HM_TOWN].ok ? "Go out to SMASH TOWN" : "SMASH TOWN (close and open the game to get it)";
     if (!strcmp(name, "house")) return "Into the SMASH HOUSE (the Ranked Room)";
+    if (!strcmp(name, "soon1")) return cl_es() ? "LAS CASAS: las casas de los equipos" : "LAS CASAS: the team houses";      /* (2026-12-22) */
+    if (!strncmp(name, "cuarto", 6)) { static char b_[80]; const char *w_ = ho_room_of(atoi(name + 6)); if (!w_[0]) return cl_es() ? "Cuarto libre" : "A free room"; snprintf(b_, sizeof b_, cl_es() ? "Entrar al cuarto de %s" : "Into %s's room", w_); return b_; }
+    if (!strcmp(name, "casa")) return cl_es() ? "Volver a la sala de la casa" : "Back to the house";
     if (!strcmp(name, "coliseo")) return g_hmr[HM_COLI].ok ? "Into EL PALENQUE" : "EL PALENQUE (close and open the game to get it)";
     if (!strcmp(name, "board")) return cl_fight_on() ? "The Palenque's fight: who, when" : "The Palenque's board";
     if (!strcmp(name, "colidesk")) return "Set up a fight at the BETTING TABLE";
@@ -398,6 +420,9 @@ static const char *hm_place_title(const char *name) {
     if (!strcmp(name, "town")) return "SMASH TOWN";
     if (!strcmp(name, "house")) return "SMASH HOUSE";
     if (!strcmp(name, "coliseo")) return "EL PALENQUE";
+    if (!strcmp(name, "soon1")) return "LAS CASAS";
+    if (!strncmp(name, "cuarto", 6)) { static char b_[40]; const char *w_ = ho_room_of(atoi(name + 6)); snprintf(b_, sizeof b_, "%s", w_[0] ? w_ : "-"); return b_; }
+    if (!strcmp(name, "casa")) return cl_es() ? "SALA" : "HOUSE";
     if (!strcmp(name, "board")) return "BOARD";
     if (!strcmp(name, "colidesk")) return "APUESTAS";
     if (!strcmp(name, "bar")) return "BARRA";
@@ -454,6 +479,9 @@ static void hm_send(const NetHall *h, int force) {     /* this player's walker, 
     if (g_hm_emo && k_hm_emo_secs[g_hm_emo] > 0 && ImGui::GetTime() - g_hm_emo_t > k_hm_emo_secs[g_hm_emo]) g_hm_emo = 0;      /* (2026-12-16) the emote is over */
     if (g_hm_tsit || g_hm_walking) g_hm_emo = 0;
     int emo = g_hm_emo & 7;
+    static int sent_where = -1; const int where = hm_where();
+    net_hall_walk_where(where);                         /* (lobby 3.21) which team house, which room of it */
+    if (where != sent_where) { sent_where = where; force = 1; }
     int changed = x != g_hm_sent_x || y != g_hm_sent_y || look != g_hm_sent_look || g_hm_avatar != g_hm_sent_av || g_hm_code != g_hm_sent_code || emo != g_hm_sent_emo;
     if (!force && !(changed && now - g_hm_sent_t >= 125) && now - g_hm_sent_t < 1000) return;
     net_hall_walk_send(x, y, look, (g_hm_avatar < 0 ? 0 : g_hm_avatar & 31) | emo << 5, g_hm_code);
@@ -473,6 +501,7 @@ static void hm_enter_room(int room, float x, float y, const char *why) {
     printf("menu: hall map: in %s (%s)\n", k_hm_name[room], why); fflush(stdout);
     if (room == HM_TOWN && ImGui::GetCurrentContext()) hs_toast(cl_fight_on() ? "SMASH TOWN: a fight is on at EL PALENQUE (the shed with the tin roof)" : "SMASH TOWN: EL PALENQUE is the shed with the tin roof; the Smash House is behind you", IM_COL32(255, 196, 60, 255));
     if (room == HM_COLI && ImGui::GetCurrentContext()) { net_coli_op(NET_COLI_LOOK, 0, 0, 0); hs_toast(cl_es() ? "EL PALENQUE: una pelea a la vez. La mesa de APUESTAS la arma, el REDONDEL la muestra, la BARRA vende bebidas" : "EL PALENQUE: one fight at a time. The BETTING TABLE sets it up, the PIT shows it, the BAR sells drinks", IM_COL32(255, 196, 60, 255)); }
+    if (room >= HM_HOUSE) ho_entered();                 /* (2026-12-22) a team house: its furniture, who lives there */
     if (room == 1 && ImGui::GetCurrentContext()) {
         const NetTourney *t = hm_tour();
         if (!t->focus && t->own_id) net_tourney_look(t->own_id);      /* (the stations' sets: of this player's tournament) */
@@ -495,6 +524,10 @@ static void hm_door_step(void) {
         dir = R.dr[i].dir;
         x = (R.dr[i].x0 + R.dr[i].x1) * 0.5f; y = (R.dr[i].y0 + R.dr[i].y1) * 0.5f + 6;
         if (dir == 0) x = (float)R.dr[i].x1 + 8; else if (dir == 2) x = (float)R.dr[i].x0 - 8; else if (dir == 1) y = (float)R.dr[i].y0 - 4; else y = (float)R.dr[i].y1 + 22;
+    }
+    if (from >= HM_HOUSE && x < 0) {                    /* (2026-12-22) out of a house: at the houses' door in the town; out of a member's room: at its door in the house */
+        char want[16]; snprintf(want, sizeof want, from == HM_HOUSE ? "soon1" : "cuarto%d", g_hm_hroom);
+        for (int i = 0; i < R.npl; i++) if (!strcmp(R.pl[i].name, want)) { x = (float)R.pl[i].x; y = (float)R.pl[i].y + 4; dir = 3; }
     }
     hm_enter_room(to, x, y, "the door");
     if (x >= 0) { g_hm_dir = dir; g_hm_walk_in_dir = dir; g_hm_walk_in_until = ImGui::GetTime() + 0.55; }
@@ -757,7 +790,8 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         if (down & BIT(B_A)) { hm_tseat_a(g_hm_tsit); return BIT(B_A); }
         return 0;
     }
-    if (g_hm_room != 0 && !g_hm_tsit && (down & BIT(B_B))) { hm_door_go(g_hm_room == HM_COLI ? HM_TOWN : 0, "B"); return BIT(B_B); }
+    if (g_hm_room != 0 && !g_hm_tsit && (down & BIT(B_B))) { hm_door_go(g_hm_room == HM_BROOM ? HM_HOUSE : g_hm_room == HM_COLI || g_hm_room == HM_HOUSE ? HM_TOWN : 0, "B"); return BIT(B_B); }
+    if (g_hm_room >= HM_HOUSE && (down & BIT(B_Y))) { ho_decor("Y"); return used | BIT(B_Y); }      /* (2026-12-22) a team house: the room's furniture */
     /* (2026-12-15) a Coliseo fight is announced or on, and this player is free somewhere else: Y walks it there */
     if ((down & BIT(B_Y)) && !sitting && g_hm_room != HM_COLI && cl_fight_on() && hm_room_can(HM_TOWN) && hm_room_can(HM_COLI)) {
         g_hm_auto_want = -1; hs_toast("Walking to EL PALENQUE (a direction or B: walk yourself)", IM_COL32(255, 196, 60, 255)); return used | BIT(B_Y);
@@ -880,6 +914,13 @@ static uint64_t hm_tick(const NetHall *h, uint64_t b, uint64_t down, int can) {
         else if (!strcmp(nm, "board") || !strcmp(nm, "ring")) cl_open(0, nm);      /* coli_screen.inc */
         else if (!strcmp(nm, "colidesk")) cl_open(1, nm);
         else if (!strcmp(nm, "bar")) cl_open(2, nm);      /* (2026-12-21) EL PALENQUE's bar: the drinks */
+        else if (!strcmp(nm, "soon1")) ho_open("A at the houses' door");      /* (2026-12-22) LAS CASAS: the team houses (house_screen.inc) */
+        else if (!strncmp(nm, "cuarto", 6)) {           /* a member's room of the house this player is in */
+            const int slot = atoi(nm + 6);
+            if (!ho_room_of(slot)[0]) hs_toast(cl_es() ? "Ese cuarto todavía no es de nadie" : "That room is nobody's yet", IM_COL32(200, 210, 240, 255));
+            else { g_hm_hroom = slot; hm_door_go(HM_BROOM, "A at a member's door"); }
+        }
+        else if (!strcmp(nm, "casa")) hm_door_go(HM_HOUSE, "A at the room's door");
         else if (!strncmp(nm, "soon", 4)) hs_toast("Coming soon: more places for Smash Town", IM_COL32(200, 210, 240, 255));
         else if (!strcmp(nm, "replays")) {
             if (h->state == NET_HP_FREE) rs_open(0, "the map's replays");
@@ -1084,7 +1125,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     int nwk = net_hall_walk_get(wk, NET_HALL_MEMBERS);
     {   /* the others' shown places move toward what the lobby says (snap when far); only the ones in this room */
         for (int i = 0; i < nwk; i++) {
-            if (wk[i].ip == h.me || wk[i].look == 0xFF || hm_look_room(wk[i].look) != room) continue;
+            if (wk[i].ip == h.me || wk[i].look == 0xFF || !hm_walk_here(&wk[i])) continue;
             int at = -1; for (int j = 0; j < g_hm_nshow; j++) if (g_hm_show[j].ip == wk[i].ip) at = j;
             float tx = (float)wk[i].x, ty = (float)wk[i].y;
             if (at < 0) { at = g_hm_nshow < NET_HALL_MEMBERS ? g_hm_nshow++ : 0; g_hm_show[at].ip = wk[i].ip; g_hm_show[at].x = tx; g_hm_show[at].y = ty; }
@@ -1102,7 +1143,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         e.av = m->ip == h.me ? g_hm_avatar : hm_avatar_of(m->ip);
         if (m->ip == h.me) e.code = g_hm_code;
         int placed = 0, elsewhere = 0;
-        if (m->ip != h.me) for (int j = 0; j < nwk; j++) if (wk[j].ip == m->ip && wk[j].look != 0xFF && hm_look_room(wk[j].look) != room) elsewhere = 1;      /* (walking in the other room) */
+        if (m->ip != h.me) for (int j = 0; j < nwk; j++) if (wk[j].ip == m->ip && wk[j].look != 0xFF && !hm_walk_here(&wk[j])) elsewhere = 1;      /* (walking in the other room) */
         for (int s = 0; s < h.nstations && !placed && room == 0; s++) {
             const NetHallStation *st = &h.stations[s];
             if (st->number < 1 || st->number > HM_STATIONS || !g_hm.st[st->number].on) continue;
@@ -1169,6 +1210,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     auto S = [&](float x, float y) { return ImVec2(o.x + x * z, o.y + y * z); };
     dl->PushClipRect(v0, v1, true);
     dl->AddImage((ImTextureID)(intptr_t)lo, o, ImVec2(o.x + mw, o.y + mh));
+    if (room >= HM_HOUSE) ho_furn_draw(dl, o, z, 0, 0, 0);      /* (2026-12-22) a team house's rugs and posters, under everyone */
     if (room == 1 || room == 0) hm_stage_draw(dl, f, F, o, z, H, meX, meY, 1, room);      /* (2026-12-15) the giant screen and the stage's lights, under the players */
     /* the stations' state over their TVs: the number on a pill (red: a battle, amber: about to play, blue: one waiting) */
     const int my_t = room == 1 ? hm_tflow() : 0;
@@ -1227,7 +1269,10 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     /* the players, the farthest first */
     for (int i = 1; i < nents; i++) { HmEnt e = ents[i]; int j = i - 1; while (j >= 0 && ents[j].y > e.y) { ents[j + 1] = ents[j]; j--; } ents[j + 1] = e; }
     const int fr_idle = (int)(now * 6) % 6, fr_walk = (int)(now * 10) % 6;
-    for (int ei = 0; ei < nents; ei++) {
+    float furn_y = -1.0f;                               /* (2026-12-22) a house's furniture, in order with the players: what stands behind each one first */
+    for (int ei = 0; ei <= nents; ei++) {
+        if (room >= HM_HOUSE) { const float upto = ei < nents ? ents[ei].y : 1e9f; ho_furn_draw(dl, o, z, 1, furn_y, upto); furn_y = upto; }
+        if (ei == nents) break;
         const HmEnt &e = ents[ei];
         ImVec2 feet = S(e.x, e.y);
         if (!e.sit) dl->AddCircleFilled(ImVec2(feet.x, feet.y - z), 5 * z, IM_COL32(0, 0, 0, 60), 12);      /* (its shadow) */
@@ -1251,6 +1296,7 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
     }
     if (room == HM_COLI) cl_ring_draw(dl, f, F, o, z, H, ct, cw, ch);      /* (2026-12-15) the fighters in the ring, the board over it */
     if (hi) dl->AddImage((ImTextureID)(intptr_t)hi, o, ImVec2(o.x + mw, o.y + mh));
+    if (room >= HM_HOUSE) ho_map_draw(dl, f, o, z, H);  /* (2026-12-22) the piece being placed */
     if (hm_xmas() && room == HM_TOWN) {                 /* (2026-12-16) Christmas: snow falling on Smash Town */
         for (int i = 0; i < 140; i++) {
             float sp = 10.0f + (float)(i % 7) * 3.0f, x0 = (float)((i * 7919) % 997) / 997.0f * (float)lw;
@@ -1600,8 +1646,8 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         }
     }
     /* the frame, the room's name, and what A does now (or how to walk) */
-    static const ImU32 k_frame[HM_ROOMS] = {IM_COL32(110, 96, 200, 255), IM_COL32(230, 90, 170, 255), IM_COL32(90, 190, 120, 255), IM_COL32(240, 170, 50, 255)};
-    static const ImU32 k_name[HM_ROOMS] = {IM_COL32(190, 180, 255, 255), IM_COL32(255, 140, 200, 255), IM_COL32(170, 240, 190, 255), IM_COL32(255, 210, 110, 255)};
+    static const ImU32 k_frame[HM_ROOMS] = {IM_COL32(110, 96, 200, 255), IM_COL32(230, 90, 170, 255), IM_COL32(90, 190, 120, 255), IM_COL32(240, 170, 50, 255), IM_COL32(200, 150, 100, 255), IM_COL32(150, 180, 220, 255)};
+    static const ImU32 k_name[HM_ROOMS] = {IM_COL32(190, 180, 255, 255), IM_COL32(255, 140, 200, 255), IM_COL32(170, 240, 190, 255), IM_COL32(255, 210, 110, 255), IM_COL32(255, 220, 170, 255), IM_COL32(200, 225, 255, 255)};
     dl->AddRect(v0, v1, k_frame[room], H * 0.01f, 0, H * 0.003f);
     {   const char *rn = k_hm_title[room]; float rs = H * 0.022f;
         hs_pill(dl, f, rs, v0.x + hs_w(f, rs, rn) * 0.5f + rs * 1.2f, v0.y + rs * 1.3f, rn, IM_COL32(15, 12, 30, 215), k_name[room], 1); }
@@ -1616,7 +1662,9 @@ static void draw_hall_map(ImDrawList *dl, ImFont *f, ImFont *F, const NetHall &h
         else if (room == 1 && my_t && hm_tour()->onst_tid && hm_tour()->onst_station == my_t) snprintf(what, sizeof what, "%s", "Your set is ON THE STAGE: walk up to the stage's desk (gold) and sit down");
         else if (room == 1 && my_t) snprintf(what, sizeof what, "Your set: walk to station %d (gold) and sit down", my_t);
         else if (room != HM_COLI && cl_fight_on()) snprintf(what, sizeof what, "%s", "A FIGHT at EL PALENQUE: press Y to walk there");
-        else if (room == HM_TOWN) snprintf(what, sizeof what, "%s", "Smash Town: walk to EL PALENQUE or back into the SMASH HOUSE (B)");
+        else if (room == HM_TOWN) snprintf(what, sizeof what, "%s", "Smash Town: walk to EL PALENQUE, to LAS CASAS (the team houses) or back into the SMASH HOUSE (B)");
+        else if (room == HM_HOUSE) snprintf(what, sizeof what, "%s", cl_es() ? "Casa de equipo: Y decorar  -  las puertas de arriba son los cuartos  -  B: salir al pueblo" : "Team house: Y furniture  -  the doors at the top are the members' rooms  -  B: out to the town");
+        else if (room == HM_BROOM) snprintf(what, sizeof what, "%s", cl_es() ? "Cuarto: Y decorar (solo su dueño)  -  B: volver a la sala" : "Room: Y furniture (its owner only)  -  B: back to the house");
         else if (room == HM_COLI) snprintf(what, sizeof what, "%s", "El Palenque: the betting table sets up a fight, the pit shows it, the bar sells drinks (B: out)");
         else snprintf(what, sizeof what, "%s", room == 1 ? "Walk to a station, the BRACKET TV or the door (B: back)  -  hold X: emotes" : room ? "Walk to a station, the board or the door (B: back)  -  hold X: emotes" : "Walk to a stool, a bench, a player or a place  -  hold X (or E): emotes");
         if (what[0]) {

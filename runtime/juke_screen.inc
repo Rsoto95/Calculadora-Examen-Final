@@ -380,7 +380,7 @@ static int jk_ambient(int hm_room, uint64_t *id, double *start) {
     /* (2026-12-21, owner: the Coliseo is EL PALENQUE now: "cambiarla a ambiente de cantina") guitars and a party band */
     static const uint64_t coli[] = {0x34788e563eull /* Zelda: Gerudo Valley */, 0x34b5b3e8e9ull /* Street Fighter II: Vega's stage */, 0x3249b92219ull /* Mario Sunshine: Delfino Plaza */,
                                     0x39ec9f0f8full /* Mario Odyssey: the Mario theme by the town's band */, 0x373719cc51ull /* Mario Odyssey: Jump Up, Super Star! */};
-    const uint64_t *L = hm_room == HM_TOWN ? town : coli; const int n = 5;
+    const uint64_t *L = hm_room == HM_COLI ? coli : town;      /* (2026-12-22: the team houses: the town's music) */ const int n = 5;
     static int was_room = -1, was_i = -1; static double began;
     uint32_t ms[5]; uint64_t total = 0;
     for (int i = 0; i < n; i++) { int k = juke_song_find(L[i]); ms[i] = 0; if (k >= 0) juke_song(k, NULL, NULL, NULL, &ms[i]); total += ms[i]; }

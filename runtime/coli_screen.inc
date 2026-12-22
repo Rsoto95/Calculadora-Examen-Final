@@ -40,6 +40,8 @@ static struct { uint32_t ip, code; int av; } g_cl_look[2];      /* the two fight
 static uint32_t g_cl_me;
 enum { CL_IDLE = 0, CL_SETUP, CL_MY_OFFER, CL_OFFER_TO_ME, CL_AGREED, CL_FIGHTER_WAIT, CL_FIGHTER_SET, CL_PUBLIC, CL_BUSY, CL_BAR };
 
+static int ho_keys(uint64_t down);                      /* house_screen.inc */
+static void ho_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H);
 static int cl_fight_on(void) { return g_cl_known && g_cl.state >= NET_COLI_COUNTDOWN; }
 static int cl_fighter(uint32_t ip) { return g_cl_known && g_cl.state == NET_COLI_SET && ip && (ip == g_cl.ip[0] || ip == g_cl.ip[1]); }
 static int cl_ctx(void) {
@@ -141,6 +143,7 @@ static void cl_act(int a) {
     }
 }
 static int cl_keys(uint64_t down) {                     /* its keys while open (1 = taken) */
+    if (g_cl_open == 2) return ho_keys(down);            /* (2026-12-22) the team houses' screen (house_screen.inc): the same flag, value 2 */
     if (!g_cl_open) return 0;
     if (g_cl_help) { if (down & (BIT(B_A) | BIT(B_B) | BIT(B_Y))) g_cl_help = 0; return 1; }
     if (down & BIT(B_B)) { if (cl_ctx() == CL_SETUP && g_cl_tab == 1 && 0) g_cl_tab = 0; else cl_act(CL_A_CLOSE); return 1; }
@@ -290,6 +293,7 @@ static void cl_card(ImDrawList *dl, ImFont *f, ImFont *F, ImVec2 a, ImVec2 b, in
     dl->AddText(f, H * 0.021f, ImVec2(a.x + H * 0.02f, y), IM_COL32(200, 210, 240, 255), t);
 }
 static void cl_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
+    if (g_cl_open == 2) { ho_draw(dl, f, F, W, H); return; }
     if (!g_cl_open) return;
     if (g_cl_help) { cl_draw_help(dl, f, F, W, H); return; }
     const ImU32 white = IM_COL32(245, 245, 250, 255), dim = IM_COL32(200, 205, 230, 255), gold = IM_COL32(255, 196, 60, 255);
