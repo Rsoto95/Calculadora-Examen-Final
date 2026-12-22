@@ -115,6 +115,7 @@ class Coliseo:
         self.last = None            # the last fight's result, shown a while: {"id", "names", "winner", "pay": {acc: delta}, "at"}
         self.n = 0                  # the announcements' counter (a new countdown: +1)
         self.drinks, self.dn = {}, 0    # (2026-12-21) the bar: {account: (kind, until)}; the purchases' counter
+        self.town = None            # (2026-12-22) town.Town: SE BUSCA's kings (the #1 and the champion) are fought here
         if lobby:                   # a lobby that stopped with a fight on: its set is gone: the public's coins back
             for (fid,) in self.db.execute("SELECT id FROM coli_fights WHERE state = 'open'").fetchall():
                 self._return_all(fid, "the lobby restarted")
@@ -170,8 +171,18 @@ class Coliseo:
         f = self.f
         if f is None or f["state"] not in (OFFER, AGREED) or acc not in (f["a"], f["b"]):
             return False
+        if f["state"] == OFFER and acc == f["b"]:
+            self._refused(f)
         self.f = None
         return True
+
+    def _refused(self, f):
+        """(2026-12-22) b said no to a's offer, or let it run out: if b is wanted (town.py's kings), more on its head"""
+        if self.town is not None:
+            try:
+                f["king_up"] = self.town.king_reject(f["b"], f["a"])
+            except Exception as e:      # (the poster never breaks the fight)
+                self.log("coliseo: wanted: %r" % (e,))
 
     def accept(self, b):
         f = self.f
@@ -238,6 +249,8 @@ class Coliseo:
             return None
         age = self.now() - f["at"]
         if (f["state"] == OFFER and age >= OFFER_S) or (f["state"] == AGREED and age >= AGREED_S):
+            if f["state"] == OFFER:
+                self._refused(f)
             self.f = None
             return "expired"
         if f["state"] == COUNTDOWN and age >= COUNTDOWN_S and not f.get("going"):
@@ -376,10 +389,16 @@ class Coliseo:
             return None
         sh = self.shop
         pay = {}
+        king = 0
         pool, _n, _s = self.pools()
         if winner in (0, 1):
             w, l = (f["a"], f["b"]) if winner == 0 else (f["b"], f["a"])
             sh.pay(f["cid"], w, why or "won the set")
+            if self.town is not None:                   # (2026-12-22) SE BUSCA: the loser was wanted: what was on its head
+                try:
+                    king = self.town.king_result(w, l)
+                except Exception as e:
+                    self.log("coliseo: wanted: %r" % (e,))
             pay[w], pay[l] = f["coins"], -f["coins"]
             bets = [(k, s, c, s_) for k, s, c, s_ in self.bets()]
             got = share_pool(bets, winner)
@@ -401,6 +420,6 @@ class Coliseo:
             with self.db:
                 pay.update(self._return_all(f["id"], why or "cancelled"))
         self.last = {"id": f["id"], "names": list(f["names"]), "winner": winner, "pay": pay, "at": self.now(), "score": list(f["score"]),
-                     "ft": f["ft"], "coins": f["coins"], "pool": pool, "a": f["a"], "b": f["b"]}
+                     "ft": f["ft"], "coins": f["coins"], "pool": pool, "a": f["a"], "b": f["b"], "king": king}
         self.f = None
         return self.last

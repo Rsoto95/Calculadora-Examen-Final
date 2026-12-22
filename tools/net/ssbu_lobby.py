@@ -251,6 +251,12 @@ try:                         # (2026-12-22) bounty.py, the same way: SE BUSCA (a
     _spec.loader.exec_module(bounty_mod)
 except (ImportError, OSError):
     bounty_mod = None
+try:                         # (2026-12-22) town.py, the same way: Smash Town's fountain, missions, shop, statues, ball, wanted kings
+    _spec = importlib.util.spec_from_file_location("town", os.path.join(os.path.dirname(os.path.abspath(__file__)), "town.py"))
+    town_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(town_mod)
+except (ImportError, OSError):
+    town_mod = None
 try:                         # (2026-12-10) shop.py, the same way: SotoCoins, the skin shop, moneymatches
     _spec = importlib.util.spec_from_file_location("shop", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shop.py"))
     shop_mod = importlib.util.module_from_spec(_spec)
@@ -271,7 +277,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.20"
+LOBBY_VERSION = "3.21"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -353,6 +359,21 @@ JUKE, JUKE_STATE = 60, 61
 # o si no pierde el set"). The walkers' look byte (HALL_POS) has a second room bit: 0x40 (0x08 | 0x40: 0 Ranked Room,
 # 0x08 Tournament Room, 0x40 Smash Town, 0x48 the Coliseo).
 COLI, COLI_STATE = 62, 63
+# 3.21 (2026-12-22, owner: "que mas le podriamos meter al smash town para que sea mas interactivo y la gente quiera volver"):
+# SMASH TOWN's own things (town.py). (76 / 77 are kept for the team houses' plan.)
+#   TOWN (game -> lobby): cookie u64, seq u16, op u8, arg u32, arg2 u32. An op other than TW_LOOK is done once a seq.
+#     TW_LOOK 0; TW_TOSS 1 (today's coin into the fountain); TW_WEAR 2 (buy a piece: arg = its kind 2 outfit / 3 hair /
+#     4 accessory, arg2 = its index); TW_PET 3 (buy the pet arg); TW_PET_SET 4 (take the pet arg out, 0 none);
+#     TW_KICK 5 (kick the ball: arg = the kick's direction, x i16 << 16 | y i16; never kept by seq)
+#   TOWN_STATE (lobby -> game): seq u16, part u8, parts u8, then text lines as SHOP_STATE's (town.Town.lines): "fn" the
+#     fountain, "mi" / "m" / "mb" the missions, "wt" a wanted king, "sx" a statue, "cs" clothes on sale, "lk" the pieces the
+#     shop locks, "ow" this player's, "pt" a pet, "pm" this player's pet, "pr" / "sk" the room's pets and streaks, "ms" the
+#     answer to the last op
+#   BALL (lobby -> the games in Smash Town): x i16, y i16, vx i16, vy i16 (the run's start, px and px / s), the run's age
+#     u16 ms, the left goal's score u16, the right one's u16, seq u16, goal u8, the last kicker's name[32]
+TOWN, TOWN_STATE, BALL = 80, 81, 82
+TW_LOOK, TW_TOSS, TW_WEAR, TW_PET, TW_PET_SET, TW_KICK = range(6)
+BALL_EVERY = 1.0                         # the ball's state goes out again this often (UDP drops some)
 # 3.12 (2026-12-16, owner: "el tele que dice replays ... un tele para ver youtube ... que si se pausa se pause para todos"):
 # the Ranked Room's YouTube TV. TV game -> lobby and TV_STATE lobby -> the room's games with the map: see tv.py. The video
 # comes from YouTube's own player in each game's browser window (the page GET /tv/p/<key>, its clock GET /tv/s/<key>).
@@ -612,6 +633,7 @@ class Client:
         self.shop_msg = ""
         self.shop_ver = 0
         self.coli_msg, self.coli_n = "", 0      # 3.10: the Coliseo's last message for this game (COLI_STATE "ms")
+        self.town_seq, self.town_msg, self.town_n = None, "", 0      # 3.21: the last TOWN op done and the message it left
         self.mm_msg = ""          # 3.5: the last moneymatch message (HALL_STATE "MM") and its number
         self.mm_n = 0
 
@@ -1593,6 +1615,7 @@ class TourneyMixin:
         self.t_pay_coins(t)
         self.t_money(t)
         self.t_coli(t, now)
+        self.t_town(t)
         self.tourneys.save(t)
         self.arena_child(t, now)                        # (2026-12-12) an arena's set over: its point
         for x in list(self.by_at.values()):
@@ -1652,6 +1675,23 @@ class TourneyMixin:
             paid.append({"name": en["name"], "place": place, "coins": int(pz[place - 1])})
             self.say("tournament %d \"%s\": SotoCoins of place %d: %s +%d (now %d)" % (t.id, t.name, place, en["name"], pz[place - 1], after))
         t.rules["coin_prizes_paid"] = {"at": int(time.time()), "who": paid}
+
+    def t_town(self, t):
+        """3.21 (owner: "que sea del campeon de el ultimo torneo"): a tournament over (not a ladder set, a moneymatch nor the
+        Palenque's): its champion is wanted (town.py's kings) and gets the square's statue; once"""
+        if self.town is None or t.state != "done" or t.is_ladder() or t.rules.get("town_champ"):
+            return
+        t.rules["town_champ"] = 1
+        try:
+            e = t.champion()
+            if e in (None, tournament_mod.BYE):
+                return
+            en = t.entrants[e]
+            if self.town.champion(bytes.fromhex(en["pid"]), t.id):
+                self.chat_all("SE BUSCA: %s gano el torneo \"%s\". Ganale un set en el Palenque y cobra la recompensa: %d SotoCoins."
+                              % (en["name"], t.name[:40], town_mod.KING_COINS))
+        except (ValueError, KeyError, IndexError, TypeError, sqlite3.Error) as ex:
+            self.say("town: the champion of tournament %d: %r" % (t.id, ex))
 
     def t_doc(self, t):
         """the bracket as text lines (the game parses them, net_relay.c tourney_doc)"""
@@ -2649,6 +2689,7 @@ class Lobby(TourneyMixin):
         self.shop = None          # 3.5: shop.Shop (main: with the ladder)
         self.coli = None          # 3.10: coliseo.Coliseo (main: with the shop)
         self.bounty = None        # 3.20 (2026-12-22): bounty.Bounty, SE BUSCA (main: with the shop)
+        self.town = None          # 3.21 (2026-12-22): town.Town, Smash Town's things (main: with the shop)
         self.coli_at = 0.0        # when COLI_STATE went to everyone last
         self.coli_wait = None     # when the countdown ended with a fighter away (COLI_WAIT_FOR)
         self.club_secret = None   # (2026-12-10) --club-invite-secret: signs the members' invitation links (alta.py checks them)
@@ -2902,6 +2943,8 @@ class Lobby(TourneyMixin):
             self.on_voice(c, p[12], now)                # 3.13
         elif kind == COLI and len(p) >= 20 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_coli(c, p, now)                     # 3.10
+        elif kind == TOWN and len(p) >= 23 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_town(c, p, now)                     # 3.21
         elif kind == ARC_IN and self.halls_on and 16 <= len(p) <= 12 + 96 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_arc_in(c, p)                        # 3.8
         elif kind == DATA and len(p) >= 16:
@@ -3582,6 +3625,8 @@ class Lobby(TourneyMixin):
                 self.close_room(r, "no advertisement for %d s" % ROOM_TIMEOUT)
         self.t_sweep(now)
         self.coli_sweep(now)                             # 3.10
+        if self.town is not None:                        # 3.21 (the figures kept for the statues)
+            self.town.flush()
         self.tv_results()                                # 3.12
         self.lq_sweep(now)
         self.hall_sweep(now)
@@ -3862,6 +3907,7 @@ class Lobby(TourneyMixin):
             if col.decline(acc):
                 self.coli_say(c, "Reto retirado.")
                 self.coli_say(other, "%s no acepto la pelea del Palenque." % c.ladder_why)
+                self.king_refused(f)
         elif op == 4:
             if f is not None and f["state"] == coliseo_mod.SET:
                 self.coli_say(c, "El set ya empezo: no se puede cancelar. Si te vas tienes 8 minutos para volver o pierdes el set.")
@@ -3904,6 +3950,98 @@ class Lobby(TourneyMixin):
             self.coli_send(c, now)
         else:
             self.coli_all(now)
+
+    def king_refused(self, f):
+        """3.21: the wanted one (town.py's kings) said no to a fight, or let it run out: more on its head, and it is told"""
+        up = f.get("king_up") if f else 0
+        if up:
+            self.say("coliseo: %s refused %s: %d coins more on its head" % (f["names"][1], f["names"][0], up))
+            self.chat_all("SE BUSCA: %s no acepto el reto de %s en el Palenque. Su recompensa sube %d SotoCoins." % (f["names"][1], f["names"][0], up))
+
+    # ---- 3.21 (2026-12-22): Smash Town (town.py)
+    def town_say(self, c, msg):
+        c.town_msg, c.town_n = msg, (c.town_n + 1) & 0xFF
+
+    @staticmethod
+    def in_town(x, now):
+        return x.walk is not None and x.walk_view and x.walk[2] & 0x48 == 0x40 and now - x.walk_at <= WALK_GONE
+
+    def on_town(self, c, p, now):
+        tw = self.town
+        seq, op, arg, arg2 = struct.unpack_from(">HBII", p, 12)
+        if tw is None:
+            return self.send(hdr(TOWN_STATE) + struct.pack(">HBB", seq, 0, 1) + b"off 1\n", c.at)
+        acc = c.ladder_id
+        if op == TW_KICK:                                # (never answered: the ball's own message tells)
+            if c.hall is not None and self.in_town(c, now):
+                dx, dy = struct.unpack(">hh", struct.pack(">I", arg))
+                if tw.ball.kick(c.ip, shown_name(c), c.walk[0], c.walk[1], dx, dy, now):
+                    self.ball_send(now)
+            return None
+        if op != TW_LOOK and seq != c.town_seq:
+            c.town_seq = seq
+            if acc is None:
+                self.town_say(c, "Necesitas una cuenta ranked.")
+            elif op == TW_TOSS:
+                why, prize, streak = tw.toss(acc)
+                self.town_say(c, why or ("La fuente te dio %d SotoCoins. Racha: %d dia%s." % (prize, streak, "" if streak == 1 else "s")))
+                if not why and streak >= town_mod.STREAK_FLAME and c.hall is not None:
+                    c.hall.roster_dirty = True
+            elif op == TW_WEAR:
+                kind = {v: k for k, v in town_mod.WEAR_KIND_N.items()}.get(arg)
+                why = tw.wear_buy(acc, kind, arg2) if kind else "Esa prenda no existe."
+                self.town_say(c, why or "Comprada. Pontela en el espejo de la Smash House.")
+            elif op == TW_PET:
+                why = tw.pet_buy(acc, arg)
+                self.town_say(c, why or "Es tuya. Ya te sigue por todos los cuartos.")
+            elif op == TW_PET_SET:
+                why = tw.pet_set(acc, arg)
+                self.town_say(c, why or ("Tu mascota te sigue." if arg else "Tu mascota se quedo en casa."))
+        self.town_send(c, seq if op != TW_LOOK else (c.town_seq or 0), now)
+
+    def town_send(self, c, seq, now):
+        """TOWN_STATE: the lines in parts of at most SHOP_PART bytes (a line never split)"""
+        h = c.hall
+        present = [(x.ip, x.ladder_id) for x in h.members if x.walk is not None] if h is not None else []
+
+        def ip_of(a):
+            x = self.client_of_acc(a)
+            return x.ip if x is not None and x.hall is not None and x.hall is h else None
+        try:
+            lines = self.town.lines(c.ladder_id, ip_of, present, c.town_msg, c.town_n)
+        except sqlite3.Error as e:
+            self.say("town: %r" % (e,))
+            lines = []
+        parts, cur = [], b""
+        for ln in lines:
+            b = ln.encode("utf-8", "replace")[:SHOP_PART - 1] + b"\n"
+            if len(cur) + len(b) > SHOP_PART:
+                parts.append(cur)
+                cur = b""
+            cur += b
+        parts.append(cur)
+        for i, part in enumerate(parts[:255]):
+            self.send(hdr(TOWN_STATE) + struct.pack(">HBB", seq or 0, i, min(len(parts), 255)) + part, c.at)
+
+    def ball_send(self, now, only=None):
+        b = self.town.ball
+        b.sent = now
+        st = b.state(now)
+        out = hdr(BALL) + struct.pack(">hhhhHHHHB", *[max(-32768, min(32767, v)) for v in st[:4]], st[4], min(st[5], 65535), min(st[6], 65535), st[7], st[8]) \
+            + st[9].encode("utf-8", "replace")[:NAME_LEN].ljust(NAME_LEN, b"\0")
+        for h in self.halls.values():
+            for x in ([only] if only is not None else h.members):
+                if x.hall is h and self.in_town(x, now):
+                    self.send(out, x.at)
+
+    def ball_tick(self, now):
+        """(every WALK_EVERY s) the ball's bounces and goals; its state to the games in Smash Town when it changed, and
+        every BALL_EVERY s"""
+        if self.town is None or not any(self.in_town(x, now) for h in self.halls.values() for x in h.members):
+            return
+        b = self.town.ball
+        if b.tick(now, town_mod._daily_key(time.time())) or now - b.sent >= BALL_EVERY:
+            self.ball_send(now)
 
     def coli_lines(self, c, now):
         col, cm = self.coli, coliseo_mod
@@ -3972,6 +4110,7 @@ class Lobby(TourneyMixin):
         if got == "expired":
             for acc in (f["a"], f["b"]):
                 self.coli_say(self.client_of_acc(acc), "El reto del Palenque vencio.")
+            self.king_refused(f)
             return self.coli_all(now)
         f = col.f
         if f is not None and f["state"] == cm.COUNTDOWN and col.left() == 0:
@@ -4063,6 +4202,10 @@ class Lobby(TourneyMixin):
             self.say("coliseo %d: %s wins the set %d-%d (%s): %d coins; the public's pool %d + %d" % (
                 f["id"], f["names"][wa], res["score"][0], res["score"][1], r.get("by", "games"), 2 * f["coins"], pool[0], pool[1]))
         t.rules["coli_done"] = 1
+        if res.get("king") and res["winner"] in (0, 1):  # 3.21: SE BUSCA: the loser was wanted
+            wn, ln = f["names"][res["winner"]], f["names"][1 - res["winner"]]
+            self.say("coliseo %d: %s was wanted: %s takes %d coins more" % (f["id"], ln, wn, res["king"]))
+            self.chat_all("SE BUSCA: %s le gano a %s en el Palenque y cobro la recompensa: %d SotoCoins." % (wn, ln, res["king"]))
         for acc, d in res["pay"].items():
             x = self.client_of_acc(acc)
             if x is None:
@@ -4070,7 +4213,8 @@ class Lobby(TourneyMixin):
             if res["winner"] is None:
                 self.coli_say(x, "La pelea del Palenque se cancelo: tus SotoCoins se devolvieron.")
             elif acc in (f["a"], f["b"]):
-                self.coli_say(x, "Ganaste en el Palenque: +%d SotoCoins." % d if d > 0 else "Perdiste en el Palenque: %d SotoCoins." % d)
+                self.coli_say(x, ("Ganaste en el Palenque: +%d SotoCoins." % d + (" Y cobraste la recompensa de SE BUSCA: +%d." % res["king"] if res.get("king") else ""))
+                              if d > 0 else "Perdiste en el Palenque: %d SotoCoins." % d)
             else:
                 self.coli_say(x, "%s gano en el Palenque: +%d SotoCoins del pozo." % (f["names"][res["winner"]], d) if d > 0 else
                               "%s gano en el Palenque: tus SotoCoins volvieron (nadie aposto al otro lado)." % f["names"][res["winner"]] if d == 0 else
@@ -4722,6 +4866,11 @@ class Lobby(TourneyMixin):
         first = not c.walk_view and look != 0xFF
         c.walk_ok, c.walk_view, c.walk_at = True, look != 0xFF, now
         new = None if look == 0xFF else (x, y, look, av, code)
+        if new is not None and self.town is not None:     # 3.21: a piece the shop sells and this player has not: taken off
+            code = self.town.code_ok(c.ladder_id, code)
+            new = (x, y, look, av, code)
+            if c.ladder_id is not None:
+                self.town.look_save(c.ladder_id, av, code)
         if new is not None:
             c.walk_last = (av, code)
         if new != c.walk:
@@ -7652,6 +7801,20 @@ def main():
             lobby.coli = coliseo_mod.Coliseo(lobby.shop, log=lobby.say)
         if bounty_mod is not None:                       # 3.20: SE BUSCA
             lobby.bounty = bounty_mod.Bounty(lobby.shop, ladder, log=lobby.say)
+        if town_mod is not None:                         # 3.21: Smash Town's things
+            town_mod.shop_mod = shop_mod
+
+            def town_top():
+                top = next((r for r in ladder.board() if r[8] >= ladder_mod.T_FIRST), None)
+                return bytes(top[0]) if top is not None else None
+
+            def town_leaders(start, end):
+                ids = {n: bytes(i) for i, n in ladder.db.execute("SELECT id, name FROM players")}
+                return [ids[r["name"]] for r in ladder.day_leaders(start, end) if r.get("name") in ids]
+            lobby.town = town_mod.Town(lobby.shop, top=town_top, leaders=town_leaders, log=lobby.say,
+                                       name=lambda acc: (ladder.player(acc) or ("?",))[0])
+            if lobby.coli is not None:
+                lobby.coli.town = lobby.town
         if o.club_invite_secret:
             with open(o.club_invite_secret) as f:
                 lobby.club_secret = bytes.fromhex(f.read().strip())
@@ -7696,6 +7859,7 @@ def main():
             last_walk = now
             try:
                 lobby.walk_tick(now)
+                lobby.ball_tick(now)
             except Exception as e:   # never stops the lobby
                 lobby.say("walk: %r" % (e,))
         if now - last_voice >= VOICE_EVERY:
@@ -7730,6 +7894,9 @@ def main():
                         lobby.shop.note_use(lobby.shop_used.popleft())
                     for line in lobby.shop.hourly():
                         lobby.say(line)
+                    if lobby.town is not None:
+                        for line in lobby.town.hourly():
+                            lobby.say(line)
                 except Exception as e:  # never stops the lobby
                     lobby.say("shop: hourly job failed: %r" % (e,))
         if o.stats and now - last_stats >= o.stats:
