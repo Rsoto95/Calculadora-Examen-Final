@@ -18,6 +18,7 @@ import argparse
 import collections
 import json
 import os
+import re
 import struct
 import sys
 
@@ -342,6 +343,23 @@ def town_art(lo, hi, doc, W, H, TS):
             d.rectangle((cx - TS - 6, y1 - 2 * TS - 12, cx + TS + 6, y1 - 2 * TS - 3), fill=(24, 18, 44, 255), outline=(60, 220, 255, 255))      # its sign
             for i, col in enumerate(((255, 70, 200), (170, 80, 255), (60, 220, 255))):
                 d.rectangle((cx - 16 + i * 12, y1 - 2 * TS - 10, cx - 8 + i * 12, y1 - 2 * TS - 5), fill=col + (255,))
+        elif name == "casas":                  # (2026-12-22) LAS CASAS: the way into the team houses, a row of three small fronts
+            dark = (70, 50, 40, 255)
+            third = (x1 - x0) // 3
+            for i, (wall, roof) in enumerate((((226, 196, 150, 255), (170, 70, 60, 255)), ((170, 200, 220, 255), (70, 90, 140, 255)),
+                                              ((200, 220, 170, 255), (90, 130, 80, 255)))):
+                ax, bx = x0 + i * third, x0 + (i + 1) * third - 1 if i < 2 else x1 - 1
+                d.rectangle((ax, y0 + 2 * TS, bx, y1 - 1), fill=wall, outline=dark)
+                d.polygon(((ax - 2, y0 + 2 * TS + 2), ((ax + bx) // 2, y0 + 2), (bx + 2, y0 + 2 * TS + 2)), fill=roof, outline=dark)
+                d.rectangle((ax + 6, y0 + 3 * TS, ax + 18, y0 + 4 * TS), fill=(250, 230, 140, 255), outline=dark)         # a lit window
+                d.line((ax + 12, y0 + 3 * TS, ax + 12, y0 + 4 * TS), fill=dark)
+            cx = (x0 + x1) // 2
+            d.rectangle((cx - TS, y1 - 2 * TS - 4, cx + TS, y1 - 1), fill=(120, 76, 40, 255), outline=dark)             # the door
+            d.line((cx, y1 - 2 * TS - 4, cx, y1 - 1), fill=dark)
+            d.ellipse((cx - 5, y1 - TS - 2, cx - 2, y1 - TS + 1), fill=(240, 210, 90, 255))
+            d.ellipse((cx + 2, y1 - TS - 2, cx + 5, y1 - TS + 1), fill=(240, 210, 90, 255))
+            d.rectangle((cx - 30, y1 - 3 * TS - 6, cx + 30, y1 - 2 * TS - 7), fill=(250, 240, 220, 255), outline=dark)  # its sign
+            paint_text(lo, cx, y1 - 3 * TS - 5, "LAS CASAS", (120, 40, 30, 255), centre=True)
         else:                                                                           # a closed front (what comes later)
             wall, dark = (150, 150, 160, 255), (84, 84, 96, 255)
             d.rectangle((x0, y0 + TS, x1 - 1, y1 - 1), fill=wall, outline=dark)
@@ -558,6 +576,76 @@ def palenque_front(lo, hi, x0, y0, x1, y1, TS):
     bulbs(hi, x0 + 2, roof + 8, x1 - 2, 9, 31)                                           # bare bulbs under the roof's edge
 
 
+def house_ground(lo, hi, doc, W, H, TS, kind):
+    """(2026-12-22, owner: team houses, a room for every member) the empty shell of a team house's common room (kind
+    "house": eight doors with a number on the back wall, a doormat at the way out) or of a member's room ("broom"): a
+    plank floor, a papered wall with its skirting, the way out at the bottom. The furniture is the players' (the game
+    draws it from hall_furn.rgba)."""
+    w, h = W * TS, H * TS
+    d = ImageDraw.Draw(lo)
+    big = kind == "house"
+    a_, b_, edge = ((176, 128, 82, 255), (164, 118, 74, 255), (112, 78, 48, 255)) if big else ((198, 164, 120, 255), (188, 154, 112, 255), (132, 100, 68, 255))
+    d.rectangle((0, 0, w, h), fill=(30, 24, 30, 255))
+    for y in range(3 * TS, h - TS, 8):                                                    # the planks
+        d.rectangle((TS, y, w - TS - 1, y + 7), fill=a_ if (y // 8) % 2 else b_)
+        d.line((TS, y + 7, w - TS - 1, y + 7), fill=edge)
+        for x in range(TS + (y * 7) % 52, w - TS, 58):
+            d.line((x, y, x, y + 6), fill=edge)
+    wall, wall2, skirt = ((224, 208, 176, 255), (212, 194, 160, 255), (96, 62, 40, 255)) if big else ((190, 206, 224, 255), (176, 194, 214, 255), (84, 70, 96, 255))
+    d.rectangle((TS, 0, w - TS - 1, 3 * TS - 1), fill=wall)
+    for x in range(TS, w - TS, 12):                                                       # the wallpaper's stripes
+        d.rectangle((x, 4, x + 5, 3 * TS - 6), fill=wall2)
+    d.rectangle((TS, 3 * TS - 5, w - TS - 1, 3 * TS - 1), fill=skirt)
+    d.rectangle((TS, 0, w - TS - 1, 3), fill=skirt)
+    for x0, y0, x1, y1, name in rect_named(doc, "rdoor", TS):                               # the members' doors
+        d.rectangle((x0 + 3, y0 + 8, x1 - 4, y1 - 1), fill=(126, 84, 48, 255), outline=(60, 38, 22, 255))
+        d.rectangle((x0 + 7, y0 + 13, x1 - 8, y0 + 24), fill=(146, 100, 60, 255), outline=(60, 38, 22, 255))
+        d.rectangle((x0 + 7, y0 + 28, x1 - 8, y1 - 5), fill=(146, 100, 60, 255), outline=(60, 38, 22, 255))
+        d.ellipse((x1 - 10, y0 + 26, x1 - 7, y0 + 29), fill=(240, 210, 90, 255))
+        d.rectangle(((x0 + x1) // 2 - 5, y0 + 1, (x0 + x1) // 2 + 5, y0 + 9), fill=(250, 240, 220, 255), outline=(60, 38, 22, 255))
+        paint_text(lo, (x0 + x1) // 2, y0, name, (60, 38, 22, 255), centre=True)
+    cx = w // 2                                                                           # the way out: a doormat, the frame
+    d.rectangle((cx - TS, h - 2 * TS, cx + TS - 1, h - TS - 1), fill=(120, 50, 44, 255), outline=(70, 26, 24, 255))
+    d.rectangle((cx - TS + 3, h - 2 * TS + 3, cx + TS - 4, h - TS - 4), outline=(214, 170, 90, 255))
+    d.rectangle((cx - TS, h - TS, cx + TS - 1, h - 1), fill=(60, 38, 22, 255))
+    hd = ImageDraw.Draw(hi)
+    hd.rectangle((0, h - TS, cx - TS - 1, h - 1), fill=(30, 24, 30, 255))
+    hd.rectangle((cx + TS, h - TS, w, h - 1), fill=(30, 24, 30, 255))
+
+
+def furniture(art_root, out):
+    """(2026-12-22) the team houses' furniture: tools/net/furn_catalog.py's pieces packed in hall_furn.rgba (RLE1), and
+    hall_furn.map: "furnmap 1", then "furn <id> <x> <y> <w> <h> <kind> <rows> <SotoCoins> <Spanish name>|<English name>"."""
+    sys.path.insert(0, os.path.normpath(os.path.join(HERE, "../net")))
+    import furn_catalog
+    root = os.path.join(art_root, "mi/1_Interiors/16x16/Theme_Sorter_Singles")
+    ims = []
+    for pid, theme, n, es, en, price, kind, rows in furn_catalog.PIECES:
+        folder = os.path.join(root, theme)
+        fn = next((f for f in os.listdir(folder) if re.search(r"_%d\.png$" % n, f)), None)
+        if fn is None:
+            print("furniture: piece %d (%s %d) is not in the pack" % (pid, theme, n))
+            return 1
+        ims.append((pid, Image.open(os.path.join(folder, fn)).convert("RGBA"), es, en, price, kind, rows))
+    AW, x, y, rowh, lines = 512, 0, 0, 0, ["furnmap 1"]
+    spots = []
+    for pid, im, es, en, price, kind, rows in ims:
+        if x + im.size[0] > AW:
+            x, y, rowh = 0, y + rowh + 1, 0
+        spots.append((x, y))
+        lines.append("furn %d %d %d %d %d %d %d %d %s|%s" % (pid, x, y, im.size[0], im.size[1], kind, rows, price, es, en))
+        x, rowh = x + im.size[0] + 1, max(rowh, im.size[1])
+    atlas = Image.new("RGBA", (AW, y + rowh), (0, 0, 0, 0))
+    for (pid, im, *_), at in zip(ims, spots):
+        atlas.paste(im, at)
+    rle_file(os.path.join(out, "hall_furn.rgba"), atlas)
+    with open(os.path.join(out, "hall_furn.map"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    atlas.save(os.path.join(out, "preview_furn.png"))
+    print("furniture: %d piece(s), atlas %dx%d, %d bytes" % (len(ims), AW, y + rowh, os.path.getsize(os.path.join(out, "hall_furn.rgba"))))
+    return 0
+
+
 def coli_ground(lo, hi, doc, W, H, TS):
     """(2026-12-21, owner: "un palenque, un estanco de mala muerte que vendan bebidas y ahi se apueste") EL PALENQUE's
     inside, drawn here: a dirt floor, block walls, the round pit behind its red and white planks, wooden bleachers full
@@ -739,7 +827,9 @@ def coli_ground(lo, hi, doc, W, H, TS):
 ROOMS = (("hall_map.tmj", "hall_map", ("shop", "ranking", "tourney", "signup", "replays", "youtube", "mirror", "jukebox", "town"), 15),     # the Ranked Room
          ("hall_tmap.tmj", "hall_tmap", ("bracket", "exit", "stage"), 15),                              # the Tournament Room
          ("hall_town.tmj", "hall_town", ("house", "coliseo", "board"), 0),                              # (2026-12-15) Smash Town
-         ("hall_colis.tmj", "hall_colis", ("colidesk", "ring", "town", "bar"), 0))                      # (2026-12-15) the Coliseo; (2026-12-21) now EL PALENQUE, its bar
+         ("hall_colis.tmj", "hall_colis", ("colidesk", "ring", "town", "bar"), 0),                      # (2026-12-15) the Coliseo; (2026-12-21) now EL PALENQUE, its bar
+         ("hall_house.tmj", "hall_house", ("town",) + tuple("cuarto%d" % k for k in range(1, 9)), 0),   # (2026-12-22) a team house's common room
+         ("hall_broom.tmj", "hall_broom", ("casa",), 0))                                                # (2026-12-22) a member's room
 
 
 # ---- (2026-12-16, owner: "decora el lugar ... dale con las tres") Christmas: each room's lo / hi baked a second time as
@@ -780,10 +870,12 @@ def main():
         chars.paste(c.crop((0, 32, 384, 96)), (0, i * 64))
     rgba_file(os.path.join(a.out, "hall_chars.rgba"), chars)
     part_lines = parts(art_root, a.out)
+    if furniture(art_root, a.out):                   # (2026-12-22) the team houses' furniture
+        return 1
     for k, (tmj, prefix, need, stations) in enumerate(ROOMS):
         pv = None
         if a.preview:
-            pv = a.preview if not k else a.preview[:-4] + ("_tourney.png", "_town.png", "_coliseo.png")[k - 1]
+            pv = a.preview if not k else a.preview[:-4] + ("_tourney.png", "_town.png", "_coliseo.png", "_house.png", "_broom.png")[k - 1]
         if bake_room(a, os.path.join(HERE, tmj), prefix, need, chars, part_lines if not k else [], pv, stations):
             return 1
         if prefix in XMAS and bake_room(a, os.path.join(HERE, tmj), prefix, need, chars, [], pv and pv[:-4] + "_xmas.png", stations, xmas=True):
@@ -1045,6 +1137,8 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS
         town_art(lo, hi, doc, W, H, TS)
     elif led == "coli":
         coli_ground(lo, hi, doc, W, H, TS)
+    elif led in ("house", "broom"):              # (2026-12-22) the team houses' empty shells
+        house_ground(lo, hi, doc, W, H, TS, led)
     # ---- the props: whole single objects, the farthest (highest bottom edge) first
     art_root = a.art or os.path.normpath(os.path.join(mapdir, "../../../hall_art_src"))
     singles = os.path.join(art_root, "mi/1_Interiors/16x16/Theme_Sorter_Singles")
@@ -1100,6 +1194,8 @@ def bake_room(a, mapfile, prefix, need, chars, extra, preview, stations=STATIONS
         for im in (lo, hi):
             rgb = ImageChops.multiply(im.convert("RGB"), warm)
             im.paste(Image.merge("RGBA", rgb.split() + (im.split()[3],)))
+    elif led in ("house", "broom"):              # (a home: plain daylight, no LED strip)
+        pass
     else:
         light(lo, hi, W, H, TS, LEDS.get(led, LED))
     for x, y, im in logos:                       # (after the light: the logo keeps its own colours)

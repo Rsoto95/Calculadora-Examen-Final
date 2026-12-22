@@ -245,6 +245,12 @@ try:                         # (2026-12-15) coliseo.py, the same way: the Colise
     _spec.loader.exec_module(coliseo_mod)
 except (ImportError, OSError):
     coliseo_mod = None
+try:                         # (2026-12-22) houses.py, the same way: the team houses of Smash Town
+    _spec = importlib.util.spec_from_file_location("houses", os.path.join(os.path.dirname(os.path.abspath(__file__)), "houses.py"))
+    houses_mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(houses_mod)
+except (ImportError, OSError):
+    houses_mod = None
 try:                         # (2026-12-22) bounty.py, the same way: SE BUSCA (a reward on a ranked win streak)
     _spec = importlib.util.spec_from_file_location("bounty", os.path.join(os.path.dirname(os.path.abspath(__file__)), "bounty.py"))
     bounty_mod = importlib.util.module_from_spec(_spec)
@@ -271,7 +277,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.20"
+LOBBY_VERSION = "3.21"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -460,6 +466,18 @@ T_PLAYER_OPS = (T_STAGE, T_READY, T_UNREADY, T_PROBLEM, T_CUT, T_CHAT)
 # game beside TOURNEY_STATE: lines "<set> <number> <name> <text>" of this player's set, and for the organizer and the mods
 # those of the sets in review. A review is never decided by the lobby any more: it waits for a mod.
 TOURNEY_CHAT = 75
+# 3.21 (2026-12-22, owner: "casas ... para cada uno de los equipos y que ellos puedan decorar"; "cuartos tambien para cada
+# integrante"): the team houses (houses.py). Where a walker is: HALL_POS may end with u16 = house id * 16 + room (0: in no
+# house; room 0 the common room, 1..8 a member's), and HALL_WALK ends, for the games that sent one, with "HS" + n x u16 (the
+# same, for each of its rows). A walker inside a house keeps Smash Town's room bits; a game that never sent the u16 is
+# shown it standing at the houses' door in the town.
+# HOUSE game -> lobby: cookie u64, op u8, a u32, b u32, c u32, text length u8, text. ops: 1 look (a: the house whose state
+# is wanted, 0 only the list; b: its room), 2 found (a: colour; text: the name), 3 invite (a: the player's address),
+# 4 accept / 5 decline an invitation (a: the house), 6 leave, 7 take a member out (a: its slot), 8 buy a piece (a),
+# 9 place a piece (a) in the room this walker is in (b: tile x, c: tile y | flipped << 8), 10 pick an item up (a).
+# HOUSE_STATE lobby -> game: part u8, parts u8, version u32, then houses.state_lines' text.
+HOUSE, HOUSE_STATE = 76, 77
+HOUSE_DOOR = (128, 411)       # (the place "soon1" of hall_town.map: where an older game sees someone that is in a house)
 T_CHAT_KEEP = 8
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
 F_PEER_GONE, F_PAD_LOST, F_PEER_STALLED = 2, 8, 16        # (they act on the player's own set, whatever tournament it looks at)
@@ -594,6 +612,11 @@ class Client:
         self.juke_fight = False   # 3.12: it hears the Rocola in its fights (JUKE op 6 / 7)
         self.voice_at = -1e9      # 3.13: when its game last sent VOICE (a game with voice), and its flags (1 microphone on, 2 it listens)
         self.voice_flags = 0
+        self.house_ok = False     # 3.21: its game knows the team houses (its HALL_POS carries where it is)
+        self.house_at = None      # 3.21: (house, room) it walks in, None: in no house
+        self.house_view = (0, 0)  # 3.21: the house and room whose state it asked for
+        self.house_msg = None     # 3.21: (number, text) the lobby's last word to it about the houses
+        self.house_ver = 0
         self.walk_view = False    # 3.6: ... and shows the map now (its last look was not 0xFF): it is sent HALL_WALK
         self.hall_chara = 0       # 2.8: its fighter in the hall (CRC-32 of "ui_chara_<name>", HALL op 1's argument; 0 none)
         self.hall_back = True     # 2.3: its game is back in the hall after its last match (HALL op 14); the station's next match waits for it
@@ -2648,6 +2671,7 @@ class Lobby(TourneyMixin):
         self.stats = {"relayed game datagrams": 0, "ldn messages": 0, "dropped": 0}
         self.shop = None          # 3.5: shop.Shop (main: with the ladder)
         self.coli = None          # 3.10: coliseo.Coliseo (main: with the shop)
+        self.houses = None        # 3.21 (2026-12-22): houses.Houses, the team houses (main: with the shop)
         self.bounty = None        # 3.20 (2026-12-22): bounty.Bounty, SE BUSCA (main: with the shop)
         self.coli_at = 0.0        # when COLI_STATE went to everyone last
         self.coli_wait = None     # when the countdown ended with a fighter away (COLI_WAIT_FOR)
@@ -2902,6 +2926,8 @@ class Lobby(TourneyMixin):
             self.on_voice(c, p[12], now)                # 3.13
         elif kind == COLI and len(p) >= 20 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_coli(c, p, now)                     # 3.10
+        elif kind == HOUSE and len(p) >= 26 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
+            self.on_house(c, p, now)                    # 3.21
         elif kind == ARC_IN and self.halls_on and 16 <= len(p) <= 12 + 96 and struct.unpack_from(">Q", p, 4)[0] == c.cookie:
             self.on_arc_in(c, p)                        # 3.8
         elif kind == DATA and len(p) >= 16:
@@ -4657,7 +4683,7 @@ class Lobby(TourneyMixin):
         if c.rb_group:
             return 2, c.rb_group, 0, 0
         if c.hall is not None and c.walk is not None and c.walk_view and now - c.walk_at <= WALK_GONE:
-            return 1, c.walk[2] & 0x48, c.walk[0], c.walk[1]
+            return 1, (c.walk[2] & 0x48) | ((c.house_at[0] << 4 | c.house_at[1]) << 8 if c.house_at else 0), c.walk[0], c.walk[1]      # (3.21: each house's room apart)
         return 0, 0, 0, 0
 
     def voice_entries(self, now):
@@ -4724,20 +4750,129 @@ class Lobby(TourneyMixin):
         new = None if look == 0xFF else (x, y, look, av, code)
         if new is not None:
             c.walk_last = (av, code)
+        at = None                                       # 3.21: the team house it walks in
+        if len(p) >= 24:
+            c.house_ok = True
+            v = struct.unpack_from(">H", p, 22)[0]
+            at = (v >> 4, v & 15) if v >= 16 and new is not None else None
+        if at != c.house_at:
+            c.house_at = at
+            h.walk_dirty.add(c)
         if new != c.walk:
             c.walk = new
             h.walk_dirty.add(c)
         if first:                                       # (its map just opened: everyone who walks, at once)
-            for out in self.walk_packets([x_ for x_ in h.members if x_.walk is not None and x_ is not c]):
+            for out in self.walk_packets([x_ for x_ in h.members if x_.walk is not None and x_ is not c], c.house_ok):
                 self.send(out, c.at)
 
-    def walk_packets(self, who):
+    def walk_packets(self, who, houses=False):
+        """HALL_WALK packets with these walkers. houses: for a game that knows the team houses (3.21): each packet ends with
+        "HS" and each row's house * 16 + room; else a walker inside a house is shown at the houses' door in the town"""
         outs = []
-        for i in range(0, len(who), WALK_PER_PACKET):
-            part = who[i:i + WALK_PER_PACKET]
-            body = b"".join(struct.pack(">IHHBBI", x.ip, *(x.walk if x.walk is not None else (0, 0, 0xFF, 0, 0))) for x in part)
-            outs.append(hdr(HALL_WALK) + bytes((len(part),)) + body)
+        per = 80 if houses else WALK_PER_PACKET
+        for i in range(0, len(who), per):
+            part = who[i:i + per]
+            rows = []
+            for x in part:
+                w = x.walk if x.walk is not None else (0, 0, 0xFF, 0, 0)
+                if not houses and x.house_at is not None and x.walk is not None:
+                    w = (HOUSE_DOOR[0], HOUSE_DOOR[1], (w[2] & 0x03) | 0x40, w[3], w[4])
+                rows.append(struct.pack(">IHHBBI", x.ip, *w))
+            tail = b"HS" + b"".join(struct.pack(">H", (x.house_at[0] << 4 | x.house_at[1]) if x.house_at and x.walk is not None else 0) for x in part) if houses else b""
+            outs.append(hdr(HALL_WALK) + bytes((len(part),)) + b"".join(rows) + tail)
         return outs
+
+    # ---- 3.21 (2026-12-22): the team houses (houses.py; HOUSE / HOUSE_STATE at the top of this file)
+    def house_send(self, c):
+        hs = self.houses
+        if hs is None:
+            lines = ["off 1"]
+        else:
+            inside = {}
+            for x in self.by_at.values():
+                if x.house_at is not None:
+                    inside[x.house_at[0]] = inside.get(x.house_at[0], 0) + 1
+            online = {x.ladder_id for x in self.by_at.values() if x.ladder_id is not None}
+            lines = hs.state_lines(c.ladder_id, c.house_view[0], c.house_view[1], inside, online, c.house_msg)
+        parts, cur = [], b""
+        for ln in lines:
+            b = ln.encode("utf-8", "replace")[:1000] + b"\n"
+            if len(cur) + len(b) > 1100:
+                parts.append(cur)
+                cur = b""
+            cur += b
+        parts.append(cur)
+        c.house_ver = (c.house_ver + 1) & 0xFFFFFFFF
+        for i, part in enumerate(parts[:32]):
+            self.send(hdr(HOUSE_STATE) + struct.pack(">BBI", i, min(len(parts), 32), c.house_ver) + part, c.at)
+
+    def house_say(self, c, text):
+        c.house_msg = ((c.house_msg[0] if c.house_msg else 0) + 1, text)
+
+    def house_tell(self, hid, but=None):
+        """the state again to every game that looks at house hid or walks in it"""
+        for x in list(self.by_at.values()):
+            if x is not but and x.house_ok and (x.house_view[0] == hid or (x.house_at is not None and x.house_at[0] == hid)):
+                self.house_send(x)
+
+    def on_house(self, c, p, now):
+        op, a, b, cc, tl = struct.unpack_from(">BIIIB", p, 12)
+        text = p[26:26 + tl].decode("utf-8", "replace")
+        hs, acc = self.houses, c.ladder_id
+        c.house_ok = True
+        if hs is None:
+            return self.house_send(c)
+        if op == 1:
+            c.house_view = (a & 0xFFF, b & 15)
+            return self.house_send(c)
+        if acc is None:
+            self.house_say(c, "Las casas necesitan una cuenta ranked.")
+            return self.house_send(c)
+        err, touched = None, hs.of(acc)[0] if hs.of(acc) else 0
+        if op == 2:
+            err = hs.found(acc, chat_filter(text), a)
+            if not err:
+                self.house_say(c, "Casa fundada. Invita a un jugador: con 2 integrantes la casa abre.")
+        elif op == 3:
+            o = self.by_ip.get(a)
+            if o is None or o.ladder_id is None:
+                err = "Ese jugador ya no esta o no tiene cuenta ranked."
+            else:
+                err = hs.invite(acc, o.ladder_id)
+                if not err:
+                    self.house_say(c, "Invitacion enviada a %s." % shown_name(o))
+                    self.house_say(o, "%s te invita a vivir en su casa. Ve a LAS CASAS en Smash Town para contestar." % shown_name(c))
+                    self.house_send(o)
+                    self.chat_to(o, "%s te invita a vivir en su casa: ve a LAS CASAS en Smash Town." % shown_name(c))
+        elif op in (4, 5):
+            err = hs.answer(acc, a, op == 4)
+            touched = a
+            if not err and op == 4:
+                self.house_say(c, "Bienvenido a tu casa. Tu cuarto es el de la puerta %d." % hs.of(acc)[1])
+        elif op == 6:
+            err = hs.leave(acc)
+            if not err:
+                self.house_say(c, "Saliste de la casa. Tus muebles comprados siguen siendo tuyos.")
+        elif op == 7:
+            err = hs.kick(acc, a)
+        elif op == 8:
+            err = hs.buy(acc, a)
+            if not err:
+                self.house_say(c, "Comprado. Ya esta en tus muebles.")
+        elif op == 9:
+            if c.house_at is None:
+                err = "Entra a la casa para decorar."
+            else:
+                err = hs.place(acc, c.house_at[0], c.house_at[1], a, b, cc & 255, (cc >> 8) & 1)
+                touched = c.house_at[0]
+        elif op == 10:
+            err = hs.pick(acc, a)
+            touched = c.house_at[0] if c.house_at else touched
+        if err:
+            self.house_say(c, err)
+        self.house_send(c)
+        if not err and touched and op != 8:
+            self.house_tell(touched, but=c)
 
     def walk_tick(self, now):
         """every WALK_EVERY s: the walkers that changed to every game with the map open (everyone every WALK_FULL s)"""
@@ -4761,9 +4896,13 @@ class Lobby(TourneyMixin):
             h.walk_dirty.clear()
             if not to or not who:
                 continue
-            outs = self.walk_packets(who)
+            outs, outs_h = None, None                   # (3.21: two kinds of games, see walk_packets)
             for x in to:
-                for out in outs:
+                if x.house_ok:
+                    outs_h = outs_h if outs_h is not None else self.walk_packets(who, True)
+                else:
+                    outs = outs if outs is not None else self.walk_packets(who)
+                for out in (outs_h if x.house_ok else outs):
                     self.send(out, x.at)
 
     def on_hall(self, c, op, arg, code, now):
@@ -7650,6 +7789,9 @@ def main():
         lobby.shop = shop_mod.Shop(ladder.db, lobby.shop_dir, log=lobby.say)
         if coliseo_mod is not None:                      # 3.10: the Coliseo of Smash Town
             lobby.coli = coliseo_mod.Coliseo(lobby.shop, log=lobby.say)
+        if houses_mod is not None and houses_mod.furn_catalog is not None:      # 3.21: the team houses
+            lobby.houses = houses_mod.Houses(lobby.shop, ladder, log=lobby.say)
+            ladder.merge_hooks, ladder.delete_hooks = [lobby.houses.merged], [lobby.houses.forget]
         if bounty_mod is not None:                       # 3.20: SE BUSCA
             lobby.bounty = bounty_mod.Bounty(lobby.shop, ladder, log=lobby.say)
         if o.club_invite_secret:

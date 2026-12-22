@@ -486,6 +486,8 @@ class Ladder:
         keep, other = bytes(keep), bytes(other)
         if keep == other:
             return
+        for hook in getattr(self, "merge_hooks", ()):    # (2026-12-22, houses.py: its house and its furniture)
+            hook(keep, other)
         row = self.db.execute("SELECT key, name, wins, losses, machine, banned FROM players WHERE id = ?", (other,)).fetchone()
         if row is None:
             return
@@ -600,6 +602,8 @@ class Ladder:
         row = self.db.execute("SELECT id FROM players WHERE name = ?", (name,)).fetchone()
         if row is None:
             return "no account called %s" % name
+        for hook in getattr(self, "delete_hooks", ()):   # (2026-12-22, houses.py)
+            hook(bytes(row[0]))
         self.db.execute("DELETE FROM aliases WHERE account = ?", (row[0],))
         self.db.execute("DELETE FROM players WHERE id = ?", (row[0],))
         self.db.commit()
