@@ -102,9 +102,6 @@ static const char *const k_default_ini =
 "; Delete the file to get it written again with these defaults. A line starting with ';' is a comment.\r\n"
 "; Every value below is the default; the defaults draw exactly what the game draws on the console.\r\n"
 "\r\n"
-"; renderer = vulkan | opengl\r\n"
-";   vulkan: the default since 2026-10-09. opengl: the first renderer (NVIDIA only), kept as a fallback.\r\n"
-"renderer = vulkan\r\n"
 "\r\n"
 "; window = windowed | borderless | fullscreen\r\n"
 ";   windowed:   a normal window with the client size below.\r\n"
@@ -563,7 +560,10 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         if (!line[0] || line[0] == ';' || line[0] == '#' || line[0] == '[' || !(eq = strchr(line, '='))) continue;
         *eq = 0; val = eq + 1;
         trim(key); trim(val);
-        if (!_stricmp(key, "renderer")) o->renderer = !_stricmp(val, "opengl") || !_stricmp(val, "gl");
+        /* (2026-12-23, owner: "ese ya nadie lo usa", "todos deberian de tener vulkan") always Vulkan: OpenGL draws neither F1 nor
+         * the Ranked Room, so whoever had chosen it could not come back (JACO). An old renderer = opengl is ignored; OpenGL
+         * only by SSBU_RENDERER=gl (tests, and nvn_vk.c vk_unavailable for the one run where Vulkan cannot start). */
+        if (!_stricmp(key, "renderer")) { if (!_stricmp(val, "opengl") || !_stricmp(val, "gl")) printf("graphics options: renderer = %s in the file is no longer used: Vulkan\n", val); }
         else if (!_stricmp(key, "window")) o->window_mode = !_stricmp(val, "borderless") ? 1 : !_stricmp(val, "fullscreen") ? 2 : 0;
         else if (!_stricmp(key, "width")) { int v = atoi(val); if (v >= 320 && v <= 16384) o->width = v; }
         else if (!_stricmp(key, "height")) { int v = atoi(val); if (v >= 180 && v <= 16384) o->height = v; }

@@ -3915,7 +3915,7 @@ void nvn_gl_start(void *hwnd) {
     {   /* V1: which back end. SSBU_RENDERER=gl (default) | vk */
         const char *e = getenv("SSBU_RENDERER");
         if (e && e[0] && strcmp(e, "gl") && strcmp(e, "vk")) { printf("nvn: SSBU_RENDERER=%s is not a renderer (gl, vk)\n", e); fflush(stdout); ExitProcess(5); }
-        /* Track V session 4: VULKAN IS THE DEFAULT. SSBU_RENDERER=gl|vk wins; else renderer = vulkan | opengl of config\graphics.ini. */
+        /* Track V session 4: VULKAN IS THE DEFAULT. SSBU_RENDERER=gl|vk wins (2026-12-23: the only way to OpenGL; graphics.ini no longer chooses). */
         g_vk = e && e[0] ? !strcmp(e, "vk") : !gfx_options()->renderer;
 #ifndef _WIN32
         if (!g_vk) { printf("nvn: the OpenGL renderer is not part of the Linux build: Vulkan instead\n"); g_vk = 1; }

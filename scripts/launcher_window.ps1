@@ -156,8 +156,6 @@ $settings = @(
 
     @{ Page = 'Graphics'; F = 'G'; S = ''; K = 'profile'; Label = 'Quality profile'; Kind = 'choice'; Values = @('custom', 'low'); Def = 'custom'
        Help = 'low: sets resolution, filtering and frame pacing for weak or integrated GPUs (it overrides those three below). custom: the values below.' }
-    @{ Page = 'Graphics'; F = 'G'; S = ''; K = 'renderer'; Label = 'Renderer'; Kind = 'choice'; Values = @('vulkan', 'opengl'); Def = 'vulkan'
-       Help = 'vulkan is the main renderer (needs a Vulkan 1.3 driver). opengl is a fallback with fewer features (no F1 menu, no on-screen keyboard).' }
     @{ Page = 'Graphics'; F = 'G'; S = ''; K = 'gpu'; Label = 'GPU'; Kind = 'edit'; Values = @('auto') + $gpuNames; Def = 'auto'
        Help = 'auto = the dedicated GPU first. Or pick one of the GPUs Windows lists here (any part of its name works).' }
     @{ Page = 'Graphics'; F = 'G'; S = ''; K = 'resolution_scale'; Label = 'Resolution scale'; Kind = 'edit'; Values = @('0.5', '0.75', '1.0', '1.5', '2.0'); Def = '1.0'; Check = '^\d+(\.\d+)?$'

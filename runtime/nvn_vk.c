@@ -153,12 +153,11 @@ static void vk_fatal(const char *what, VkResult r) {
     fflush(stdout);
     if (r == VK_ERROR_DEVICE_LOST && V.device) vkd_lost_report();
     /* (2026-10-21, tester: Quadro M1200, the device lost at the 4th frame, every start) a device lost in the first 20 s: this
-     * driver cannot run the game's Vulkan; graphics.ini gets renderer = opengl (F1 > Graphics switches back) and the game
-     * starts again with OpenGL (vk_unavailable) */
+     * driver cannot run the game's Vulkan; the game starts again with OpenGL (vk_unavailable), for
+     * this run only (2026-12-23: the next start tries Vulkan again) */
     if (r == VK_ERROR_DEVICE_LOST && nvn_front_frame_next() < 1200 && !getenv("SSBU_RENDERER")) {
-        printf("nvn_vk: the device was lost at frame %lld, at the start: graphics.ini now says renderer = opengl\n", nvn_front_frame_next());
+        printf("nvn_vk: the device was lost at frame %lld, at the start: OpenGL for this run\n", nvn_front_frame_next());
         fflush(stdout);
-        gfx_ini_set("renderer", "opengl");
         vk_unavailable();
     }
     ExitProcess(5);
@@ -282,7 +281,7 @@ static void vk_unavailable(void) {
         for (int i = 0; i < 3; i++) if (h[i] && h[i] != INVALID_HANDLE_VALUE) SetHandleInformation(h[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
         si.dwFlags = STARTF_USESTDHANDLES; si.hStdInput = h[0]; si.hStdOutput = h[1]; si.hStdError = h[2];
         wchar_t *cmd = _wcsdup(GetCommandLineW());
-        printf("nvn_vk: Vulkan cannot be used on this PC: the game starts again with the OpenGL renderer (F1 > Graphics > renderer)\n");
+        printf("nvn_vk: Vulkan cannot be used on this PC: the game starts again with the OpenGL renderer, for this run (no F1 menu, no Ranked Room: update the graphics driver)\n");
         fflush(stdout);
         if (cmd && CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, dir, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); ExitProcess(0); }
         printf("nvn_vk: starting again with OpenGL FAILED (error %lu)\n", GetLastError());

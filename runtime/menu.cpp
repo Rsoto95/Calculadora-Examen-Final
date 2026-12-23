@@ -675,7 +675,6 @@ static void utf8_cut(char *s, int max_bytes) {        /* at most max_bytes bytes
 static const char *const k_window[] = {"windowed", "borderless", "fullscreen"};
 static const char *const k_vsync[] = {"clock", "on", "off", "mailbox", "display", "auto", "vrr"};      /* GfxOptions.present */
 static const char *const k_latency[] = {"normal", "low", "lowest"};
-static const char *const k_renderer[] = {"vulkan", "opengl"};
 static const int k_aniso_v[] = {0, 2, 4, 8, 16};
 static const char *const k_aniso[] = {"game", "2", "4", "8", "16"};
 static const char *const k_profile[] = {"custom", "low"};
@@ -692,7 +691,7 @@ static const char *const k_size_name[] = {"1280 x 720", "1600 x 900", "1920 x 10
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 struct Settings {
-    int window, size, vsync, latency, renderer, aniso, profile, wait, prepare, load, console, overlay, volume, runahead, lang, kb_player, stats, unlock, lowmem;
+    int window, size, vsync, latency, aniso, profile, wait, prepare, load, console, overlay, volume, runahead, lang, kb_player, stats, unlock, lowmem;
     float scale;
     char gpu[64];
 };
@@ -704,7 +703,7 @@ static int idx_of(const char *const *names, int n, const char *v) { for (int i =
 static void settings_init(int cw, int ch) {
     const GfxOptions *o = gfx_options();
     memset(&S, 0, sizeof S);
-    S.window = o->window_mode; S.vsync = o->present >= 0 && o->present < N(k_vsync) ? o->present : 5; S.latency = gfx_latency(); S.renderer = o->renderer;
+    S.window = o->window_mode; S.vsync = o->present >= 0 && o->present < N(k_vsync) ? o->present : 5; S.latency = gfx_latency();
     S.aniso = 0; for (int i = 0; i < N(k_aniso_v); i++) if (k_aniso_v[i] == o->aniso) S.aniso = i;
     S.profile = o->profile; S.wait = o->shader_skip; S.prepare = o->shader_prepare; S.load = o->shader_load_auto ? 3 : o->shader_load; S.console = o->handheld; S.overlay = o->overlay;
     S.volume = gfx_volume(); S.runahead = gfx_runahead(); S.scale = o->scale;
@@ -726,7 +725,7 @@ static void ini(const char *key, const char *value) { gfx_ini_set(key, value); }
 static int g_rooms_light = -1;
 static int rooms_light(void) { if (g_rooms_light < 0) g_rooms_light = gfx_options()->light_rooms ? 1 : 0; return g_rooms_light; }
 static int restart_pending(void) {
-    return S.vsync != S0.vsync || S.latency != S0.latency || S.renderer != S0.renderer || S.aniso != S0.aniso || S.profile != S0.profile || S.wait != S0.wait ||
+    return S.vsync != S0.vsync || S.latency != S0.latency || S.aniso != S0.aniso || S.profile != S0.profile || S.wait != S0.wait ||
            S.prepare != S0.prepare || S.load != S0.load || S.console != S0.console || S.runahead != S0.runahead || S.lang != S0.lang || S.unlock != S0.unlock ||
            fabsf(S.scale - S0.scale) > 0.001f || strcmp(S.gpu, S0.gpu);
 }
@@ -1200,8 +1199,6 @@ static void sec_display(int cw, int ch) {
         else ImGui::TextDisabled("in use now: %s", k_latency[lm]);
         help("normal: the game reads the controller at the start of the frame. low: it reads it a few ms later, just in time for the frame to be ready (same smoothness). lowest: as low, and each picture is shown as soon as it is ready (about 4 ms less; frames may be shown unevenly, best with G-Sync / FreeSync).");
     }
-    if (combo("Renderer", &S.renderer, k_renderer, N(k_renderer))) ini("renderer", k_renderer[S.renderer]);
-    tag(1, S.renderer != S0.renderer);
     ImGui::InputText("GPU", S.gpu, sizeof S.gpu);
     if (ImGui::IsItemDeactivatedAfterEdit()) ini("gpu", S.gpu[0] ? S.gpu : "auto");
     tag(1, strcmp(S.gpu, S0.gpu) != 0);
