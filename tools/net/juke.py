@@ -213,14 +213,9 @@ class Library:
             return "".join("%d\t%d\t%d\t%s\t%s\n" % (n, s["ms"], s["bytes"], s["by"].replace("\t", " "), s["title"].replace("\t", " "))
                            for n, s in rows).encode("utf-8")
 
-    def file(self, n):
-        if n not in self.songs:
-            return None
-        try:
-            with open(os.path.join(self.dir, "%d.mp3" % n), "rb") as f:
-                return f.read(UP_MOST + 1)
-        except OSError:
-            return None
+    def path(self, n):
+        """(2026-12-23) the song's file, sent in pieces by the lobby's web thread"""
+        return os.path.join(self.dir, "%d.mp3" % n) if n in self.songs else None
 
 
 def _s(text, n):

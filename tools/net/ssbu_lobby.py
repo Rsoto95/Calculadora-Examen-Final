@@ -283,7 +283,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.22"
+LOBBY_VERSION = "3.23"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -503,6 +503,7 @@ HOUSE, HOUSE_STATE = 76, 77
 # game sends the house's logo (the packet's bytes from 26 on: houses.py logo_ok), op 12 asks for a house's logo, answered
 # with HOUSE_LOGO: house u32, version u32, the logo's bytes.
 HOUSE_LOGO = 78
+# 3.23 (2026-12-23): skins, songs and media files go out in pieces, never whole in memory (FileBody).
 HOUSE_DOOR = (128, 411)       # (the place "soon1" of hall_town.map: where an older game sees someone that is in a house)
 T_CHAT_KEEP = 8
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
@@ -6405,6 +6406,36 @@ MEDIA_MOST = 8 * 1024 * 1024
 ARC_CORE_MOST = 48 * 1024 * 1024                  # 3.8: an arcade emulator's zip (FBNeo's: 21 MB)
 
 
+class FileBody:
+    """(2026-12-23) an answer that is a file on the disk, sent in pieces: the skins (up to 60 MB) were read whole, one copy per
+    download, and a few at once took the lobby over its memory limit (killed 2026-12-21, 22 and 23 in the middle of the play).
+    Also the 10 s limit of a slow client is now for each piece, not for the whole file; FILE_SECONDS for all of it."""
+    PIECE = 64 * 1024
+    FILE_SECONDS = 900
+
+    def __init__(self, path, most):
+        self.f = open(path, "rb")
+        self.size = os.fstat(self.f.fileno()).st_size
+        if self.size > most:
+            self.f.close()
+            raise OSError("too big")
+
+    def __len__(self):
+        return self.size
+
+    def close(self):
+        self.f.close()
+
+    def send(self, out):
+        end, left = time.monotonic() + self.FILE_SECONDS, self.size
+        while left > 0 and time.monotonic() < end:
+            piece = self.f.read(min(self.PIECE, left))
+            if not piece:
+                break
+            out.write(piece)
+            left -= len(piece)
+
+
 def media_list(folder):
     """(2026-12-08) {name: {"sha1", "size"}} of the pictures in the media folder: run.py fetches the ones it lacks or
     that changed and puts them beside the game's exe (the owner's logo lives on the server, not in the repository)"""
@@ -7506,8 +7537,7 @@ def start_status_server(lobby, bind, port, started):
                 if m and (m.group(1) == "item") == (m.group(3) == "skn"):
                     fp = os.path.join(lobby.shop_dir, "items" if m.group(1) == "item" else "thumbs", "%d.%s" % (int(m.group(2)), m.group(3)))
                     try:
-                        with open(fp, "rb") as f:
-                            data = f.read(256 << 20)
+                        data = FileBody(fp, 256 << 20)
                         if m.group(1) == "item":
                             lobby.shop_used.append(int(m.group(2)))
                         return 200, data, "application/octet-stream" if m.group(1) == "item" else "image/" + ("png" if m.group(3) == "png" else "jpeg")
@@ -7522,9 +7552,12 @@ def start_status_server(lobby, bind, port, started):
             if path == "/juke.tsv" and lobby.juke_lib is not None:      # 3.9: the jukebox's club songs
                 return 200, lobby.juke_lib.tsv(), "text/plain; charset=utf-8"
             if path.startswith("/juke/") and path.endswith(".mp3") and lobby.juke_lib is not None and path[6:-4].isdigit():
-                data = lobby.juke_lib.file(int(path[6:-4]))
-                if data is not None:
-                    return 200, data, "audio/mpeg"
+                fp = lobby.juke_lib.path(int(path[6:-4]))
+                if fp is not None:
+                    try:
+                        return 200, FileBody(fp, juke_mod.UP_MOST), "audio/mpeg"
+                    except OSError:
+                        pass
                 return 404, b"no such song", "text/plain"
             if path == "/media.json" and lobby.media_dir:      # (2026-12-08) the game's pictures kept on the server (the owner's logo)
                 return 200, json.dumps(media_list(lobby.media_dir)).encode(), "application/json"
@@ -7533,10 +7566,7 @@ def start_status_server(lobby, bind, port, started):
                 if MEDIA_NAME_RE.match(name):
                     most = ARC_CORE_MOST if name.startswith("arc_") and name.endswith(".zip") else MEDIA_MOST
                     try:
-                        with open(os.path.join(lobby.media_dir, name), "rb") as f:
-                            data = f.read(most + 1)
-                        if len(data) <= most:
-                            return 200, data, "application/octet-stream"
+                        return 200, FileBody(os.path.join(lobby.media_dir, name), most), "application/octet-stream"
                     except OSError:
                         pass
             if lobby.tourneys is not None and path == "/tournaments.json":
@@ -7632,11 +7662,20 @@ def start_status_server(lobby, bind, port, started):
                 else:
                     code, body, ctype = self.route()
                     with cache_lock:
-                        if len(cache) > 500:
-                            cache.clear()
+                        for k in [k for k, v in cache.items() if t - v[0] >= 1.0]:      # (2026-12-23: the old ones stayed in memory)
+                            del cache[k]
                         cache[key] = (t, (code, body, ctype))
             else:
                 code, body, ctype = self.route()
+            if isinstance(body, FileBody):
+                try:
+                    self.head(code, body, ctype)
+                    body.send(self.wfile)
+                except OSError:                        # (the client went away, or takes nothing for 10 s: its game asks again)
+                    self.close_connection = True
+                finally:
+                    body.close()
+                return
             self.head(code, body, ctype)
             self.wfile.write(body)
 
@@ -7749,7 +7788,9 @@ def start_status_server(lobby, bind, port, started):
             self.wfile.write(body)
 
         def do_HEAD(self):
-            code, _, ctype = self.route()
+            code, body, ctype = self.route()
+            if isinstance(body, FileBody):
+                body.close()
             self.head(code, b"", ctype)
 
         def partner_call(self, path):

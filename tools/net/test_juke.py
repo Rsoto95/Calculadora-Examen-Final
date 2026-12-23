@@ -51,11 +51,11 @@ class Lib(unittest.TestCase):
             self.assertEqual(lib.add(b"nope" * 1000, "x", "Ana", "acc1")[0], None)
             self.assertAlmostEqual(int(lib.tsv().split(b"\t")[1]), 30000, delta=50)
             self.assertTrue(lib.tsv().endswith(b"\tAna\tMy song\n"))
-            self.assertIsNotNone(lib.file(1))
+            self.assertIsNotNone(lib.path(1))
             lib2 = juke.Library(d)                     # (kept on disk)
             self.assertEqual(lib2.get(1)["by"], "Ana")
             self.assertTrue(lib.delete(1))
-            self.assertIsNone(lib.file(1))
+            self.assertIsNone(lib.path(1))
             self.assertFalse(lib.delete(1))
 
     def test_per_account(self):
