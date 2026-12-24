@@ -499,6 +499,7 @@ void rg_meta_prof_report(void);    /* model/snapshot_ring.c */
 int r1_ring_capture(long long frame, Ctx *c);    /* model/snapshot_ring.c */
 int r1_ring_rebase(long long frame, Ctx *c);    /* model/snapshot_ring.c */
 int r1_ring_load(long long frame, Ctx *c);    /* model/snapshot_ring.c */
+void nnaudio_replay(int on);
 ULONG64 rgs_cyc_now(void);    /* debug/ring_simulation.c */
 void rgs_step(Ctx *c);    /* debug/ring_simulation.c */
 void rgp_wait_note(uint64_t lr, double dt);    /* debug/ring_simulation.c */

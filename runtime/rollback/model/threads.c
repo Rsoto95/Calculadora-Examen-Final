@@ -150,7 +150,7 @@ void park(int restore_mode) {
                 int st = rb_park_parked(t->c);
                 if (st == RB_PARK_HELD) { t->held = 1; t->cok = 1; t->wait_ms = now_ms() - t0; break; }
                 /* Already blocked inside a waiting import: it cannot reach the gate, but it is not running guest code. */
-                if (waiting_import(t->c->in_import) && os_mutexes_held_by(t->c) == 0) { t->held = 1; t->cok = 1; t->wait_ms = now_ms() - t0; break; }
+                if ((g_rb_audio_off || strcmp(t->name, "nus3::audio update")) && waiting_import(t->c->in_import) && os_mutexes_held_by(t->c) == 0) { t->held = 1; t->cok = 1; t->wait_ms = now_ms() - t0; break; }
                 if (now_ms() - t0 > g_guest_threads.park_ms) { int *tm = tmo_of(t->h); if (tm) (*tm)++; all = 0; break; }
                 SwitchToThread();
             }

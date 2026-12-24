@@ -11,6 +11,7 @@ enum { RB_PARK_RUNNING = 0, RB_PARK_HELD = 1, RB_PARK_MUTEX = 2 };
 void rb_park_bind(Ctx *c);
 void rb_park_unbind(Ctx *c);
 void rb_park_gate(Ctx *c);
+void rb_park_timed_wait(Ctx *c, int entering);
 void rb_park_request(void);
 void rb_park_release(void);
 void rb_park_let_go(Ctx *c);        /* release one thread, the others stay held */
