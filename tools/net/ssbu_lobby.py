@@ -283,7 +283,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.23"
+LOBBY_VERSION = "3.24"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -504,6 +504,7 @@ HOUSE, HOUSE_STATE = 76, 77
 # with HOUSE_LOGO: house u32, version u32, the logo's bytes.
 HOUSE_LOGO = 78
 # 3.23 (2026-12-23): skins, songs and media files go out in pieces, never whole in memory (FileBody).
+# 3.24 (2026-12-24): a house's founder can change its name (house op 13; houses.py rename).
 HOUSE_DOOR = (128, 411)       # (the place "soon1" of hall_town.map: where an older game sees someone that is in a house)
 T_CHAT_KEEP = 8
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
