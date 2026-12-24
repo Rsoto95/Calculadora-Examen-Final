@@ -445,6 +445,7 @@ static void audio_StartAudioOut(Ctx *c) {             /* (AudioOut *) -> Result 
  * only wait of its loop) long before the next one. Between buffers it holds none, so a load that puts it back at that wait
  * leaves it consistent with this side (the buffers it handed over are played; the ones released wait here). Off (-1) = as before. */
 static volatile LONG g_credit = -1;
+static int g_replaying;
 #define CREDIT_MAX 3
 #define CREDIT_STALE_MS 100                               /* no capture gave credit for this long (the ring went off, a long stall): the mixer runs freely */
 static long long g_gate_refused, g_gate_given, g_gate_stale;
@@ -454,6 +455,7 @@ void nnaudio_gate(int on) {
     LONG was = g_credit;
     if ((was >= 0) == (on != 0)) { LeaveCriticalSection(&g_lock); return; }
     g_credit = on ? 0 : -1;
+    g_replaying = 0;
     g_grant_at = now_ticks();
     uint64_t ev = g_event;
     LeaveCriticalSection(&g_lock);
@@ -462,6 +464,16 @@ void nnaudio_gate(int on) {
     g_gate_given = g_gate_refused = g_gate_stale = 0;
     fflush(stdout);
     if (!on && ev) os_signal_event(ev);                   /* the mixer goes on at once */
+}
+/* Called with the mixer parked, before releasing a restored snapshot.
+ * Neither old credits nor the stall timeout should feed speculative passes. */
+void nnaudio_replay(int on) {
+    EnterCriticalSection(&g_lock);
+    if (g_credit >= 0) {
+        g_replaying = on;
+        if (on) g_credit = 0;
+    }
+    LeaveCriticalSection(&g_lock);
 }
 void nnaudio_grant(int n) {                               /* snapshot_ring.c, after a capture of a real pass */
     EnterCriticalSection(&g_lock);
@@ -477,7 +489,7 @@ static void audio_GetReleasedAudioOutBuffer(Ctx *c) { /* (AudioOut *) -> AudioOu
     EnterCriticalSection(&g_lock);
     if (g_open) collect_finished(0);
     int stale = g_credit == 0 && (now_ticks() - g_grant_at) * 1000 > (LONGLONG)CREDIT_STALE_MS * g_freq.QuadPart;
-    if (g_credit == 0 && !stale) { if (g_rel_head != g_rel_tail) g_gate_refused++; }      /* gate on, no credit: "none released" (it waits) */
+    if (g_replaying || (g_credit == 0 && !stale)) { if (g_rel_head != g_rel_tail) g_gate_refused++; }      /* gate on, no credit: "none released" (it waits) */
     else if (g_rel_head != g_rel_tail) { r = g_released[g_rel_head++ % SLOTS]; if (g_credit > 0) { g_credit--; g_gate_given++; } else if (stale) g_gate_stale++; }
     g_sec_polls++;
     if (!r) g_sec_empty++;

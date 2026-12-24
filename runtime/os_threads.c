@@ -816,7 +816,21 @@ static int ev_wait_ms(Obj *o, DWORD ms) {
 }
 static void ev_wait(Ctx *c) { L1O("event wait >", A0); ev_wait_ms(obj(A0), INFINITE); L1O("event wait <", A0); }
 static void ev_trywait(Ctx *c) { RET(ev_wait_ms(obj(A0), 0)); }
-static void ev_timedwait(Ctx *c) { uint64_t k_ = A0; L1O("event timedwait >", k_); RET(ev_wait_ms(obj(A0), ns_to_ms((int64_t)A1))); L1O("event timedwait <", k_); }
+static void ev_timedwait(Ctx *c) {
+    uint64_t k_ = A0;
+    L1O("event timedwait >", k_);
+    Obj *event = obj(k_);
+    DWORD ms = ns_to_ms((int64_t)A1);
+#ifdef __linux__
+    rb_park_timed_wait(c, 1);
+#endif
+    int ok = ev_wait_ms(event, ms);
+#ifdef __linux__
+    rb_park_timed_wait(c, 0);
+#endif
+    RET(ok);
+    L1O("event timedwait <", k_);
+}
 
 /* ---------------------------------------------------------------- condition variables */
 static void cv_wait(Ctx *c) { uint64_t k_ = A0; L1O("cv wait >", k_); SleepConditionVariableCS(&obj(A0)->cv, &obj(A1)->cs, INFINITE); L1O("cv wait <", k_); }

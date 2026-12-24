@@ -649,6 +649,9 @@ void rb_audio_off_gate(Ctx *c) {
         return;
     }
     if (running) { running = 0; if (InterlockedDecrement(&g_audio_running) < 0) InterlockedExchange(&g_audio_running, 0); }
+    /* The cooperative snapshotter treats a waiting import as a safe point.
+     * Only publish a synthetic wait when we really stop here. */
+    if (!g_rb_audio_off) return;
     const char *saved_name = c->in_import; uint64_t saved_from = c->import_from;
     c->in_import = "nn::os::WaitEvent (rollback: audio thread stopped)"; c->import_from = 0;
     while (g_rb_audio_off) Sleep(20);                    /* holds no mutex: safe to stay here until the fight is over */

@@ -49,8 +49,10 @@ void rb_park_unbind(Ctx *c) {
 }
 
 void rb_park_request(void) {
+    AcquireSRWLockExclusive(&g_park_lock);
     g_park_owner = GetCurrentThreadId();
     __atomic_store_n(&g_park_on, 1, __ATOMIC_RELEASE);
+    ReleaseSRWLockExclusive(&g_park_lock);
 }
 
 void rb_park_release(void) {
@@ -65,7 +67,12 @@ void rb_park_let_go(Ctx *c) {
     if (!s) return;
     AcquireSRWLockExclusive(&g_park_lock);
     __atomic_store_n(&s->hold_forever, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&s->let_go, 1, __ATOMIC_RELEASE);
+    /* A thread blocked inside the SDK has no gate to release. Leaving a
+     * token for it would let it skip the next park request. */
+    if (__atomic_load_n(&s->state, __ATOMIC_ACQUIRE) == RB_PARK_HELD) {
+        __atomic_store_n(&s->state, RB_PARK_RUNNING, __ATOMIC_RELEASE);
+        __atomic_store_n(&s->let_go, 1, __ATOMIC_RELEASE);
+    }
     WakeAllConditionVariable(&g_park_cv);
     ReleaseSRWLockExclusive(&g_park_lock);
 }
@@ -74,6 +81,28 @@ void rb_park_hold_forever(Ctx *c) {
     RbSlot *s = slot_of(c);
     if (!s) return;
     __atomic_store_n(&s->hold_forever, 1, __ATOMIC_RELEASE);
+}
+
+static void wait_for_release(RbSlot *s) {
+    while ((__atomic_load_n(&g_park_on, __ATOMIC_ACQUIRE) || __atomic_load_n(&s->hold_forever, __ATOMIC_ACQUIRE)) && !__atomic_load_n(&s->let_go, __ATOMIC_ACQUIRE))
+        SleepConditionVariableSRW(&g_park_cv, &g_park_lock, 1000, 0);
+    __atomic_store_n(&s->let_go, 0, __ATOMIC_RELEASE);
+}
+
+/* A mixer event can sleep longer than a capture's deadline. Publish a
+ * stable context and serialize leaving this wait with rb_park_request,
+ * before the caller writes the result to the guest return register. */
+void rb_park_timed_wait(Ctx *c, int entering) {
+    RbSlot *s = slot_of(c);
+    if (!s || os_mutexes_held_here()) return;
+    if (entering) {
+        __atomic_store_n(&s->state, RB_PARK_HELD, __ATOMIC_RELEASE);
+        return;
+    }
+    AcquireSRWLockExclusive(&g_park_lock);
+    if (GetCurrentThreadId() != g_park_owner) wait_for_release(s);
+    __atomic_store_n(&s->state, RB_PARK_RUNNING, __ATOMIC_RELEASE);
+    ReleaseSRWLockExclusive(&g_park_lock);
 }
 
 void rb_park_gate(Ctx *c) {
@@ -88,9 +117,7 @@ void rb_park_gate(Ctx *c) {
         { volatile uintptr_t here = (uintptr_t)&here; s->host_sp = here; }
         s->fiber = GetCurrentFiber();
         __atomic_store_n(&s->state, RB_PARK_HELD, __ATOMIC_RELEASE);
-        while ((__atomic_load_n(&g_park_on, __ATOMIC_ACQUIRE) || __atomic_load_n(&s->hold_forever, __ATOMIC_ACQUIRE)) && !__atomic_load_n(&s->let_go, __ATOMIC_ACQUIRE))
-            SleepConditionVariableSRW(&g_park_cv, &g_park_lock, 1000, 0);
-        __atomic_store_n(&s->let_go, 0, __ATOMIC_RELEASE);
+        wait_for_release(s);
     }
     __atomic_store_n(&s->state, RB_PARK_RUNNING, __ATOMIC_RELEASE);
     ReleaseSRWLockExclusive(&g_park_lock);

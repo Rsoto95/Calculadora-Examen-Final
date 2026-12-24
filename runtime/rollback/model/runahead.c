@@ -250,7 +250,7 @@ static int ra_hold_save(void) {
             /* MUTEX is not fatal: the thread is at the entry of a waiting import that it will enter and (if it is a
              * condition variable) unlock its mutex there. A moment later it is blocked with no mutex owned, and the
              * owner check below accepts it without parking it with the mutex held. */
-            if (st == RB_PARK_HELD || (waiting_import(t->c->in_import) && os_mutexes_held_by(t->c) == 0)) {
+            if (st == RB_PARK_HELD || ((g_rb_audio_off || strcmp(t->name, "nus3::audio update")) && waiting_import(t->c->in_import) && os_mutexes_held_by(t->c) == 0)) {
                 t->held = 1; t->parked = 1; t->cok = 1; t->wait_ms = now_ms() - t0; t->from = t->c->import_from; t->imp = t->c->in_import; t->regs = *t->c; break;
             }
             if (now_ms() - t0 > g_ra_park_ms) {
@@ -370,7 +370,7 @@ void ra_hold_restore(void) {
             if (st == RB_PARK_HELD) {
                 if (same_wait) { t->held = 1; t->same = 1; t->cok = 1; break; }
                 rb_park_let_go(t->c);                    /* another wait: let it go round once more */
-            } else if (waiting_import(t->c->in_import) && os_mutexes_held_by(t->c) == 0 && (!audio || same_wait)) {
+            } else if ((g_rb_audio_off || strcmp(t->name, "nus3::audio update")) && waiting_import(t->c->in_import) && os_mutexes_held_by(t->c) == 0 && (!audio || same_wait)) {
                 t->held = 1; t->cok = 1;
                 if (same_wait) t->same = 1; else g_guest_threads.mismatch++;
                 break;                                   /* already blocked in a wait: it cannot come to the gate */
@@ -569,7 +569,13 @@ static void ra_step(Ctx *c) {
     double t = now_ms();
     g_ra_kicks++;
     if (g_ra_fe_kind) { int k = g_ra_fe_kind - 1; g_rap[k][3] += t - g_ra_fe_end; g_rapn[k]++; g_ra_fe_kind = 0; }
-    if (rgs_wanted()) { rgs_step(c); return; }            /* R2: the snapshot ring's rollback simulation instead of run-ahead */
+    if (rgs_wanted()) {
+        rgs_step(c);
+#ifdef __linux__
+        if (g_ra_phase != 2 && !g_rb_audio_off) nnaudio_replay(0);
+#endif
+        return;
+    }
 #ifndef _WIN32
     return;                                                /* run-ahead itself is not ported: only the ring's safe point is driven here */
 #endif

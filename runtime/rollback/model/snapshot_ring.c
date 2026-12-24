@@ -1022,6 +1022,9 @@ int r1_ring_load(long long frame, Ctx *c) {
     rg_cb_load(g);
     osobj_load(frame);                                      /* (SSBU_STATE_OBJS) events and semaphores back to what this capture recorded */
     rg_roundtrip_after_load();                              /* (debug, SSBU_RB_ROUNDTRIP) every page must now be what the ring recorded at this frame */
+#ifdef __linux__
+    if (!g_rb_audio_off) nnaudio_replay(1);
+#endif
     double t3 = now_ms();
     unpark();
     { void ra_nex_release(void); ra_nex_release(); }      /* the NEX threads held for this load (above) */
