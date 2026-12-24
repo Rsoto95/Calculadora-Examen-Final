@@ -164,11 +164,18 @@ const char *juke_series_name(int s) {
 }
 
 /* ---------------------------------------------------------------- club songs: the local copies */
-static void cache_dir(char *out, size_t n) {
+void juke_dir(char *out, size_t n, const char *sub) {
     char p[MAX_PATH]; DWORD k = GetModuleFileNameA(NULL, p, sizeof p - 32);
     char *s = k ? strrchr(p, '\\') : NULL; if (!s && k) s = strrchr(p, '/');
     if (s) s[1] = 0; else p[0] = 0;
-    snprintf(out, n, "%sjukebox_cache", p);
+#ifndef _WIN32
+    /* GetModuleFileNameA emulates Windows, but curl and rename need native paths. */
+    for (char *q = p; *q; q++) if (*q == '\\') *q = '/';
+#endif
+    snprintf(out, n, "%s%s", p, sub);
+}
+static void cache_dir(char *out, size_t n) {
+    juke_dir(out, n, "jukebox_cache");
 }
 static void cache_path(uint32_t n, char *out, size_t cap) { char d[MAX_PATH]; cache_dir(d, sizeof d); snprintf(out, cap, "%s/%u.mp3", d, n); }
 int juke_cached(uint32_t n) {

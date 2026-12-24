@@ -9,6 +9,7 @@
 #ifndef JUKE_H
 #define JUKE_H
 #include <stdint.h>
+#include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +21,7 @@ typedef struct {
     long bytes;                     /* downloaded so far (JUKE_DOWNLOADING) */
     char msg[96];
 } JukeStatus;
+void juke_dir(char *out, size_t n, const char *sub);
 double juke_now_s(void);            /* the jukebox's clock (seconds; for start_s below) */
 /* every menu frame of a room screen: room 1 the Ranked Room (the jukebox plays), 2 the Tournament Room (only the game's
  * music kept quiet); kind -1: no song; else kind 0 a Smash song (id: its stream file's hash40), 1 a club song (id: its

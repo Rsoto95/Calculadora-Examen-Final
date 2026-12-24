@@ -32,19 +32,14 @@ typedef struct { uint32_t n, ms, bytes; char by[24], title[64]; } JkClub;
 static JkClub *g_jk_club; static int g_jk_nclub; static SRWLOCK g_jk_club_lock = SRWLOCK_INIT;
 static volatile LONG g_jk_club_busy, g_jk_club_state;   /* state: 0 never, 2 here, -1 failed */
 static double g_jk_club_at = -100;
-static void jk_dir(char *out, size_t n, const char *sub) {
-    char p[MAX_PATH]; DWORD k = GetModuleFileNameA(NULL, p, sizeof p - 32);
-    char *s = k ? strrchr(p, '\\') : NULL; if (!s && k) s = strrchr(p, '/');
-    if (s) s[1] = 0; else p[0] = 0;
-    snprintf(out, n, "%s%s", p, sub);
-}
 static DWORD WINAPI jk_club_thread(LPVOID a) {
     (void)a;
-    char d[MAX_PATH], p[MAX_PATH + 32]; jk_dir(d, sizeof d, "jukebox_cache"); CreateDirectoryA(d, NULL);
+    char d[MAX_PATH], p[MAX_PATH + 32]; juke_dir(d, sizeof d, "jukebox_cache"); CreateDirectoryA(d, NULL);
     snprintf(p, sizeof p, "%s/list.tsv", d);
     int st = net_juke_list(p);
     JkClub *rows = (JkClub *)calloc(2000, sizeof *rows); int n = 0;
     FILE *f = st == 200 && rows ? fopen(p, "rb") : NULL;
+    int loaded = 0;
     if (f) {
         char line[512];
         while (n < 2000 && fgets(line, sizeof line, f)) {
@@ -55,14 +50,15 @@ static DWORD WINAPI jk_club_thread(LPVOID a) {
             JkClub *r = &rows[n++]; r->n = (uint32_t)strtoul(c[0], NULL, 10); r->ms = (uint32_t)strtoul(c[1], NULL, 10); r->bytes = (uint32_t)strtoul(c[2], NULL, 10);
             snprintf(r->by, sizeof r->by, "%s", c[3]); snprintf(r->title, sizeof r->title, "%s", c[4]);
         }
+        loaded = !ferror(f);
         fclose(f);
     }
     AcquireSRWLockExclusive(&g_jk_club_lock);
-    if (st == 200 && rows) { free(g_jk_club); g_jk_club = rows; g_jk_nclub = n; rows = NULL; InterlockedExchange(&g_jk_club_state, 2); }
+    if (loaded) { free(g_jk_club); g_jk_club = rows; g_jk_nclub = n; rows = NULL; InterlockedExchange(&g_jk_club_state, 2); }
     else if (g_jk_club_state != 2) InterlockedExchange(&g_jk_club_state, -1);
     ReleaseSRWLockExclusive(&g_jk_club_lock);
     free(rows);
-    printf("menu: jukebox: the club's songs: %s (%d)\n", st == 200 ? "here" : "not reached", n); fflush(stdout);
+    printf("menu: jukebox: the club's songs: %s (%d)\n", loaded ? "here" : "not reached", n); fflush(stdout);
     InterlockedExchange(&g_jk_club_busy, 0);
     return 0;
 }
@@ -142,7 +138,7 @@ static void jk_mp3_title(const char *path, const char *fallback, char *out, size
     else { snprintf(out, n, "%s", fallback); char *dot = strrchr(out, '.'); if (dot) *dot = 0; }
 }
 static uint32_t jk_mine_known(const char *file, long size) {      /* its club number when it was sent already */
-    char p[MAX_PATH + 32], d[MAX_PATH]; jk_dir(d, sizeof d, "jukebox_cache"); snprintf(p, sizeof p, "%s/mine.txt", d);
+    char p[MAX_PATH + 32], d[MAX_PATH]; juke_dir(d, sizeof d, "jukebox_cache"); snprintf(p, sizeof p, "%s/mine.txt", d);
     FILE *f = fopen(p, "rb"); if (!f) return 0;
     char line[MAX_PATH + 64]; uint32_t got = 0;
     while (fgets(line, sizeof line, f)) {
@@ -154,7 +150,7 @@ static uint32_t jk_mine_known(const char *file, long size) {      /* its club nu
     return got;
 }
 static void jk_mine_scan(void) {
-    char d[MAX_PATH], pat[MAX_PATH + 8]; jk_dir(d, sizeof d, "songs"); CreateDirectoryA(d, NULL);
+    char d[MAX_PATH], pat[MAX_PATH + 8]; juke_dir(d, sizeof d, "songs"); CreateDirectoryA(d, NULL);
     snprintf(pat, sizeof pat, "%s/*.mp3", d);
     g_jk_nmine = 0;
     WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pat, &fd);
@@ -182,7 +178,7 @@ static uint32_t jk_send(const char *tmp, const char *title, long size, const cha
     uint32_t id = 0;
     int st = net_juke_up(tmp, title, &id);
     if (st == 200 && id) {
-        char d[MAX_PATH], p[MAX_PATH + 32]; jk_dir(d, sizeof d, "jukebox_cache"); snprintf(p, sizeof p, "%s/mine.txt", d);
+        char d[MAX_PATH], p[MAX_PATH + 32]; juke_dir(d, sizeof d, "jukebox_cache"); snprintf(p, sizeof p, "%s/mine.txt", d);
         FILE *f = fopen(p, "ab");
         if (f) { fprintf(f, "%ld\t%u\t%s\n", size, id, base); fclose(f); }
         printf("menu: rocola: sent \"%s\" (club song %u)\n", title, id); fflush(stdout);
@@ -206,7 +202,7 @@ static void jk_sent_queue(uint32_t id, const char *title, int sent) {      /* af
 static DWORD WINAPI jk_up_thread(LPVOID a) {
     (void)a;
     JkMine m = g_jk_up_job;
-    char d[MAX_PATH], tmp[MAX_PATH + 32]; jk_dir(d, sizeof d, "jukebox_cache"); CreateDirectoryA(d, NULL);
+    char d[MAX_PATH], tmp[MAX_PATH + 32]; juke_dir(d, sizeof d, "jukebox_cache"); CreateDirectoryA(d, NULL);
     snprintf(tmp, sizeof tmp, "%s/sending.mp3", d);
     const char *base = strrchr(m.file, '/'); base = base ? base + 1 : m.file;
     uint32_t id = 0;
@@ -269,8 +265,8 @@ static DWORD WINAPI jk_pick_thread(LPVOID a) {
         InterlockedExchange(&g_jk_pick_busy, 0); InterlockedExchange(&g_jk_up_busy, 0); return 0;
     }
     char songs[MAX_PATH], cache[MAX_PATH], tmp[MAX_PATH + 32];
-    jk_dir(songs, sizeof songs, "songs"); CreateDirectoryA(songs, NULL);
-    jk_dir(cache, sizeof cache, "jukebox_cache"); CreateDirectoryA(cache, NULL);
+    juke_dir(songs, sizeof songs, "songs"); CreateDirectoryA(songs, NULL);
+    juke_dir(cache, sizeof cache, "jukebox_cache"); CreateDirectoryA(cache, NULL);
     snprintf(tmp, sizeof tmp, "%s/sending.mp3", cache);
     int sent = 0, big = 0; uint32_t first = 0; char first_title[64] = "";
     for (int i = 0; i < n; i++) {
@@ -544,7 +540,7 @@ static int jk_keys(uint64_t down) {                     /* its keys while open (
     }
     if (tab == JK_MINE && (down & BIT(B_X))) { jk_add_songs(); return 1; }      /* (2026-12-15) ADD SONGS: the file picker */
     if (tab == JK_MINE && (down & BIT(B_MINUS))) {      /* the folder, opened in the system's file manager */
-        char d[MAX_PATH]; jk_dir(d, sizeof d, "songs"); CreateDirectoryA(d, NULL);
+        char d[MAX_PATH]; juke_dir(d, sizeof d, "songs"); CreateDirectoryA(d, NULL);
 #ifdef _WIN32
         ShellExecuteA(NULL, "open", d, NULL, NULL, SW_SHOWNORMAL);
 #else
