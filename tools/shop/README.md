@@ -85,3 +85,23 @@ en `~/tienda/gustavo-710-backup/` y actualiza `items/710.skn` y `catalog.json`.
 Si se interrumpe entre los dos cambios, repite el segundo comando antes de
 reanudar la sincronización y el importador. Para revertir el cambio antes de
 reanudar, restaura ambos archivos desde esa copia.
+
+### Reparación de 64 Fox morado (3480)
+
+El modelo compartido está en el paquete c00. La herramienta lo identifica por
+SHA-256 en el catálogo local y añade la malla a c02 sin modificar c00, los
+retratos ni las texturas. No requiere descargas.
+
+En la máquina del catálogo, pausa la importación y la sincronización. Desde la
+raíz del repositorio, verifica la reparación y luego aplícala.
+
+```sh
+python3 tools/shop/repair_fox.py ~/tienda
+python3 tools/shop/repair_fox.py ~/tienda --apply
+```
+
+Se guardan los originales en `~/tienda/fox-3480-backup/`. Si se interrumpe
+la escritura, repite el segundo comando antes de reanudar los procesos. Para
+revertir, restaura `items/3480.skn` y `catalog.json` desde esa copia antes de
+reanudar. Actualiza también `~/tienda/codigo/importer.py` con la versión de
+este repositorio para conservar la malla al volver a importar el mismo archivo.

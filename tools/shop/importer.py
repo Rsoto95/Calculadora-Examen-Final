@@ -340,6 +340,20 @@ class Catalog:
         return it
 
 
+# 64 Fox stores a single body mesh in c00. Item 3480 has the matching
+# descriptor and purple textures but needs the mesh when installed alone.
+FOX_3480 = "d5a4ff2a3c62ffb64272ff2e1441474d411c583e3cd882c0995f4fc8e0b52eb1"
+FOX_MESH = "fighter/fox/model/body/c00/model.numshb"
+
+
+def fox_purple_mesh(files, mesh):
+    """Only share the verified c00 mesh with this exact c02 package."""
+    if (sha256_hex(mesh) == "8704befeca415bb665df52a6af0527a88d1e54aa3f0d162b4939a2fbe5a384a2"
+            and sha256_hex(pack_files(sorted(files))) == FOX_3480):
+        return files + [(FOX_MESH.replace("/c00/", "/c02/"), mesh)]
+    return files
+
+
 def import_archive(cat, source, mod, name, blob, meta, thumb):
     """a mod's archive -> its items (a list) or the reason it was refused"""
     got = open_archive(name, blob)
@@ -351,6 +365,7 @@ def import_archive(cat, source, mod, name, blob, meta, thumb):
         return c
     fighter, slots = c
     out = []
+    fox_mesh = None
     for slot, pairs in sorted(slots.items()):
         files = []
         for ap, gp in pairs:
@@ -358,6 +373,10 @@ def import_archive(cat, source, mod, name, blob, meta, thumb):
             if not valid_file(gp, data):
                 return "archivo danado (%s)" % gp.rsplit("/", 1)[-1]
             files.append((gp, data))
+            if gp == FOX_MESH:
+                fox_mesh = data
+        if slot == 2 and fox_mesh is not None:
+            files = fox_purple_mesh(files, fox_mesh)
         m = dict(meta, name="%s (%d)" % (meta["name"][:34], slot + 1)) if len(slots) > 1 else meta
         r = cat.add(source, mod, slot, fighter, files, m, thumb)
         if isinstance(r, str):
