@@ -5032,6 +5032,11 @@ class Lobby(TourneyMixin):
         elif op == 10:
             err = hs.pick(acc, a)
             touched = c.house_at[0] if c.house_at else touched
+        elif op == 13:
+            err = hs.rename(acc, a, chat_filter(text))
+            if not err:
+                self.house_say(c, "Nombre de la casa actualizado.")
+                everyone = True
         elif op == 11:                                  # 3.22: the house's logo, from its founder's game
             err = hs.set_logo(acc, bytes(p[26:]))
             if not err:

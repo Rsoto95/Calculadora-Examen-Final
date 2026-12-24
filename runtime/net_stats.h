@@ -526,7 +526,7 @@ int net_hall_walk_get(NetHallWalker *out, int max);
 void net_hall_walk_where(int house);                             /* (lobby 3.21) where this game's walker is: team house * 16 + room, 0 in no house (sent with every position) */
 /* (2026-12-22, lobby 3.21, owner: "casas ... para cada uno de los equipos y que ellos puedan decorar"; "cuartos tambien para
  * cada integrante") the team houses of Smash Town (tools/net/houses.py; HOUSE / HOUSE_STATE). */
-enum { NET_HOUSE_LOOK = 1, NET_HOUSE_FOUND, NET_HOUSE_INVITE, NET_HOUSE_ACCEPT, NET_HOUSE_DECLINE, NET_HOUSE_LEAVE, NET_HOUSE_KICK, NET_HOUSE_BUY, NET_HOUSE_PLACE, NET_HOUSE_PICK, NET_HOUSE_LOGO_SET, NET_HOUSE_LOGO_GET };
+enum { NET_HOUSE_LOOK = 1, NET_HOUSE_FOUND, NET_HOUSE_INVITE, NET_HOUSE_ACCEPT, NET_HOUSE_DECLINE, NET_HOUSE_LEAVE, NET_HOUSE_KICK, NET_HOUSE_BUY, NET_HOUSE_PLACE, NET_HOUSE_PICK, NET_HOUSE_LOGO_SET, NET_HOUSE_LOGO_GET, NET_HOUSE_RENAME };
 #define NET_HOUSE_LIST 60
 #define NET_HOUSE_MEMBERS 8
 #define NET_HOUSE_FURN 64

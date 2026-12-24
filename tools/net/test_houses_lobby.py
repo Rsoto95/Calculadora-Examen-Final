@@ -67,10 +67,13 @@ class HousesLobbyTest(M.MoneymatchTest):
 
     def test_team_house(self):
         a, b, old = self.ready_player("Rober", 1000), self.ready_player("napky", 1000), self.ready_player("Viejo", 0)
-        v = house(a, 2, 3, 6, text="Casa Legacy")            # (3.22: founded on lot 6)
+        v = house(a, 2, 3, 6, text="Casa Inicial")            # (3.22: founded on lot 6)
         self.assertIn("Casa fundada", v["ms"][0], "".join(self.lines[-10:]))
         hid = int(v["me"][0].split()[0])
         self.assertEqual(v["me"][0], "%d 1 1 1000 0" % hid)
+        v = house(a, 13, hid, text="Casa Legacy")
+        self.assertIn("Nombre de la casa actualizado.", v["ms"][0])
+        v = house(a)
         self.assertEqual(v["hl"], ["%d 3 1 0 Casa Legacy" % hid])
         self.assertEqual(v["lt"], ["%d 6 0" % hid])
         self.assertIn("ya tiene casa", house(b, 2, 1, 6, text="Otra Casa")["ms"][0])

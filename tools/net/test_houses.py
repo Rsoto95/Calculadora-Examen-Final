@@ -50,6 +50,16 @@ class HousesTest(unittest.TestCase):
         self.assertIsNone(self.hs.answer(self.b, hid, True))
         return hid
 
+    def test_rename(self):
+        hid = self.team()
+        self.assertIsNone(self.hs.found(self.c, "Otra", 1))
+        self.assertIn("fundador", self.hs.rename(self.b, hid, "Nueva"))
+        self.assertIn("letras", self.hs.rename(self.a, hid, " ab "))
+        self.assertIn("ese nombre", self.hs.rename(self.a, hid, "otra"))
+        self.assertIsNone(self.hs.rename(self.a, hid, " Casa  Nueva "))
+        self.assertEqual(self.hs.house(hid)[1], "Casa Nueva")
+        self.assertEqual(self.hs.of(self.b)[0], hid)
+
     def test_found_and_open(self):
         self.assertIsNone(self.hs.found(self.a, "  Casa   Legacy ", 2))
         hid, slot = self.hs.of(self.a)
