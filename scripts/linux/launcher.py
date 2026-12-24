@@ -22,6 +22,10 @@ import threading
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import update_source  # noqa: E402
 SETUP_STEPS = ['deps', 'stage', 'convert', 'modules', 'tables', 'lift', 'sdk', 'compile', 'nro', 'link', 'check']
 SETUP_W = {'deps': 1, 'stage': 1, 'convert': 1, 'modules': 2, 'tables': 1, 'lift': 15, 'sdk': 8,
            'compile': 55, 'nro': 12, 'link': 3, 'check': 1}
@@ -142,10 +146,10 @@ def free_gb(path):
 
 
 CSS = b"""
-.wizard-title { font-size: 20px; font-weight: 700; }
+.wizard-title { font-size: 24px; font-weight: 700; }
 .wizard-subtitle { opacity: 0.66; }
 .step-label { opacity: 0.55; font-size: 11px; }
-.card { background-color: @theme_base_color; border-radius: 12px; border: 1px solid @borders; }
+.card { background-color: @theme_base_color; border-radius: 16px; border: 1px solid alpha(@theme_fg_color, 0.12); box-shadow: 0 2px 8px alpha(#000000, 0.06); }
 .card row { padding: 9px 12px; }
 .row-title { font-weight: 600; }
 .row-subtitle { opacity: 0.66; font-size: 11px; }
@@ -154,6 +158,30 @@ CSS = b"""
 .action-bar { padding: 6px 10px; }
 .page { padding: 16px 18px; }
 .hero { margin: 2px; }
+.app-window { background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.04); }
+.app-window headerbar { background-image: none; background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.07); border-bottom: 1px solid alpha(@theme_fg_color, 0.08); box-shadow: none; }
+.home-page { padding-top: 26px; }
+.home-page .hero { margin-bottom: 4px; }
+.home-page .wizard-title { font-size: 30px; font-weight: 800; }
+.home-page .wizard-subtitle { font-size: 14px; opacity: 0.80; }
+.home-card row { padding: 20px; }
+.home-card .row-title { font-size: 15px; font-weight: 700; }
+.home-card .row-subtitle { font-size: 13px; opacity: 0.78; }
+.home-row { border-top: 1px solid alpha(@theme_fg_color, 0.10); }
+.home-row:first-child { border-top: none; }
+.tile { min-width: 44px; min-height: 44px; border-radius: 12px; }
+.tile-blue { background-color: alpha(@theme_selected_bg_color, 0.16); color: @theme_selected_bg_color; }
+.tile-neutral { background-color: alpha(@theme_fg_color, 0.06); color: alpha(@theme_fg_color, 0.72); }
+.pill { border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 600; }
+.pill-ready { background-color: #2e9e5b; color: #ffffff; }
+.pill-version { background-color: alpha(@theme_fg_color, 0.06); color: alpha(@theme_fg_color, 0.80); font-family: monospace; }
+.pill-notbuilt { background-color: alpha(@theme_fg_color, 0.06); color: alpha(@theme_fg_color, 0.72); }
+.play-button { min-width: 72px; border-radius: 8px; padding: 6px 18px; font-weight: 700; background-image: none; background-color: #0b6bcb; color: #ffffff; }
+.play-button:hover { background-color: #0a5fb5; }
+.play-button:active { background-color: #09539e; }
+.play-button:disabled { background-color: alpha(#0b6bcb, 0.45); color: alpha(#ffffff, 0.80); }
+.home-action { min-width: 74px; border-radius: 8px; padding: 6px 16px; }
+.update-button { min-width: 0; }
 """
 
 
@@ -230,7 +258,14 @@ class Launcher:
         self.dlc = [p for p in self.cfg.get('dlc', []) if isinstance(p, str)]
         self.proc = None
         self.game_proc = None
+        self.op = None
         self.stopping = False
+        self.update_busy = False
+        self.update_note = None
+        self.update_detail = None
+        self.update_sha = None
+        self.flatpak = bool(os.environ.get('FLATPAK_ID'))
+        self.overlay = os.path.join(default_storage(), 'src')
         self.q = queue.Queue()
         self.page_name = 'home'
         self.step = 0
@@ -250,14 +285,15 @@ class Launcher:
     def _build_window(self):
         Gtk = self.Gtk
         self.win = Gtk.Window(title='Latam Smash Club')
-        self.win.set_default_size(780, 700)
+        self.win.set_default_size(880, 700)
         self.win.set_default_icon_name('io.github.Rsoto95.LatamSmashClub')
+        self.win.get_style_context().add_class('app-window')
         self.win.connect('delete-event', self._on_close)
 
         header = Gtk.HeaderBar()
         header.set_show_close_button(True)
         header.set_title('Latam Smash Club')
-        header.set_subtitle('Super Smash Bros. Ultimate, built on this PC from your own dump')
+        header.set_subtitle('Super Smash Bros. Ultimate — built on this PC from your own dump')
         menu = Gtk.MenuButton()
         menu.set_image(Gtk.Image.new_from_icon_name('open-menu-symbolic', Gtk.IconSize.BUTTON))
         menu.set_tooltip_text('Menu')
@@ -300,7 +336,7 @@ class Launcher:
         self._build_progress_page()
         self._build_ready_page()
 
-    def _page(self, title, subtitle):
+    def _page(self, title, subtitle, hero_size=96, fixed_width=False):
         Gtk = self.Gtk
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         page.get_style_context().add_class('page')
@@ -310,19 +346,23 @@ class Launcher:
         clamp.set_halign(Gtk.Align.CENTER)
         clamp.set_valign(Gtk.Align.START)
         clamp.set_size_request(580, -1)
+        if fixed_width:
+            scroll.set_halign(Gtk.Align.CENTER)
+            scroll.set_size_request(580, -1)
+            scroll.set_propagate_natural_width(False)
+            clamp.set_halign(Gtk.Align.FILL)
         # The icon file is 512 px; set_pixel_size() does not scale a file-backed Gtk.Image, so scale the pixbuf.
         try:
             pixbuf = self.GdkPixbuf.Pixbuf.new_from_file_at_scale(
-                os.path.join(REPO, 'media', 'lsc_icon_512.png'), 96, 96, True)
+                os.path.join(REPO, 'media', 'lsc_icon_512.png'), hero_size, hero_size, True)
             hero = Gtk.Image.new_from_pixbuf(pixbuf)
         except Exception:
             hero = Gtk.Image.new_from_file(os.path.join(REPO, 'media', 'lsc_icon_512.png'))
-            hero.set_pixel_size(96)
+            hero.set_pixel_size(hero_size)
         hero.set_halign(Gtk.Align.CENTER)
         hero.get_style_context().add_class('hero')
         clamp.pack_start(hero, False, False, 0)
-        t = Gtk.Label()
-        t.set_markup('<span size="x-large" weight="bold">%s</span>' % self.GLib.markup_escape_text(title))
+        t = Gtk.Label(label=title)
         t.set_halign(Gtk.Align.CENTER)
         t.set_justify(Gtk.Justification.CENTER)
         t.set_line_wrap(True)
@@ -348,22 +388,62 @@ class Launcher:
         lb.get_style_context().add_class('card')
         return lb
 
-    def _row(self, title, subtitle='', suffix=None):
+    def _tile(self, icon, tone='neutral'):
+        Gtk = self.Gtk
+        tile = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        tile.set_size_request(44, 44)
+        tile.set_halign(Gtk.Align.CENTER)
+        tile.set_valign(Gtk.Align.CENTER)
+        context = tile.get_style_context()
+        context.add_class('tile')
+        context.add_class('tile-' + tone)
+        image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        image.set_pixel_size(20)
+        image.set_halign(Gtk.Align.CENTER)
+        image.set_valign(Gtk.Align.CENTER)
+        tile.pack_start(image, True, True, 0)
+        return tile
+
+    def _pill(self, text, icon=None, style=''):
+        Gtk = self.Gtk
+        pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        pill.set_valign(Gtk.Align.CENTER)
+        pill.set_no_show_all(True)
+        context = pill.get_style_context()
+        context.add_class('pill')
+        if style:
+            context.add_class(style)
+        if icon:
+            image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU)
+            image.set_pixel_size(12)
+            pill.pack_start(image, False, False, 0)
+        label = Gtk.Label(label=text)
+        pill.pack_start(label, False, False, 0)
+        return pill, label
+
+    def _row(self, title, subtitle='', suffix=None, icon=None, tone='neutral', badges=None):
         Gtk = self.Gtk
         row = Gtk.ListBoxRow()
         row.set_selectable(False)
         row.set_activatable(False)
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        if icon:
+            box.pack_start(self._tile(icon, tone), False, False, 0)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        title_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         t = Gtk.Label(label=title, xalign=0)
         t.get_style_context().add_class('row-title')
+        title_line.pack_start(t, False, False, 0)
+        for badge in badges or ():
+            title_line.pack_start(badge, False, False, 0)
         s = Gtk.Label(label=subtitle, xalign=0)
         s.get_style_context().add_class('row-subtitle')
         s.set_line_wrap(True)
-        text.pack_start(t, False, False, 0)
+        text.pack_start(title_line, False, False, 0)
         text.pack_start(s, False, False, 0)
         box.pack_start(text, True, True, 0)
         if suffix:
+            suffix.set_valign(Gtk.Align.CENTER)
             box.pack_end(suffix, False, False, 0)
         row.add(box)
         return row, s
@@ -380,25 +460,53 @@ class Launcher:
     def _build_home_page(self):
         Gtk = self.Gtk
         page, content = self._page('Play or rebuild',
-                                   'Play the game built on this PC, or rebuild it from your own game files.')
+                                   'Play the game built on this PC, or rebuild it from your own game files.',
+                                   hero_size=88, fixed_width=True)
+        page.get_style_context().add_class('home-page')
         card = self._card()
-        self.home_play = Gtk.Button(label='Play')
+        card.get_style_context().add_class('home-card')
+
+        self.home_ready, _ = self._pill('Ready', 'object-select-symbolic', 'pill-ready')
+        self.home_version, self.home_version_label = self._pill('v13.0.5', style='pill-version')
+        self.home_notbuilt, _ = self._pill('Not built', style='pill-notbuilt')
+
+        self.home_play = Gtk.Button()
+        self.home_play.set_image(Gtk.Image.new_from_icon_name('media-playback-start-symbolic',
+                                                              Gtk.IconSize.BUTTON))
+        self.home_play.set_always_show_image(True)
+        self.home_play.set_label('Play')
         self.home_play.get_style_context().add_class('suggested-action')
+        self.home_play.get_style_context().add_class('play-button')
         self.home_play.connect('clicked', self._play)
-        play_row, self.home_play_sub = self._row('Play the game', 'No finished build yet.', self.home_play)
+        play_row, self.home_play_sub = self._row(
+            'Play the game', 'No finished build yet — build the game first.', self.home_play,
+            icon='input-gaming-symbolic', tone='blue',
+            badges=(self.home_ready, self.home_version, self.home_notbuilt))
+        play_row.get_style_context().add_class('home-row')
         card.add(play_row)
+
         self.home_rebuild = Gtk.Button(label='Build')
+        self.home_rebuild.get_style_context().add_class('home-action')
         self.home_rebuild.connect('clicked', lambda *_: self._show_step('source'))
-        build_row, _ = self._row('Build or rebuild the game',
-                                'Choose your game files, update, DLC or storage folder. Saves are kept.',
-                                self.home_rebuild)
+        build_row, _ = self._row(
+            'Build or rebuild the game',
+            'Choose your game files, update, DLC or storage folder.\nSaves are kept.',
+            self.home_rebuild, icon='preferences-other-symbolic')
+        build_row.get_style_context().add_class('home-row')
         card.add(build_row)
+
+        self.home_update = Gtk.Button(label='Check for updates')
+        self.home_update.get_style_context().add_class('home-action')
+        self.home_update.get_style_context().add_class('update-button')
+        self.home_update.connect('clicked', lambda *_: self._update())
+        self.home_update_row, self.home_update_sub = self._row(
+            'Check for updates', 'Verify if a newer launcher or build release\nis available.',
+            self.home_update, icon='view-refresh-symbolic')
+        self.home_update_row.get_style_context().add_class('home-row')
+        card.add(self.home_update_row)
+        self._set_row_visible(self.home_update_row, self.flatpak)
+
         content.pack_start(card, False, False, 0)
-        self.home_storage = Gtk.Label()
-        self.home_storage.set_xalign(0)
-        self.home_storage.set_line_wrap(True)
-        self.home_storage.get_style_context().add_class('wizard-subtitle')
-        content.pack_start(self.home_storage, False, False, 0)
         self.stack.add_named(page, 'home')
 
     def _build_source_page(self):
@@ -560,6 +668,7 @@ class Launcher:
         Gtk = self.Gtk
         self.action_bar = Gtk.ActionBar()
         self.action_bar.get_style_context().add_class('action-bar')
+        self.action_bar.set_no_show_all(True)
         self.back_btn = Gtk.Button(label='Previous')
         self.back_btn.connect('clicked', self._previous)
         self.next_btn = Gtk.Button(label='Next')
@@ -634,6 +743,7 @@ class Launcher:
             row.show_all()
             row.set_no_show_all(True)
         else:
+            row.set_no_show_all(True)
             row.hide()
 
     def _sync(self):
@@ -679,21 +789,55 @@ class Launcher:
         self.review['dlc'].set_text('%d package(s)' % len(self.dlc) if self.dlc else 'None')
         self.review['jobs'].set_text(str(self.jobs.get_value_as_int()))
 
+    def _host_label(self, host=None):
+        host = host or update_source.UPDATE_HOST
+        return {'github': 'GitHub', 'gitea': 'Gitea'}.get(str(host).lower(), str(host))
+
+    def _refresh_update_status(self):
+        if self.update_busy:
+            return
+        if self.update_note:
+            self.home_update_sub.set_text(self.update_note)
+            self.home_update_sub.set_tooltip_text(self.update_detail)
+            return
+        manifest = update_source.read_manifest(self.overlay)
+        commit = manifest.get('commit')
+        if commit:
+            host = self._host_label(manifest.get('host') or update_source.UPDATE_HOST)
+            branch = manifest.get('branch') or update_source.UPDATE_BRANCH
+            self.home_update_sub.set_text('Updated from %s, %s — commit %s' % (host, branch, commit[:7]))
+            self.home_update_sub.set_tooltip_text(None)
+        else:
+            self.home_update_sub.set_text('Verify if a newer launcher or build release\nis available.')
+            self.home_update_sub.set_tooltip_text('Bundled version')
+
+    def _set_update_status(self, text, detail=None):
+        self.home_update_sub.set_text(text)
+        self.home_update_sub.set_tooltip_text(detail)
+
     def _refresh_install(self):
         self.info = read_json(os.path.join(self.storage, 'install.json'))
         exe = os.path.join(self.info.get('build', ''), 'work', 'ssbu_native') if self.info else ''
         ready = bool(self.info and os.path.isfile(exe))
-        self.play_btn.set_sensitive(ready and self.proc is None)
-        self.home_play.set_sensitive(ready)
+        busy = bool(self.proc or self.game_proc or self.update_busy)
+        self.play_btn.set_sensitive(ready and not busy)
+        self.home_play.set_sensitive(ready and not busy)
         self.home_play.set_tooltip_text(None if ready else 'No finished build in %s' % self.storage)
+        self.home_rebuild.set_sensitive(not busy)
+        self.home_update.set_sensitive(not busy)
+        if hasattr(self, 'install_again_btn'):
+            self.install_again_btn.set_sensitive(not busy)
+        self._refresh_update_status()
         self.home_rebuild.set_label('Rebuild' if ready else 'Build')
+        self._set_row_visible(self.home_ready, ready)
+        self._set_row_visible(self.home_version, ready)
+        self._set_row_visible(self.home_notbuilt, not ready)
         if ready:
-            self.home_play_sub.set_text('Game version %s — ready to play.' % (
-                self.info.get('game_version') or '13.0.5'))
+            version = str(self.info.get('game_version') or '13.0.5').lstrip('vV')
+            self.home_version_label.set_text('v' + version)
+            self.home_play_sub.set_text('Local build verified and ready to launch.')
         else:
             self.home_play_sub.set_text('No finished build yet — build the game first.')
-        self.home_storage.set_text('Build and saves: %s' % self.storage)
-        self.home_storage.set_tooltip_text(self.storage)
         if ready:
             self.ready_status.set_text('Game version %s, built in %s.' % (
                 self.info.get('game_version') or '13.0.5', os.path.dirname(self.info.get('build', ''))))
@@ -704,6 +848,7 @@ class Launcher:
         Gtk = self.Gtk
         name = self.page_name
         setup = name in PAGES
+        self.action_bar.set_visible(name != 'home')
         self.step_label.set_visible(setup)
         self.help.set_visible(setup)
         if setup:
@@ -859,11 +1004,13 @@ class Launcher:
                 self._show_step(PAGES[i - 1])
 
     def _install_again(self, *_):
+        if self.proc or self.game_proc or self.update_busy:
+            return
         self._show_step('source')
 
     # -------------------------------------------------------------------------------------------------- install
     def _install(self, *_):
-        if self.proc:
+        if self.proc or self.game_proc or self.update_busy:
             return
         if not self._validate():
             self._show_step('files' if self.page_name == 'review' else self.page_name)
@@ -900,8 +1047,10 @@ class Launcher:
         self._show_step('progress')
         self.spinner.start()
         env = dict(os.environ, PYTHONUNBUFFERED='1')
+        self.op = 'install'
         self.proc = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, encoding='utf-8', errors='replace', bufsize=1, start_new_session=True)
+        self._refresh_install()
         self._update_nav()
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
 
@@ -918,6 +1067,14 @@ class Launcher:
                     self._finish(value)
                 elif kind == 'game':
                     self._game_done(value)
+                elif kind == 'update_status':
+                    self._set_update_status(value)
+                elif kind == 'update_error':
+                    self._update_failed(value)
+                elif kind == 'update_done':
+                    self._update_done(*value)
+                elif kind == 'update_rebuild':
+                    self._start_update_rebuild(*value)
                 else:
                     self._line(value)
         except queue.Empty:
@@ -991,10 +1148,41 @@ class Launcher:
     def _finish(self, code):
         self.proc = None
         self.spinner.stop()
+        op = self.op
+        self.op = None
         if self.stopping:
             self.stopping = False
-            self.status.set_text('Stopped. Press Retry or Back to review; the next Install continues.')
-            self._show_step('progress')
+            if op == 'update':
+                self.update_sha = None
+                self.update_note = 'Update stopped'
+                self.update_detail = None
+                self.status.set_text('Stopped. The updated source stays; use Rebuild to finish the build.')
+                self._refresh_install()
+                self._show_step('home')
+            else:
+                self.status.set_text('Stopped. Press Retry or Back to review; the next Install continues.')
+                self._show_step('progress')
+        elif op == 'update':
+            sha7 = (self.update_sha or '')[:7]
+            self.update_sha = None
+            if code == 0:
+                self._mark(1, 'ok')
+                self._mark(2, 'ok')
+                self._progress(1.0, 'Updated to %s.' % sha7)
+                self.status.set_text('Updated to %s. Ready.' % sha7)
+                self.update_note = 'Updated to %s' % sha7
+                self.update_detail = None
+                self._refresh_install()
+                self._show_step('ready')
+            else:
+                self._mark(1, 'bad')
+                message = 'Update failed (code %d). The existing build stays playable; Rebuild retries.' % code
+                self.status.set_text(message)
+                self._log('\n' + message + '\n')
+                self.update_note = 'Update failed (code %d)' % code
+                self.update_detail = message
+                self._refresh_install()
+                self._show_step('progress')
         elif code == 0:
             self._mark(1, 'ok')
             self._mark(2, 'ok')
@@ -1031,9 +1219,118 @@ class Launcher:
             pass
         self.status.set_text('Stopping...')
 
+    # -------------------------------------------------------------------------------------------------- update
+    def _update(self, *_):
+        if self.proc or self.game_proc or self.update_busy:
+            return
+        self.update_busy = True
+        self.update_note = None
+        self.update_detail = None
+        self._set_update_status('Checking %s...' % self._host_label(update_source.UPDATE_HOST))
+        self._refresh_install()
+        manifest = update_source.read_manifest(self.overlay)
+        have = manifest.get('commit') or ''
+        info = read_json(os.path.join(self.storage, 'install.json')) or self.info or {}
+        build = info.get('build')
+        jobs = self.jobs.get_value_as_int()
+        requirements = os.path.join(update_source.bundled_root(), 'requirements.txt')
+        threading.Thread(target=self._update_worker,
+                         args=(self.overlay, build, jobs, have, requirements), daemon=True).start()
+
+    def _update_worker(self, overlay, build, jobs, have, requirements):
+        try:
+            sha = update_source.latest_commit()
+        except Exception as error:
+            self.q.put(('update_error', str(error)))
+            return
+        if sha == have:
+            self.q.put(('update_done', (sha, 'up_to_date')))
+            return
+        self.q.put(('update_status', 'Downloading...'))
+        temp_zip = None
+        try:
+            temp_zip = update_source.download_archive(sha)
+            self.q.put(('update_status', 'Updating files...'))
+            update_source.apply_archive(overlay, temp_zip, sha, requirements)
+        except Exception as error:
+            self.q.put(('update_error', str(error)))
+            return
+        finally:
+            if temp_zip:
+                try:
+                    os.unlink(temp_zip)
+                except OSError:
+                    pass
+        try:
+            plan = update_source.rebuild_command(overlay, build, jobs)
+        except Exception as error:
+            self.q.put(('update_error', 'Updated files, but could not prepare the rebuild: %s' % error))
+            return
+        if plan is None:
+            self.q.put(('update_done', (sha, 'updated')))
+        else:
+            argv, env = plan
+            self.q.put(('update_rebuild', (sha, argv, env)))
+
+    def _update_failed(self, text):
+        self.update_busy = False
+        if 'newer Flatpak' in text:
+            self.update_note = 'New version needs a newer Flatpak'
+        else:
+            self.update_note = 'Update failed: %s' % text
+        self.update_detail = text
+        self._refresh_install()
+        self._update_nav()
+        self._warn(self.update_note)
+
+    def _update_done(self, sha, kind):
+        self.update_busy = False
+        sha7 = sha[:7]
+        self.update_note = ('Up to date (%s)' if kind == 'up_to_date' else 'Updated to %s') % sha7
+        self.update_detail = None
+        self._refresh_install()
+        self._update_nav()
+        self._info(self.update_note)
+
+    def _start_update_rebuild(self, sha, argv, env):
+        self.update_busy = False
+        self.update_sha = sha
+        self.update_note = 'Rebuilding...'
+        self.update_detail = None
+        self.op = 'update'
+        self._clear_log()
+        self._log('$ ' + ' '.join(argv) + '\n')
+        self.setup_state = {}
+        self._mark(0, 'ok')
+        self._mark(1, 'run')
+        self._progress(0.0, 'Rebuilding...')
+        self.status.set_text('Rebuilding the game after update...')
+        self._show_step('progress')
+        self.spinner.start()
+        try:
+            self.proc = subprocess.Popen(argv, cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         text=True, encoding='utf-8', errors='replace', bufsize=1,
+                                         start_new_session=True)
+        except OSError as error:
+            self.proc = None
+            self.op = None
+            self.spinner.stop()
+            message = 'Could not start the rebuild: %s' % error
+            self._log(message + '\n')
+            self.status.set_text(message)
+            self.update_note = 'Update failed: %s' % message
+            self.update_detail = message
+            self._refresh_install()
+            self._show_step('home')
+            self._update_nav()
+            self._warn(message)
+            return
+        self._update_nav()
+        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+
     # -------------------------------------------------------------------------------------------------- play
     def _play(self, *_):
-        if self.game_proc or self.proc:
+        if self.game_proc or self.proc or self.update_busy:
             return
         info = read_json(os.path.join(self.storage, 'install.json'))
         if not info:
@@ -1096,7 +1393,9 @@ class Launcher:
         d = self.Gtk.AboutDialog(parent=self.win)
         d.set_program_name('Latam Smash Club')
         d.set_version('0.1.0')
-        d.set_comments('Build and play Super Smash Bros. Ultimate from your own dump.')
+        source = update_source.current_version(self.overlay)
+        source_note = 'bundled source' if source == 'bundled' else 'source commit %s' % source[:7]
+        d.set_comments('Build and play Super Smash Bros. Ultimate from your own dump.\n%s' % source_note)
         d.set_license_type(self.Gtk.License.GPL_3_0)
         d.set_logo_icon_name('io.github.Rsoto95.LatamSmashClub')
         d.run()
@@ -1104,6 +1403,12 @@ class Launcher:
 
     def _warn(self, text):
         d = self.Gtk.MessageDialog(parent=self.win, flags=0, message_type=self.Gtk.MessageType.WARNING,
+                                   buttons=self.Gtk.ButtonsType.OK, text=text)
+        d.run()
+        d.destroy()
+
+    def _info(self, text):
+        d = self.Gtk.MessageDialog(parent=self.win, flags=0, message_type=self.Gtk.MessageType.INFO,
                                    buttons=self.Gtk.ButtonsType.OK, text=text)
         d.run()
         d.destroy()
@@ -1121,11 +1426,11 @@ class Launcher:
             pass
 
     def _on_close(self, *_):
-        running = self.proc or self.game_proc
+        running = self.proc or self.game_proc or self.update_busy
         if running:
             d = self.Gtk.MessageDialog(parent=self.win, flags=0, message_type=self.Gtk.MessageType.QUESTION,
                                        buttons=self.Gtk.ButtonsType.YES_NO,
-                                       text='Stop the running game/build and close?')
+                                       text='Stop the running game/build/update and close?')
             resp = d.run()
             d.destroy()
             if resp != self.Gtk.ResponseType.YES:
