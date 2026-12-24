@@ -69,3 +69,19 @@ El día que se fusione a main, en https://sotosmashclub.com/tournaments, panel *
 - Estilo: dorado; sin torneo; "hasta": 7 días después.
 
 Las guías (es/en) ya tienen la sección "Paso 9 / Step 9": al fusionar, quitar el aviso "EN PRUEBA / TESTING" y reimprimir los PDF.
+
+### Reparación de Gustavo (710)
+
+En la máquina del catálogo, pausa el importador y la sincronización. Desde el
+repositorio, comprueba primero el paquete y luego aplica el cambio.
+
+```sh
+python3 tools/shop/repair_gustavo.py ~/tienda
+python3 tools/shop/repair_gustavo.py ~/tienda --apply
+```
+
+La herramienta verifica el SHA-256 original, guarda una copia de ambos archivos
+en `~/tienda/gustavo-710-backup/` y actualiza `items/710.skn` y `catalog.json`.
+Si se interrumpe entre los dos cambios, repite el segundo comando antes de
+reanudar la sincronización y el importador. Para revertir el cambio antes de
+reanudar, restaura ambos archivos desde esa copia.
