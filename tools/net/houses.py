@@ -194,6 +194,19 @@ class Houses:
         self.log("houses: %s founded house %d '%s' on lot %d" % (self.name_of(acc), cur.lastrowid, name, lot))
         return None
 
+    def rename(self, acc, hid, name):
+        h = self.house(hid)
+        if not h or h[3] != acc:
+            return "Solo el fundador puede cambiar el nombre de la casa."
+        name = tidy_name(name)
+        if len(name) < NAME_MIN:
+            return "El nombre de la casa necesita %d letras o mas." % NAME_MIN
+        if self.db.execute("SELECT 1 FROM houses WHERE name = ? AND id != ?", (name, hid)).fetchone():
+            return "Ya hay una casa con ese nombre."
+        self.db.execute("UPDATE houses SET name = ? WHERE id = ?", (name, hid))
+        self.db.commit()
+        return None
+
     def invite(self, acc, other):
         mine = self.of(acc)
         h = self.house(mine[0]) if mine else None

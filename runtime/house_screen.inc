@@ -19,9 +19,11 @@
  *                    puts it down / takes it; B: back
  *   - ho_furn_draw / ho_map_draw / ho_solid: the room's furniture on the map (hall_map.inc calls them). */
 
-enum { HO_LIST = 0, HO_NAME, HO_MINE, HO_FURN, HO_PLACE, HO_PICK, HO_LOGO };
+enum { HO_LIST = 0, HO_NAME, HO_RENAME, HO_MINE, HO_FURN, HO_PLACE, HO_PICK, HO_LOGO };
 static NetHouse g_ho; static int g_ho_known; static double g_ho_look_t = -100;
 static int g_ho_page, g_ho_row, g_ho_top, g_ho_msg_n = -1, g_ho_colour;
+static double g_ho_rename_until;
+static int g_ho_rename_msg;
 static char g_ho_name[64]; static int g_ho_typing;
 static int g_ho_piece, g_ho_cx, g_ho_cy, g_ho_flip;     /* placing: the piece (its index in g_hf), the cursor's tile, turned */
 static double g_ho_sure_t = -100; static int g_ho_sure;  /* "press A again": what for, until when */
@@ -234,6 +236,17 @@ static void ho_frame(const NetHall *h) {
     const int in = g_hm_view == 1 && g_hm_room >= HM_HOUSE, open = g_cl_open == 2;
     if ((in || open) && now - g_ho_look_t >= 2.0) ho_look();
     else if (g_hm_view == 1 && g_hm_room == HM_TOWN && now - g_ho_look_t >= 10.0) ho_look();
+    if (g_ho_rename_until) {
+        if (!open || g_ho_page != HO_RENAME) g_ho_rename_until = 0;
+        else if (g_ho_known && g_ho.msg_n != g_ho_rename_msg && g_ho.msg[0]) {
+            g_ho_rename_until = 0;
+            if (!strcmp(g_ho.msg, "Nombre de la casa actualizado.")) g_ho_page = HO_MINE;
+        } else if (now >= g_ho_rename_until) {
+            g_ho_rename_until = 0;
+            hs_toast(CT("El servidor no confirmó el cambio. Reintenta o pide que actualicen el servidor.",
+                        "Rename unconfirmed. Retry or ask the lobby admin to update the server."), IM_COL32(255, 200, 90, 255));
+        }
+    }
     if (g_ho_known && g_ho.msg[0] && g_ho.msg_n != g_ho_msg_n) {
         if (g_ho_msg_n >= 0 || open || in) hs_toast(g_ho.msg, IM_COL32(255, 220, 160, 255));
         g_ho_msg_n = g_ho.msg_n;
@@ -317,7 +330,7 @@ static void ho_go_in(int house) {
     g_hm_house = house; g_hm_hroom = 0; g_cl_open = 0;
     hm_door_go(HM_HOUSE, "into a team house");
 }
-static void ho_name_start(void);
+static void ho_name_start(int page = HO_NAME);
 static void ho_lot_a(int lot) {                         /* A at a lot's door */
     const int k = ho_lot_at(lot);
     if (!g_ho_known || g_ho.off) { ho_look(); hs_toast(g_ho_known ? CT("El servidor todavía no tiene casas", "The server has no houses yet") : CT("Preguntando al servidor...", "Asking the server..."), IM_COL32(255, 200, 90, 255)); return; }
@@ -327,8 +340,8 @@ static void ho_lot_a(int lot) {                         /* A at a lot's door */
     ho_name_start();
     printf("menu: houses: founding a house on lot %d\n", lot); fflush(stdout);
 }
-static void ho_name_start(void) {
-    g_ho_page = HO_NAME; g_ho_name[0] = 0; g_ho_typing = 1;
+static void ho_name_start(int page) {
+    g_ho_page = page; g_ho_name[0] = 0; g_ho_typing = 1;
     AcquireSRWLockExclusive(&g_ct_lock); g_ct_len = 0; g_ct_buf[0] = 0; ReleaseSRWLockExclusive(&g_ct_lock);
     InterlockedExchange(&g_ct_mode, 1); InterlockedExchange(&g_ct_send, 0); InterlockedExchange(&g_ct_on, 1);
 }
@@ -414,17 +427,25 @@ static int ho_keys(uint64_t down) {
         if ((down & BIT(B_X)) && hid < 0) net_house_op(NET_HOUSE_DECLINE, (uint32_t)g_ho.inv[-1 - hid].house, 0, 0, "");
         if ((down & BIT(B_Y)) && g_ho.my_house) { g_ho_page = HO_MINE; g_ho_row = 0; net_house_op(NET_HOUSE_LOOK, (uint32_t)g_ho.my_house, 0, 0, ""); }
         break; }
+    case HO_RENAME:
     case HO_NAME:
-        if (g_ho_typing && g_ct_on && g_ct_mode) { char q[sizeof g_ho_name * 2]; ct_text(q, sizeof q); snprintf(g_ho_name, sizeof g_ho_name, "%s", q); if (B_) { ct_stop("B (the house's name)"); g_ho_typing = 0; if (g_ho_lot) g_cl_open = 0; else g_ho_page = HO_LIST; } return 1; }
-        if (B_) { if (g_ho_lot) g_cl_open = 0; else g_ho_page = HO_LIST; return 1; }
-        g_ho_colour = (g_ho_colour + dx + 8) % 8;
-        if (down & BIT(B_X)) ho_name_start();
+        if (g_ho_typing && g_ct_on && g_ct_mode) { char q[sizeof g_ho_name * 2]; ct_text(q, sizeof q); snprintf(g_ho_name, sizeof g_ho_name, "%s", q); if (B_) { ct_stop("B (the house's name)"); g_ho_typing = 0; if (g_ho_page == HO_RENAME) g_ho_page = HO_MINE; else if (g_ho_lot) g_cl_open = 0; else g_ho_page = HO_LIST; } return 1; }
+        if (B_) { if (g_ho_page == HO_RENAME) g_ho_page = HO_MINE; else if (g_ho_lot) g_cl_open = 0; else g_ho_page = HO_LIST; return 1; }
+        if (g_ho_rename_until) return 1;
+        if (g_ho_page == HO_NAME) g_ho_colour = (g_ho_colour + dx + 8) % 8;
+        if (down & BIT(B_X)) ho_name_start(g_ho_page);
         if (A_) {
             if (strlen(g_ho_name) < 3) hs_toast(CT("Escribe el nombre de la casa (3 letras o más): X para escribir", "Type the house's name (3 letters or more): X to type"), IM_COL32(255, 200, 90, 255));
+            else if (g_ho_page == HO_RENAME) {
+                net_house_op(NET_HOUSE_RENAME, g_ho.my_house, 0, 0, g_ho_name);
+                g_ho_rename_msg = g_ho.msg_n;
+                g_ho_rename_until = ImGui::GetTime() + 5.0;
+            }
             else { net_house_op(NET_HOUSE_FOUND, (uint32_t)g_ho_colour, (uint32_t)g_ho_lot, 0, g_ho_name); g_ho_page = HO_LIST; g_ho_row = 0; if (g_ho_lot) g_cl_open = 0; g_ho_lot = 0; g_ho_look_t = ImGui::GetTime() - 1.4; }
         }
         break;
     case HO_MINE: {
+        if (g_ho.founder && (down & BIT(B_Y))) { ho_name_start(HO_RENAME); return 1; }
         const int n = ho_mine_rows();
         if (B_) { g_ho_page = HO_LIST; g_ho_row = 0; return 1; }
         g_ho_row = (g_ho_row + dy + n) % n;
@@ -629,13 +650,23 @@ static void ho_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
         hs_button(dl, f, bs, &bx, by, "A", hid < 0 ? CT("Aceptar", "Accept") : hid == 0 ? CT("Fundar", "Found") : CT("Entrar", "Go in"));
         if (g_ho.my_house) hs_button(dl, f, bs, &bx, by, "Y", CT("Mi casa: integrantes, invitar, logo", "My house: members, invite, logo"));
         hs_button(dl, f, bs, &bx, by, "B", CT("Cerrar", "Close"));
-    } else if (g_ho_page == HO_NAME) {
+    } else if (g_ho_page == HO_NAME || g_ho_page == HO_RENAME) {
         hs_text(dl, F, H * 0.034f, ImVec2(x0, top), gold, CT("EL NOMBRE DE LA CASA", "THE HOUSE'S NAME"));
         ImVec2 a(x0, top + H * 0.07f), b(x1, top + H * 0.15f);
         dl->AddRectFilled(a, b, IM_COL32(16, 14, 30, 255), H * 0.012f); dl->AddRect(a, b, g_ho_typing ? gold : dim, H * 0.012f, 0, H * 0.003f);
         snprintf(t, sizeof t, "%s%s", g_ho_name, g_ho_typing && fmod(ImGui::GetTime(), 1.0) < 0.5 ? "_" : "");
         hs_text(dl, f, H * 0.04f, ImVec2(a.x + H * 0.02f, (a.y + b.y - H * 0.04f) * 0.5f), white, g_ho_name[0] || g_ho_typing ? t : CT("Casa ...", "House ..."));
-        dl->AddText(f, H * 0.024f, ImVec2(x0, b.y + H * 0.02f), dim, g_ho_typing ? CT("Escribe con el teclado (por ejemplo: Casa Legacy) y presiona ENTER.", "Type with the keyboard (for example: Casa Legacy) and press ENTER.") : CT("X: escribir otra vez.  Izquierda / derecha: el color de la casa.", "X: type again.  Left / right: the house's colour."));
+        dl->AddText(f, H * 0.024f, ImVec2(x0, b.y + H * 0.02f), dim, g_ho_typing ? CT("Escribe con el teclado (por ejemplo: Casa Legacy) y presiona ENTER.", "Type with the keyboard (for example: Casa Legacy) and press ENTER.") : g_ho_page == HO_RENAME ? CT("X para volver a escribir", "Press X to type again") : CT("X: escribir otra vez.  Izquierda / derecha: el color de la casa.", "X: type again.  Left / right: the house's colour."));
+        if (g_ho_page == HO_RENAME) {
+            if (g_ho_rename_until) {
+                hs_text(dl, f, H * 0.026f, ImVec2(x0, b.y + H * 0.09f), gold, CT("Guardando...", "Saving..."));
+            } else if (!g_ho_typing) {
+                hs_button(dl, f, bs, &bx, by, "A", CT("Guardar", "Save"));
+                hs_button(dl, f, bs, &bx, by, "X", CT("Escribir", "Type"));
+            }
+            hs_button(dl, f, bs, &bx, by, "B", CT("Cancelar", "Cancel"));
+            return;
+        }
         const float cy = b.y + H * 0.1f, cs = H * 0.05f;
         for (int k = 0; k < 8; k++) {
             ImVec2 c0(x0 + k * cs * 1.35f, cy), c1(c0.x + cs, cy + cs);
@@ -680,6 +711,7 @@ static void ho_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
         if (!g_ho.founder) dl->AddText(f, H * 0.021f, ImVec2(x0, by - H * 0.05f), dim, CT("Solo el fundador invita y saca integrantes.", "Only the founder invites and takes members out."));
         else if (!g_ho_ncand) dl->AddText(f, H * 0.021f, ImVec2(x0, by - H * 0.05f), dim, CT("Para invitar: el otro jugador tiene que estar conectado en las salas, con cuenta ranked y sin casa.", "To invite: the other player must be online in the rooms, with a ranked account and no house."));
         hs_button(dl, f, bs, &bx, by, "A", g_ho_row < g_ho.nmem ? "-" : g_ho_row == ho_mine_logo_row() ? CT("Elegir la imagen", "Choose the picture") : g_ho_row < n - 1 ? CT("Invitar", "Invite") : CT("Salir de la casa", "Leave the house"));
+        if (g_ho.founder) hs_button(dl, f, bs, &bx, by, "Y", CT("Cambiar nombre", "Rename"));
         if (g_ho.founder && g_ho_row < g_ho.nmem && g_ho.mem[g_ho_row].slot != g_ho.my_slot) hs_button(dl, f, bs, &bx, by, "X", CT("Sacarlo", "Take out"));
         hs_button(dl, f, bs, &bx, by, "B", CT("Volver", "Back"));
     } else if (g_ho_page == HO_LOGO) {                    /* the logo made from the picture: as it is, and on the house */
