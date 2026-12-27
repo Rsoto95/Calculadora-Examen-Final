@@ -77,9 +77,14 @@ int gfx_rb_delay_only(void) { gfx_options(); return g_gfx_rb_delay_only; }
 static volatile int g_gfx_fight_sound_chosen, g_gfx_fight_sound_auto_off;
 void gfx_fight_sound_chosen(void) { g_gfx_fight_sound_chosen = 1; g_gfx_fight_sound_auto_off = 0; }
 int gfx_fight_sound_auto_off(void) {
+#ifdef __linux__
+    /* Only graphics.ini and the player's F1 switch control fight audio. */
+    return 0;
+#else
     gfx_options();
     if (g_gfx_fight_sound_chosen || !g_gfx_fight_sound) return 0;
     g_gfx_fight_sound = 0; g_gfx_fight_sound_auto_off = 1; return 1;
+#endif
 }
 int gfx_fight_sound_was_auto_off(void) { return g_gfx_fight_sound_auto_off; }
 static int g_gfx_sharpening;                         /* sharpening = 0 .. 100 */
@@ -396,6 +401,7 @@ static void ini_migrate_online_defaults(const char *path) {
 /* (2026-11-05, owner: "we played with sound and everything goes well": the sound of online fights on by default) once per
  * file: fight_sound = off becomes on and the mark line goes before it (or at the end). With the mark there, the file is left
  * as written: a later OFF from F1 > Gameplay stays. */
+#ifndef __linux__
 static void ini_migrate_fight_sound(const char *path) {
     static const char mark[] = GFX_FIGHT_SOUND_MARK;
     FILE *f = fopen(path, "rb");
@@ -437,6 +443,7 @@ static void ini_migrate_fight_sound(const char *path) {
            ok ? "" : " - could NOT be written: the file is read as it is");
     free(old); free(out);
 }
+#endif
 /* (2026-11-07, owner: "it must not happen on any user's monitor") two players had vsync = on (Lenzzz, 180 Hz: the swapchain's
  * FIFO beside the game's clock) and vsync = clock (Porky, switched to 60 Hz but not locked to it): written by an older
  * version or tried once, and both keep the game's frames off the monitor's refresh, in the menus and now in online fights
@@ -542,7 +549,9 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     opt_path(o->path);
     ini_migrate_shader_load(o->path);                                         /* (a file of an older version: once) */
     ini_migrate_online_defaults(o->path);                                     /* (2026-11-04: arenas and rollback on; once) */
-    ini_migrate_fight_sound(o->path);                                         /* (2026-11-05: sound of online fights on; once) */
+#ifndef __linux__
+    ini_migrate_fight_sound(o->path);
+#endif
     ini_migrate_vsync(o->path);                                               /* (2026-11-07: vsync on / clock / mailbox -> auto; once) */
     ini_migrate_latency(o->path);                                             /* (2026-11-28: latency lowest -> normal; once) */
     FILE *f = fopen(o->path, "rb");

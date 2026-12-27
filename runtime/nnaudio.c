@@ -450,12 +450,67 @@ static int g_replaying;
 #define CREDIT_STALE_MS 100                               /* no capture gave credit for this long (the ring went off, a long stall): the mixer runs freely */
 static long long g_gate_refused, g_gate_given, g_gate_stale;
 static LONGLONG g_grant_at;
+#ifdef __linux__
+/* The mixer owns this list. Check it on that thread after the command drain,
+ * before the first voice walk. The "vlkt" command appends a voice by writing
+ * tail->next and voice->prev. Appending an already linked voice makes a
+ * cycle, so the mixer never reaches another SDK wait or releases a buffer.
+ * Only undo that exact pair of writes. All other links must agree. */
+typedef struct { uint32_t tag, size; uint64_t next, prev; } VoiceLinks;
+static int voice_links(uint64_t addr, VoiceLinks *out) {
+    extern uint8_t *g_win1;
+    extern uint64_t g_wn1;
+    if (!g_win1 || (addr & 7) || g_wn1 < sizeof *out ||
+        addr - (uintptr_t)g_win1 > g_wn1 - sizeof *out) return 0;
+    SIZE_T got;
+    return ReadProcessMemory(GetCurrentProcess(), (void *)(uintptr_t)addr, out, sizeof *out, &got)
+        && got == sizeof *out && out->tag == 0x4f56534e; /* NSVO */
+}
+static int repair_voice_cycle(uint64_t head) {
+    VoiceLinks link;
+    if (!voice_links(head, &link) || link.size || link.prev) return 0;
+    static int reported;
+    uint64_t prev = head, duplicate = 0, before = 0, tail = 0;
+    for (int n = 0; link.next && n < 4096; n++) {
+        uint64_t node = link.next;
+        if (node == head || !voice_links(node, &link) || link.size < 312) return 0;
+        if (!reported) {
+            reported = 1;
+            if (getenv("SSBU_AUDIO_LOG")) printf("nn::audio: checking active mixer voices after rollback\n");
+        }
+        if (link.prev != prev) {
+            if (duplicate || !link.prev) return 0;
+            duplicate = node;
+            before = prev;
+            tail = link.prev;
+        }
+        if (node == tail && link.next == duplicate) {
+            wr64(tail + 8, 0);
+            wr64(duplicate + 16, before);
+            return 1;
+        }
+        prev = node;
+    }
+    return 0;
+}
+static int g_check_voices;
+void nnaudio_before_mix(void) {
+    if (!__atomic_load_n(&g_check_voices, __ATOMIC_ACQUIRE)) return;
+    if (repair_voice_cycle(rd64(GA(0x7106dd47d8ULL)))) {
+        printf("nn::audio: removed a duplicate voice link after rollback\n");
+        fflush(stdout);
+    }
+}
+#endif
 void nnaudio_gate(int on) {
     EnterCriticalSection(&g_lock);
     LONG was = g_credit;
     if ((was >= 0) == (on != 0)) { LeaveCriticalSection(&g_lock); return; }
     g_credit = on ? 0 : -1;
     g_replaying = 0;
+#ifdef __linux__
+    __atomic_store_n(&g_check_voices, 0, __ATOMIC_RELEASE);
+#endif
     g_grant_at = now_ticks();
     uint64_t ev = g_event;
     LeaveCriticalSection(&g_lock);
@@ -468,12 +523,28 @@ void nnaudio_gate(int on) {
 /* Called with the mixer parked, before releasing a restored snapshot.
  * Neither old credits nor the stall timeout should feed speculative passes. */
 void nnaudio_replay(int on) {
+#ifdef __linux__
+    uint64_t wake = 0;
+#endif
     EnterCriticalSection(&g_lock);
     if (g_credit >= 0) {
+#ifdef __linux__
+        if (on) __atomic_store_n(&g_check_voices, 1, __ATOMIC_RELEASE);
+        else if (g_replaying) {
+            /* The last replay pass can skip capture. Give the mixer its
+             * normal turn exactly once when the real timeline resumes. */
+            g_credit = 2;
+            g_grant_at = now_ticks();
+            wake = g_event;
+        }
+#endif
         g_replaying = on;
         if (on) g_credit = 0;
     }
     LeaveCriticalSection(&g_lock);
+#ifdef __linux__
+    if (wake) os_signal_event(wake);
+#endif
 }
 void nnaudio_grant(int n) {                               /* snapshot_ring.c, after a capture of a real pass */
     EnterCriticalSection(&g_lock);

@@ -47,8 +47,15 @@ int host_fixed_clock(uint64_t lr) {
         (unsigned long long)GA(0x7100047d20ULL), (unsigned long long)GA(0x7100138534ULL), (unsigned long long)GA(0x710366d1f0ULL), (unsigned long long)GA(0x710366d388ULL)); }
     return on && (lr == GA(0x7100047d20ULL) || lr == GA(0x7100138534ULL) || lr == GA(0x710366d1f0ULL) || lr == GA(0x710366d388ULL));
 }
+#ifdef __linux__
+static uint64_t mixer_tick_return;
+void nnaudio_before_mix(void);
+#endif
 static void os_GetSystemTick(Ctx *c) {
     LARGE_INTEGER now, freq;
+#ifdef __linux__
+    if (c->x[30] == mixer_tick_return) nnaudio_before_mix();
+#endif
     host_clock_caller("GetSystemTick", c->x[30]);
     if (host_fixed_clock(c->x[30])) { RET(0x123456789ULL); return; }
     QueryPerformanceCounter(&now);
@@ -644,5 +651,8 @@ static const ImportDef sdk_imports[] = {
 };
 
 void register_sdk_imports(void) {
+#ifdef __linux__
+    mixer_tick_return = GA(0x7103988390ULL);
+#endif
     register_imports(sdk_imports, (int)(sizeof sdk_imports / sizeof sdk_imports[0]));
 }

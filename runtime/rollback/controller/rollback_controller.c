@@ -110,6 +110,9 @@ static void rbg_fallback_watch(void) {
     if (g_rbg_fb_run >= RBG_FB_CAPTURE_RUN) g_rbg_fb_why = "captures were skipped one after another (a thread never reached a wait)";
 }
 static long long g_rbg_fb_at = -1;                       /* the frame where the fallback was made (-1 = rollback is on, or it was off from the start of the match) */
+#ifdef __linux__
+static long long g_rbg_fb_retry_at;
+#endif
 static int g_rbg_fb_n;                                    /* fallbacks in this match */
 enum { RBG_FB_RETRY_FRAMES = 900, RBG_FB_MAX = 3 };       /* frames to wait before trying rollback again (x the number of fallbacks: 15 s, 30 s, 45 s at 60 fps); fallbacks after which it stays off */
 /* Zeroes the failure counters (a match starts, or rollback has just come back). */
@@ -123,6 +126,11 @@ static void rbg_fallback_go(long long frame) {
     g_rbg_fb_at = frame; g_rbg_fb_n++;
     rbn_set_lockstep(1);
     r1_ring_let_go();
+#ifdef __linux__
+    /* No more captures to grant credits. Release the mixer immediately. */
+    { void nnaudio_gate(int on); nnaudio_gate(0); }
+    g_rbg_fb_retry_at = frame;
+#endif
     ls_fight_over();                                      /* no more captures: the page protection and the write watch are not needed */
     LOG("r1: RB NET: ROLLBACK OFF FOR THE REST OF THIS MATCH at frame %lld: %s; every pass now waits for the other player's pad\n", frame, g_rbg_fb_why);
     printf("[rbnet] rollback OFF for the rest of this match at frame %lld (%s): delay-based from here\n", frame, g_rbg_fb_why); fflush(stdout);
@@ -130,13 +138,21 @@ static void rbg_fallback_go(long long frame) {
 /* Called after every real pass of a match that fell back: after a quiet stretch (RBG_FB_RETRY_FRAMES frames per earlier fallback) the ring's
  * base is made again right here (r1_ring_rebase: every page copied, tracking started from nothing, slot 0 = this frame) and rollback goes on.
  * A fresh base also drops whatever stale state the tracking had built up. Done only when every pad up to this frame is known (no guess is
- * outstanding, as in the other direction); a rebase that finds no quiet moment is tried again on the next pass. After RBG_FB_MAX fallbacks
+ * outstanding, as in the other direction); Linux spaces failed rebase attempts by 60 frames. After RBG_FB_MAX fallbacks
  * the match stays delay-only: if the cause is still there, going back and forth would only make hitches (each rebase costs about a second). */
 static void rbg_fallback_try_recover(long long i, Ctx *c) {
     if (g_rbg_fb_at < 0 || g_rbg_fb_n >= RBG_FB_MAX || g_rg_nomem) return;
     if (i - g_rbg_fb_at < (long long)RBG_FB_RETRY_FRAMES * g_rbg_fb_n) return;
+#ifdef __linux__
+    if (i < g_rbg_fb_retry_at) return;
+#endif
     if (rbn_confirmed() < i) return;
     double t0 = now_ms();
+#ifdef __linux__
+    /* A busy thread can refuse a rebase for seconds. Keep playing in
+     * lockstep between attempts instead of paying the timeout every pass. */
+    g_rbg_fb_retry_at = i + 60;
+#endif
     if (!r1_ring_rebase(i, c)) return;
     g_rbg_noring = 0; g_rbg_fb_at = -1;
     rbn_set_lockstep(0);

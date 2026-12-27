@@ -585,7 +585,17 @@ int r1_ring_capture(long long frame, Ctx *c) {
         if (g_rg_skip_full <= 10) LOG("r1: RING: capture at frame %lld skipped: the ring is full and its oldest state (frame %lld) is the newest one at or before frame %lld, which a rollback may still need\n", frame, rg_slot(0)->frame, g_rg_need);
         return 0;
     }
-    if (!ra_hold_quiet(g_rg_park_ms)) { g_rgp_seg = seg_was; g_rg_cap_fail++; if (g_rg_cap_fail <= 20 || g_rg_cap_fail % 100 == 0) LOG("r1: RING: capture %lld (frame %lld) skipped: %s not at a wait within %.1f ms\n", g_rg_cap_fail, frame, g_ra_busy_first_save(), g_rg_park_ms); return 0; }
+    if (!ra_hold_quiet(g_rg_park_ms)) {
+        g_rgp_seg = seg_was;
+        g_rg_cap_fail++;
+        if (g_rg_cap_fail <= 20 || g_rg_cap_fail % 100 == 0)
+#ifdef __linux__
+            LOG("r1: RING: capture %lld (frame %lld) skipped: %s not at a wait after %.1f ms\n", g_rg_cap_fail, frame, g_ra_busy_first_save(), now_ms() - t0);
+#else
+            LOG("r1: RING: capture %lld (frame %lld) skipped: %s not at a wait within %.1f ms\n", g_rg_cap_fail, frame, g_ra_busy_first_save(), g_rg_park_ms);
+#endif
+        return 0;
+    }
     int ra_nex_cap_hold(double); void ra_nex_cap_release(void); unsigned long long ra_nex_cycles(void);
     ra_nex_cap_hold(1.0);                                 /* (2026-11-23) the NEX threads too, for the copy (runahead.c) */
     double t1 = now_ms();
@@ -666,8 +676,13 @@ int r1_ring_rebase(long long frame, Ctx *c) {
     if (!g_rg_ready) return r1_ring_capture(frame, c);
     double t0 = now_ms();
     r1_ring_let_go();
+#ifdef __linux__
+    if (!ra_hold_quiet(200)) { LOG("r1: RING rebase (frame %lld): no quiet moment after %.1f ms (%s)\n", frame, now_ms() - t0, g_ra_busy_first_save()); return 0; }
+    r1_ring_release();
+#else
     r1_ring_release();
     if (!ra_hold_quiet(200)) { LOG("r1: RING rebase (frame %lld): no quiet moment within 200 ms: next pass\n", frame); return 0; }
+#endif
     double t1 = now_ms();
     hs_exclude_all();
     int nmod = 0;
@@ -911,14 +926,14 @@ int r1_ring_load(long long frame, Ctx *c) {
     for (double tq = now_ms();;) {                        /* each thread at the wait it was held at in that capture, no job running */
         ra_hold_restore();
         if (ra_fibers_quiet() || now_ms() - tq > 200) { if (g_ra_busy_fibers) LOG("r1: RING load: %d fibers still busy after 200 ms\n", g_ra_busy_fibers); break; }
-        for (int i = 0; i < g_guest_threads.count; i++) if (g_guest_threads.table[i].held) {
 #ifdef __linux__
-            rb_park_let_go(g_guest_threads.table[i].c);
+        unpark();  /* retry the whole hold, preserving the mixer's timed wait */
 #else
+        for (int i = 0; i < g_guest_threads.count; i++) if (g_guest_threads.table[i].held) {
             ResumeThread(g_guest_threads.table[i].h);
-#endif
             g_guest_threads.table[i].held = 0;
         }
+#endif
         SwitchToThread();
     }
     /* (R3 pub1: fx2j / fx3h, c0000005 in the sound thread's memcpy right after "nus3::audio update not back at its wait after 500 ms
@@ -944,8 +959,13 @@ int r1_ring_load(long long frame, Ctx *c) {
 #endif
             }
             g_rg_refused++;
+#ifdef __linux__
+            if (g_rg_refused <= 20 || g_rg_refused % 100 == 0) LOG("r1: RING load of frame %lld (k %d) REFUSED (%lld so far): %s; every thread goes on, the rollback is tried again next tick\n",
+                frame, k, g_rg_refused, forced ? "test switch SSBU_RB_NET_TEST_REFUSE" : "a thread did not reach a safe wait in time");
+#else
             if (g_rg_refused <= 20 || g_rg_refused % 100 == 0) LOG("r1: RING load of frame %lld (k %d) REFUSED (%lld so far): %s; every thread goes on, the rollback is tried again next tick\n",
                 frame, k, g_rg_refused, forced ? "test switch SSBU_RB_NET_TEST_REFUSE" : "a thread still running guest code after 500 ms");
+#endif
             g_rgp_seg = 1;
             return -1;
         }

@@ -453,6 +453,12 @@ int ra_hold_quiet(double limit) {
         if (ra_hold_save()) {
             double tf = g_hp_on > 0 ? now_ms() : 0; int fq = ra_fibers_quiet(); if (g_hp_on > 0) { g_hp_fib_ms += now_ms() - tf; g_hp_fib_n++; }
             if (fq) { if (tries) { g_ra_fiber_waits++; g_ra_fiber_wait_ms += now_ms() - t0; } return 1; }
+#ifdef __linux__
+            /* Cancel the whole request. Releasing individual slots would
+             * mark a mixer still asleep in TimedWaitSystemEvent as running
+             * and let it skip the next park when the event fires. */
+            unpark();
+#else
             for (int i = 0; i < g_guest_threads.count; i++) if (g_guest_threads.table[i].held) {
 #ifndef _WIN32
                 rb_park_let_go(g_guest_threads.table[i].c);
@@ -461,9 +467,15 @@ int ra_hold_quiet(double limit) {
 #endif
                 g_guest_threads.table[i].held = 0;
             }
+#endif
             g_ra_busy = "a job fiber (task worker)"; g_ra_skip_why[3]++;
         }
         tries++;
+#ifdef __linux__
+        /* An active mixer that misses its wait must never be snapshotted.
+         * Match the restore budget instead of retrying for 200-500 ms. */
+        if (!g_rb_audio_off && g_ra_busy && ra_audio(g_ra_busy) && now_ms() - t0 >= 8.0) return 0;
+#endif
         /* (2026-11-08, Flame's Linux log against the owner) a capture waited the whole 500 ms Linux limit for ResLoadingThread,
          * blocked in AcquireSemaphore with a guest mutex held while the fight's files were still loading: a half-second stop
          * at frame 29, its pads came 160-190 ms late on the other game, which rolled back 7 frames at a time. A resource

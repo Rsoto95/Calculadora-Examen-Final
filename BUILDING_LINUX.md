@@ -345,9 +345,11 @@ process. A catch record on another
 fiber's stack cannot be used: a cross-stack `longjmp` is exactly what the port must not do. A throw can also still
 fail with `f_720052e2f0 handled an exception but was not entered through nro_catch_call` when its record is on another
 fiber. These are the port's known limits, not something to work around with signals or a rewritten safe point.
-Sound in a rollback fight (`fight_sound = on`, the default) is its own risk: the audio thread runs beside the ring and
-the host released-buffer queue is not part of the snapshot, so a match can desync; the walk-off above is then used.
-`fight_sound = off` (F1 > Gameplay) holds the audio threads and is the reliable path.
+On Linux, **F1 > Gameplay > Sound in online fights** controls sound from the next match.
+The default is `fight_sound = on`. Slow frames never change this setting. Linux also respects an explicit
+`fight_sound = off` in an older `graphics.ini`. With sound on, the host audio queue runs outside the snapshot,
+so a match can still desync. The mixer resumes when replay finishes. If rollback falls back to delay-based play,
+the mixer runs freely and Linux waits at least 60 frames between failed attempts to restart rollback.
 Offline play is unaffected. If a long match does fail, fall back to delay-based online play
 (`SSBU_RB_NET_NOROLLBACK=1`), or turn Rollback off in F1; the ring is then never made.
 (2026-11-03: after the load-admission fix, the offline ring simulation completed 84 loads with k 1..7, no refused

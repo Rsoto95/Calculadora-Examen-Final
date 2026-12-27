@@ -10,6 +10,7 @@
 #include "rollback/rb_park.h"
 
 FILE *g_log;
+volatile LONG g_rb_audio_off;
 uint8_t *g_win1;
 uint64_t g_wn1;
 static int marked;
@@ -17,9 +18,23 @@ static const uint64_t stack_lo = 0x7f88be628000ull, stack_size = 0x4000;
 static double clock_ms;
 static int park_state, mutexes, let_go;
 static int full_mode;
+static Ctx mixer;
+static int parked, busy_fiber;
 
 double now_ms(void) { return clock_ms++; }
-void rb_park_request(void) {}
+DWORD GetCurrentThreadId(void) { return 1; }
+DWORD GetThreadId(HANDLE h) { return 2; }
+int guest_thread_info(int i, Ctx **c, const char **name, HANDLE *h) {
+    if (i) return 0;
+    *c = &mixer; *name = "nus3::audio update"; *h = (HANDLE)(uintptr_t)2;
+    return 1;
+}
+void os_r1_fibers(void (*cb)(uint64_t, Ctx *, uint64_t, uint64_t, void *)) {
+    if (busy_fiber) cb(1, NULL, 0, 0, NULL);
+}
+DWORD os_r1_fiber_tid(uint64_t key) { return busy_fiber; }
+void rb_park_request(void) { parked = 1; }
+void rb_park_release(void) { parked = 0; }
 int rb_park_parked(Ctx *c) { (void)c; return park_state; }
 void rb_park_let_go(Ctx *c) { (void)c; let_go++; park_state = RB_PARK_RUNNING; }
 int os_mutexes_held_by(Ctx *c) { (void)c; return mutexes; }
@@ -109,6 +124,24 @@ int main(int argc, char **argv) {
     check_wait("render dispatch", RB_PARK_HELD, 1, 0, 0, strict);
     check_wait("render dispatch", RB_PARK_RUNNING, 0, 0, 1, strict);
     check_wait("render dispatch", RB_PARK_MUTEX, 0, 1, 0, strict);
+    /* A wait name alone does not prove the live mixer has stopped. A missed
+     * wait releases the other threads quickly for both capture and rebase. */
+    mixer.in_import = "TimedWaitSystemEvent";
+    mutexes = 0;
+    park_state = RB_PARK_RUNNING;
+    for (int limit = 200; limit <= 500; limit += 300) {
+        clock_ms = 0;
+        assert(!ra_hold_quiet(limit));
+        assert(!parked && clock_ms >= 8 && clock_ms < 20);
+    }
+    park_state = RB_PARK_HELD;
+    busy_fiber = 1;
+    assert(!ra_hold_quiet(8));
+    assert(!parked && park_state == RB_PARK_HELD);
+    busy_fiber = 0;
+    assert(ra_hold_quiet(500) && parked);
+    unpark();
+    assert(!parked);
     puts("network stack exclusion: ok");
     return 0;
 }
