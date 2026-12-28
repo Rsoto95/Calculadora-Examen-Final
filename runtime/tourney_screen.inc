@@ -573,6 +573,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         return;
     }
     if (g_tt_pick_open) {                               /* the fighter grid */
+        int mii_ok = 0; if (g_mii_open) { mii_ok = mii_keys(down); if (!mii_ok) return; down = BIT(B_A); }      /* (2026-12-27) a Mii Fighter: which Mii, its specials */
         int rows_ = (HALL_FIGHTERS + HALL_PICK_COLS - 1) / HALL_PICK_COLS, r = g_tt_pick_at / HALL_PICK_COLS, c = g_tt_pick_at % HALL_PICK_COLS;
         if (down & BIT(B_LEFT)) c = (c + HALL_PICK_COLS - 1) % HALL_PICK_COLS;
         if (down & BIT(B_RIGHT)) c = (c + 1) % HALL_PICK_COLS;
@@ -581,6 +582,7 @@ static void tourney_screen_tick(uint64_t b, uint64_t down) {
         g_tt_pick_at = r * HALL_PICK_COLS + c; if (g_tt_pick_at >= HALL_FIGHTERS) g_tt_pick_at = HALL_FIGHTERS - 1;
         if (down & (BIT(B_L) | BIT(B_R)))               /* (2026-12-05, owner) L / R: the fighter's colour (2026-12-10: then its skins) */
             look_step(k_hall_fighters[g_tt_pick_at].id, (down & BIT(B_R)) ? 1 : -1, "tournament screen");
+        if ((down & BIT(B_A)) && !mii_ok && mii_kind_of_id(k_hall_fighters[g_tt_pick_at].id) >= 0) { mii_open(mii_kind_of_id(k_hall_fighters[g_tt_pick_at].id)); return; }
         if (down & BIT(B_A)) {
             snprintf(g_tt_fighter, sizeof g_tt_fighter, "%s", k_hall_fighters[g_tt_pick_at].id);
             look_fix_colour(g_tt_fighter, "tournament screen");
@@ -1672,6 +1674,7 @@ static void draw_tourney_screen_(void) {
             dl->AddText(f, fs, ImVec2((c0.x + c1.x - hs_w(f, fs, cut)) * 0.5f, c1.y - fs * 1.15f), chosen ? gold : white, cut);
         }
         float bx2 = p0.x, by2 = p1.y + H * 0.005f; hs_button(dl, f, bs, &bx2, by2, "A", "Choose"); hs_button(dl, f, bs, &bx2, by2, "L/R", "Colour"); hs_button(dl, f, bs, &bx2, by2, "B", "Back");
+        if (g_mii_open) mii_draw(dl, f, F, W, H);       /* (2026-12-27) a Mii Fighter: which Mii, its specials */
     }
     if (g_tt_toast[0] && ImGui::GetTime() - g_tt_toast_t < 4.0) {
         float s = H * 0.026f;

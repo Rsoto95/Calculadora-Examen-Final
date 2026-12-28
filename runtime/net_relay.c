@@ -3438,7 +3438,8 @@ static void hall_test(uint64_t t) {
     }
     else if (step == 0) { step = 1; if (getenv("SSBU_HALL_TEST_PICK")) net_hall_pick_set(getenv("SSBU_HALL_TEST_PICK")); if (getenv("SSBU_HALL_TEST_STAGE")) net_hall_stage_set(getenv("SSBU_HALL_TEST_STAGE")); if (!strcmp(e, "make")) net_hall_op(NET_HALL_MAKE, 0, ""); else net_hall_op(NET_HALL_ENTER, 0, e); }
     else if (step == 1 && in) { step = 2; at = t; }
-    else if (step == 2 && t - at > 2000) { step = 3; if (sit && st == NET_HP_FREE) net_hall_op(NET_HALL_SIT, (uint32_t)atoi(sit), ""); }
+    else if (step == 2 && t - at > 2000) { step = 3; if (sit && st == NET_HP_FREE) net_hall_op(NET_HALL_SIT, (uint32_t)atoi(sit), "");
+        else if (getenv("SSBU_HALL_TEST_WATCH") && st == NET_HP_FREE) net_hall_op(NET_HALL_QUEUE, (uint32_t)atoi(getenv("SSBU_HALL_TEST_WATCH")) | NET_HALL_AS_WATCHER | NET_HALL_MANY_WATCHERS, ""); }      /* (2026-12-27, test) =<station>: it watches that one */
     if (rd && !readied && in && st == NET_HP_MATCHED) { if (!matched) matched = t; else if (t - matched > (uint64_t)(atof(rd) * 1000.0)) { readied = 1; say("hall test: ready (+)"); net_hall_op(NET_HALL_READY, 0, ""); } }
     if (re && in && st == NET_HP_MATCHED && !hall_word()) { if (!unready) unready = t; else if (t - unready > (uint64_t)(atof(re) * 1000.0)) { unready = 0; net_hall_ready_set(1); } } else unready = 0;
 }

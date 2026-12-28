@@ -843,6 +843,25 @@ static void skin_apply(uint64_t st, uint64_t rec, int idx) {
     printf("[skin] player %d (%s): skin %d in colour slot %u: %s\n", idx + 1, mine ? "this player" : "the rival", id, rd8(rec + 0x19), got > 0 ? "on" : "not used (normal colours)"); fflush(stdout);
     if (got <= 0) net_skin_failed((uint32_t)id);
 }
+/* (2026-12-27, owner: the Mii Fighters in the ranked matches) an agreed match's Mii: the panel's block + 0xb0 (mii_pick.h) as
+ * the handshake gave it, the same on both games, a spectator's and a replay's; a face the SDK would refuse becomes its
+ * default one, on every game alike. x2 of the record builder is the place in the game's table of Mii faces (record + 0x1a8):
+ * its caller takes it from the record as it was before, so each player's own number is given here. */
+static void mii_apply(Ctx *c, uint64_t st, int idx) {
+    uint8_t b[MII_BLOCK]; char t[2 * 0x58 + 1];
+    int nnmii_face_ok(Ctx *c, uint8_t face[0x58], int index);      /* nnmii.c */
+    if (!g_hs_ok || g_hs_lwr || idx < 0 || idx > 1 || rd32(st + 0x78) == 3 || mii_kind_of_chara(rd64(st + 0x88)) < 0) return;
+    int got = g_hs_local ? rbn_own_mii(rd64(st + 0x88), b) : rbn_match_mii(idx, b);
+    if (!got) { printf("[mii] player %d: a Mii Fighter with NO data from the handshake: the panel's own is left\n", idx + 1); fflush(stdout); return; }
+    int face = nnmii_face_ok(c, b + MII_BLOCK_FACE, mii_kind_of_chara(rd64(st + 0x88)));
+    for (int k = 0; k < MII_BLOCK; k++) wr8(st + 0xb0 + (uint64_t)k, b[k]);
+    uint64_t e = GA(0x7105307770ULL) + 0x1c8ull * (uint64_t)idx;      /* the select screens' per-player table (entry + 0x28 = panel + 0x70): the screen before the fight */
+    for (int k = 0; k < MII_BLOCK; k++) wr8(e + 0x68 + (uint64_t)k, b[k]);
+    for (int k = 0; k < 0x58; k++) snprintf(t + 2 * k, 3, "%02x", b[MII_BLOCK_FACE + k]);
+    printf("[mii] player %d: kind %d, specials %d%d%d%d, outfit %016llx, headgear %016llx, face %s (%s); face place %u -> %d\n", idx + 1, mii_kind_of_chara(rd64(st + 0x88)), b[0x2a] + 1, b[0x2b] + 1, b[0x2c] + 1, b[0x2d] + 1,
+           (unsigned long long)rd64(st + 0xc8), (unsigned long long)rd64(st + 0xd0), t, face ? "its own" : "the default one: its own is not valid", (uint32_t)c->x[2], idx); fflush(stdout);
+    c->x[2] = (uint64_t)idx;
+}
 static void match_player_hook(Ctx *c, void *user) {
     (void)user;
     uint64_t st = c->x[0], rec = c->x[3]; int idx = (int)c->x[1];
@@ -917,10 +936,15 @@ static void match_player_hook(Ctx *c, void *user) {
     }
     if (idx == 0) { void nnhid_lwr_styles(int on, int gc0, int gc1); nnhid_lwr_styles(0, 0, 0); }      /* (R3 lwr) a new set-up: the ports in their own kinds again */
     if (idx == 0) { void rbn_set_setup_waiting(int waiting); rbn_set_setup_waiting(c->x[30] == GA(0x71017911dcULL)); }      /* (R3 lwr) a Local Wireless room's waiting-stage fight: built from its own set-up (runs lwres2 / lwres3: return address 0x71017911dc; the room's match and the select screens: 0x710178f498) */
+    if (g_hs_wanted && idx == 0) {                      /* (2026-12-27) this game's own panel, before the agreed match goes over it */
+        uint8_t mb[MII_BLOCK]; if (safe_read(st + 0xb0, mb, sizeof mb)) rbn_mii_panel(rd64(st + 0x88), mb); }
     if (g_hs_wanted) hs_apply(st, idx, type_was);       /* R3: the match both online games agreed (rb_net.c handshake) */
     if (idx == 1) g_dm_state1_ok = safe_read(st, g_dm_state1, sizeof g_dm_state1);
     {   int loose_skin_clear(void); if (idx == 0) loose_skin_clear(); }      /* (shop phase 0) every match starts without skins */
+    if (g_hs_wanted) mii_apply(c, st, idx);
     g_orig_player_record(c);
+    if (g_hs_wanted && g_hs_ok && idx <= 1 && mii_kind_of_chara(rd64(st + 0x88)) >= 0) {
+        char tag[40]; snprintf(tag, sizeof tag, "[mii] record of player %d + 0x1a0:", idx + 1); hex_lines(tag, rec + 0x1a0, 0x20); fflush(stdout); }
     skin_apply(st, rec, idx);                            /* (shop) this player's skin, in the colour slot the record got */
     if ((g_hs_lwr ? rank_of(idx) == 1 : g_hs_smctl && idx == 1) && g_lwr_ctl_ok) for (int i = 0; i < 2; i++) wr8(MI_PLAYER(g_seat_of_rank[i]) - 8 + 0x48, g_lwr_ctl[i][LWR_CTL]);      /* (R3 lwr) each player's own option byte (record + 0x48, see lwr_own_controls) */
     if (idx == 1 && rd32(st + 0x78) == 0) { void input_mark(const char *what); input_mark("setup-2p"); }      /* (R3 pub2, test aid) a match set up with a human player 2 (SSBU_SEQ @untilmark:setup-2p) */

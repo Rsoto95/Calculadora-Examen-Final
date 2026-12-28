@@ -191,6 +191,29 @@ static void mii_AppendMii(Ctx *c) {
     RET(MII_RESULT(7));
 }
 
+/* (2026-12-27, debug_mode.c mii_apply) the face of a Mii Fighter from another game or a file: 1 = the SDK's own check takes it;
+ * 0 = it does not: `face` is now default Mii number `index` (the same on every PC). The game's registers are kept. */
+int nnmii_face_ok(Ctx *c, uint8_t face[MII_CHARINFO_SIZE], int index) {
+    if (!sdk_image_ready()) return 1;
+    static ImportFn ctor, valid;
+    if (!ctor) { ctor = need("_ZN2nn3mii21ParamCharInfoAccessorC1ERKNS0_8CharInfoE"); valid = need("_ZNK2nn3mii21ParamCharInfoAccessor7IsValidEv"); }
+    static uint8_t accessor[0x100]; static Ctx keep;      /* (the game's main thread only) */
+    int empty = 1;
+    for (int i = 0; i < 16; i++) if (face[i]) empty = 0;      /* (no creation id: no Mii) */
+    keep = *c;
+    memset(accessor, 0, sizeof accessor);
+    c->x[0] = P(accessor); c->x[1] = P(face); ctor(c);
+    c->x[0] = P(accessor); valid(c);
+    int ok = !empty && (c->x[0] & 1);
+    if (!ok) {
+        static const uint8_t id[16] = {'M', 'i', 'i', ' ', 'o', 'n', 0x4c, 'i', 0x80, 'e', ' ', 'd', 'e', 'f', 0, 0};      /* a fixed creation id (a version 4 UUID), not the random one BuildDefault gives */
+        build_default(c, P(face), index >= 0 && index < MII_DEFAULT_COUNT_ ? index : 0);
+        memcpy(face, id, sizeof id); face[15] = (uint8_t)(index + 1);
+    }
+    *c = keep;
+    return ok;
+}
+
 #define DB(n) "_ZN2nn3mii8Database" n
 static const ImportDef mii_imports[] = {
     {DB("C1Ev"), mii_Database_ctor}, {DB("D1Ev"), mii_Database_dtor}, {DB("10InitializeEv"), mii_Database_Initialize},

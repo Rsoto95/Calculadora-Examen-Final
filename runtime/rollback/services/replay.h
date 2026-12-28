@@ -1,7 +1,7 @@
 /* Replays: the .ssbr file (replay.c, scripts/run.py, tools/net/replays.py). Little-endian, packed:
  *   RplHead (512 bytes) | RplMatch (match_size bytes) | frames x 2 x RbPad (pad_size bytes each; frame f at f - 1,
  *   player 1 then 2: the FINAL pads) | nchecks x RplCheck (the settled checksum of every RPL_CHECK_EVERY-th frame).
- * A reader checks magic, version, head_size, match_size and pad_size, and refuses anything else.
+ * A reader checks magic, version, head_size, match_size (sizeof RplMatch, or + sizeof RbhMii) and pad_size, and refuses anything else.
  * No game content in this file. SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef RPL_H
 #define RPL_H
@@ -44,7 +44,7 @@ typedef struct {
     uint16_t lay[2][11];                                /* both players' layouts and controls, as a spectator's MATCH */
     uint8_t ctl[2][RPL_LCTL];
     uint8_t ctl_ok, kind, pad[6];
-} RplMatch;
+} RplMatch;                                             /* (2026-12-27) a match with a Mii Fighter: an RbhMii (handshake.h) after it, match_size counts it */
 typedef struct { uint32_t frame, check; } RplCheck;
 #pragma pack(pop)
 typedef char rpl_head_is_512[sizeof(RplHead) == 512 ? 1 : -1];
@@ -55,6 +55,7 @@ void rpl_rec_end(int agreed);
 const char *rpl_dir(void);
 int rpl_play_active(void);                              /* 0: no replay; 1: its fight asked for; 2: playing */
 int rpl_play_start(const char *path, char *err, int n);
+void rpl_play_mii(RbhMii *out);                         /* right after rpl_play_match: the replay's Mii Fighters */
 int rpl_play_match(RbhMatch *out, uint16_t lay[2][11], uint8_t ctl[2][RPL_LCTL], int *ctl_ok);
 long long rpl_play_frames(void);
 int rpl_play_pads(long long f, RbPad out[2]);

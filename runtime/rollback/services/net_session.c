@@ -82,6 +82,12 @@ static RbPad bot_pad(unsigned seed, long long f) {
     for (;; seg++) { h = mix32(seed * 0x9E3779B9u ^ (uint32_t)seg * 0x85EBCA6Bu); long long len = 6 + (h % 24); if (f < start + len) break; start += len; }
     int act = (int)((h >> 8) % 10);
     int dir = (seg & 1) ? 1 : -1;
+    {   static int sp = -1; if (sp < 0) { const char *e = getenv("SSBU_RB_NET_BOT_SPECIALS"); sp = e && *e == '1'; }      /* (2026-12-27, test: the Mii Fighters' twelve) half of the segments are specials of the four directions */
+        if (sp && (h >> 20 & 1)) {
+            if (f - start < 4) p.buttons = 1ull << 1;
+            switch (h >> 21 & 3) { case 1: p.lx = (int16_t)(dir * 32767); break; case 2: p.ly = 32767; break; case 3: p.ly = -32767; break; }
+            return p;
+        } }
     switch (act) {
     case 0: case 1: break;                                            /* nothing */
     case 2: case 3: p.lx = (int16_t)(dir * 32767); break;            /* walk / run */
@@ -116,9 +122,11 @@ int rbn_bot_on(void) { return g_bot; }
 #include "handshake.h"
 #include "replay.h"                                     /* (2026-12-05) replays: recorded here, played as a hall spectator watches */
 #define RBH_PROTO 7                                     /* 3 (hs12): RbhMatch carries the stage set-up context; 4 (hs14): PADS end with a mode byte, the stage is drawn from both picks; 5 (R3 lwr): Local Wireless room matches, LAYOUT; 6 (2026-11-02): a Battle Arena's spectators (RBS_*; an older game refuses: native) */
+#define RBH_PROTO_MII 0x47                              /* (2026-12-27) the spectators' MATCH of a fight with a Mii Fighter (handshake.h RbhMii) */
 enum { RBH_CHOICE = 0x48, RBH_PROPOSE = 0x49, RBH_ACCEPT = 0x4a, RBH_REFUSE = 0x4b, RBH_BLOCK = 0x4c, RBH_LAYOUT = 0x4d };      /* (R3 lwr) LAYOUT: a room match, each game's own player's control layout */
 #pragma pack(push, 1)
 typedef struct { uint8_t type, proto; int16_t game_build; uint32_t exe_stamp; uint32_t nonce, echo; RbhMatch m; } RbhMsg;
+typedef struct { RbhMsg m; RbhMii mii; } RbhMsgMii;     /* (2026-12-27) CHOICE / PROPOSE as sent: with the Mii Fighters (handshake.h) */
 typedef struct { uint8_t type, proto; int16_t game_build; uint32_t exe_stamp; uint32_t nonce; uint16_t off, len, total; uint8_t data[768]; } RbhBlock;
 #pragma pack(pop)
 extern int g_game_build;                                /* hostrt.c */
@@ -135,6 +143,8 @@ static uint32_t g_hs_nonce;                             /* this game's nonce of 
 static uint32_t g_hs_peer_nonce;                        /* the other game's nonce seen in this wait (0 = none yet) */
 static RbhMsg g_hs_peer;  static int g_hs_have_peer;    /* host: the joiner's newest CHOICE of this wait */
 static RbhMsg g_hs_prop;  static int g_hs_have_prop;    /* host: the proposal sent; joiner: the proposal accepted (this wait) */
+static RbhMii g_hs_peer_mii, g_hs_prop_mii;             /* (g_hs_lock) the tails of those two; magic 0 = the other game sent none (an older one) */
+static RbhMii g_hs_mii;                                 /* the match's Mii Fighters (rbn_match_mii): set when rbn_handshake gives the match */
 static volatile LONG g_hs_accepted, g_hs_refused; static char g_hs_why[160];
 static uint64_t g_hs_seed; static uint32_t g_match_id;  /* the agreed match: its seed, and its id (tag of the pad and block messages) */
 /* (2026-10-30) the input delay: each game's own (SSBU_RB_NET_DELAY, else graphics.ini input_delay = F1 > Gameplay, default 3;
@@ -238,6 +248,36 @@ int rbn_take_norb(char *why, int n) {
 static void rtt_reset(void);                            /* (R3 net3) a new opponent: its round trip is measured afresh */
 static void hs_head(RbhMsg *m, int type) { memset(m, 0, sizeof *m); m->type = (uint8_t)type; m->proto = RBH_PROTO; m->game_build = (int16_t)g_game_build; m->exe_stamp = exe_stamp(); m->nonce = g_hs_nonce; }
 static void hs_send(const void *p, int n) { if (net_rb_send(p, n)) g_hs_tx++; }
+/* (2026-12-27) the Mii Fighters. Each game sends its own player's Mii with its CHOICE, the host both with the proposal. */
+uint64_t net_hall_chara(void);
+static int g_hs_mii_wanted;                              /* this wait makes a Smash match (a room's / Battle Arena's: the game sends its Miis itself) */
+static uint64_t g_mii_panel_chara; static uint8_t g_mii_panel[MII_BLOCK];
+void rbn_mii_panel(uint64_t chara, const uint8_t block[MII_BLOCK]) {      /* the Mii of the game's own select screen */
+    g_mii_panel_chara = mii_kind_of_chara(chara) >= 0 ? chara : 0; memcpy(g_mii_panel, block, MII_BLOCK);
+}
+int rbn_own_mii(uint64_t chara, uint8_t out[MII_BLOCK]) {
+    int k = mii_kind_of_chara(chara);
+    if (k < 0) return 0;
+    if (!net_hall_chara() && g_mii_panel_chara == chara) { memcpy(out, g_mii_panel, MII_BLOCK); mii_block_clean(out); return 1; }
+    return mii_choice_block(k, out);                    /* (the rooms: the one chosen there) */
+}
+int rbn_match_mii(int player, uint8_t out[MII_BLOCK]) {
+    if (player < 0 || player > 1 || g_hs_mii.magic != RBH_MII_MAGIC || !g_hs_mii.has[player]) return 0;
+    memcpy(out, g_hs_mii.block[player], MII_BLOCK); return 1;
+}
+static void mii_tail_read(RbhMii *t, const uint8_t *p, int n, int at) {      /* the tail at p + at of a message of n bytes; magic 0 = none */
+    memset(t, 0, sizeof *t);
+    if (n < at + (int)sizeof *t) return;
+    memcpy(t, p + at, sizeof *t);
+    if (t->magic != RBH_MII_MAGIC) { memset(t, 0, sizeof *t); return; }
+    for (int i = 0; i < 2; i++) { t->has[i] = t->has[i] != 0; mii_block_clean(t->block[i]); }
+}
+static void hs_send_mii(const RbhMsg *m, const RbhMii *t) { RbhMsgMii b; b.m = *m; b.mii = *t; hs_send(&b, sizeof b); }
+static int mii_missing(const RbhMatch *m, const RbhMii *t, int players) {      /* a Mii of the first `players` fighters whose data did not come */
+    for (int i = 0; i < players; i++) if (mii_kind_of_chara(m->chara[i]) >= 0 && (t->magic != RBH_MII_MAGIC || !t->has[i])) return 1;
+    return 0;
+}
+#define MII_OLD_GAME "a Mii Fighter needs both games up to date: the older one has to be closed and opened again to update"
 static int hs_check(const RbhMsg *m, char *why, size_t n) {           /* 0 = the other game cannot play this match with us */
     if (m->proto != RBH_PROTO) { snprintf(why, n, "handshake protocol %d here, %d there", RBH_PROTO, m->proto); return 0; }
     if (m->game_build != (int16_t)g_game_build) { snprintf(why, n, "game build %d here, %d there (13.0.4 = 0, 13.0.5 = 1): both players need the same game version", g_game_build, m->game_build); return 0; }
@@ -292,14 +332,19 @@ static int hs_rx(const uint8_t *p, int n) {
     case RBH_CHOICE:                                    /* (host, while it waits: an older CHOICE is not for this match) */
         if (g_local != 0 || !waiting) break;
         if (!hs_check(&m, why, sizeof why)) { snprintf(g_hs_why, sizeof g_hs_why, "%s", why); g_hs_refused = 1; hs_refuse(m.nonce, why); break; }
-        g_hs_peer = m; g_hs_have_peer = 1; g_hs_peer_nonce = m.nonce;
-        if (g_hs_have_prop && g_hs_prop.echo == m.nonce) hs_send(&g_hs_prop, sizeof g_hs_prop);   /* our proposal was lost */
+        g_hs_peer = m; g_hs_have_peer = 1; g_hs_peer_nonce = m.nonce; mii_tail_read(&g_hs_peer_mii, p, n, sizeof(RbhMsg));
+        if (g_hs_have_prop && g_hs_prop.echo == m.nonce) hs_send_mii(&g_hs_prop, &g_hs_prop_mii);   /* our proposal was lost */
         break;
     case RBH_PROPOSE:                                   /* (joiner: for our newest wait; answered after the wait too, a lost ACCEPT is made good) */
         if (g_local != 1 || !g_hs_nonce || m.echo != g_hs_nonce) break;
         if (!hs_check(&m, why, sizeof why)) { snprintf(g_hs_why, sizeof g_hs_why, "%s", why); g_hs_refused = 1; hs_refuse(m.nonce, why); break; }
         if (g_hs_have_prop && g_hs_prop.nonce != m.nonce) break;     /* (one proposal per wait) */
         if (!g_hs_have_prop && !waiting) break;
+        if (!g_hs_have_prop) {                          /* (2026-12-27) a match with a Mii from a game that does not send them: not the same fight */
+            RbhMii t; mii_tail_read(&t, p, n, sizeof(RbhMsg));
+            if (g_hs_mii_wanted && mii_missing(&m.m, &t, 2)) { snprintf(g_hs_why, sizeof g_hs_why, "%s", MII_OLD_GAME); g_hs_refused = 1; hs_refuse(m.nonce, MII_OLD_GAME); break; }
+            g_hs_prop_mii = t;
+        }
         g_hs_prop = m; g_hs_have_prop = 1; g_hs_peer_nonce = m.nonce;
         { RbhMsg a; hs_head(&a, RBH_ACCEPT); a.echo = m.nonce; a.m = m.m; hs_send(&a, sizeof a); }
         break;
@@ -371,7 +416,7 @@ enum { RBS_HELLO = 0x50, RBS_MATCH = 0x51, RBS_NATIVE = 0x52, RBS_PADS = 0x53, R
 #pragma pack(push, 1)
 typedef struct { uint8_t type, proto; int16_t game_build; uint32_t exe_stamp; uint32_t gid; } RbsHead;
 typedef struct { RbsHead h; uint8_t seat, mask, flags, rule_kind, stock, pad[3]; uint64_t chara0; } RbsHello;
-typedef struct { RbsHead h; uint32_t match_id; uint8_t seat_of_rank[2], ctl_ok, pad; RbhMatch m; uint16_t lay[2][11]; uint8_t ctl[2][RBS_LCTL]; } RbsMatch;
+typedef struct { RbsHead h; uint32_t match_id; uint8_t seat_of_rank[2], ctl_ok, pad; RbhMatch m; uint16_t lay[2][11]; uint8_t ctl[2][RBS_LCTL]; RbhMii mii; } RbsMatch;      /* (2026-12-27) mii: a tail, an older game's MATCH ends before it */
 typedef struct { RbsHead h; char why[160]; } RbsNative;
 typedef struct { RbsHead h; uint8_t tag, rank; int32_t from; } RbsNack;
 typedef struct { RbsHead h; uint8_t tag, rank; } RbsPadsHead;                     /* + an rb_wire PADS message */
@@ -498,7 +543,7 @@ int rbn_handshake(const RbhMatch *mine, RbhMatch *out) {
     InterlockedExchange(&g_hs_room, 0);
     InterlockedExchange(&g_hs_agreed, 0);
     InterlockedExchange(&g_norb, 0);
-    g_hs_opp[0] = 0;
+    g_hs_opp[0] = 0; memset(&g_hs_mii, 0, sizeof g_hs_mii);
     /* (2026-11-02) spectators: what the last set-up left (a watched match that never reached its fight; a fighter's group) */
     AcquireSRWLockExclusive(&g_hs_lock); if (g_spec) { g_local = g_spec_saved_local; InterlockedExchange(&g_spec, 0); } ReleaseSRWLockExclusive(&g_hs_lock);
     InterlockedExchange(&g_rbs_fighter, 0); InterlockedExchange(&g_rbs_need, 0); InterlockedExchange(&g_rbs_match_tx, 0); g_rbs_gid = 0;
@@ -508,7 +553,7 @@ int rbn_handshake(const RbhMatch *mine, RbhMatch *out) {
         RbhMatch rm; uint16_t rl[2][11]; uint8_t rc[2][RPL_LCTL]; int rok = 0;
         typedef char rpl_lctl_same[RPL_LCTL == RBS_LCTL ? 1 : -1]; (void)sizeof(rpl_lctl_same);
         if (rpl_play_match(&rm, rl, rc, &rok)) {
-            *out = rm;
+            *out = rm; rpl_play_mii(&g_hs_mii);
             AcquireSRWLockExclusive(&g_hs_lock);
             g_spec_saved_local = g_local; g_local = -1; InterlockedExchange(&g_spec, 1);
             memcpy(g_spec_lay, rl, sizeof g_spec_lay); memcpy(g_spec_ctl, rc, sizeof g_spec_ctl); g_spec_ctl_ok = rok;
@@ -653,7 +698,8 @@ int rbn_handshake(const RbhMatch *mine, RbhMatch *out) {
     int ok = 0, stopped = 0;
     AcquireSRWLockExclusive(&g_hs_lock);
     do g_hs_nonce = (uint32_t)hs_rand(); while (!g_hs_nonce);
-    g_hs_peer_nonce = 0; g_hs_have_peer = g_hs_have_prop = 0; g_hs_accepted = g_hs_refused = 0; g_hs_why[0] = 0; g_hs_cancelled = 0; g_hs_delay = 0;
+    g_hs_peer_nonce = 0; g_hs_have_peer = g_hs_have_prop = 0; memset(&g_hs_peer_mii, 0, sizeof g_hs_peer_mii); memset(&g_hs_prop_mii, 0, sizeof g_hs_prop_mii); g_hs_mii_wanted = !lwr;
+    g_hs_accepted = g_hs_refused = 0; g_hs_why[0] = 0; g_hs_cancelled = 0; g_hs_delay = 0;
     int hall = 0;                                       /* (2026-11-22) a hall member's match: the game stays here from match to match */
     {   int net_hall_member(void), nnhid_pilot_on(void); void net_hall_parked(uint64_t chara, int by_pilot);
         g_hs_tq = 0;
@@ -823,7 +869,11 @@ hs_loop:
                     hs_head(&g_hs_prop, RBH_PROPOSE); g_hs_prop.echo = g_hs_peer.nonce; g_hs_prop.m = m; g_hs_have_prop = 1;
                 }
             }
-            if (!g_hs_have_prop && g_hs_have_peer && !lwr && rbs_popc(g_rbs_seats) >= g_rbs_need && hs_auto_delay(my_delay(), g_hs_peer.m.pad0, now - t0) > 0) {      /* (2.2) a hall's line: every spectator's HELLO (or the grace over) */
+            if (!g_hs_have_prop && g_hs_have_peer && !lwr && !g_hs_refused && (mii_missing(&g_hs_peer.m, &g_hs_peer_mii, 1)
+                || (mii_kind_of_chara(mine->chara[0]) >= 0 && g_hs_peer_mii.magic != RBH_MII_MAGIC))) {      /* (2026-12-27) an older game cannot show a Mii as it is */
+                snprintf(g_hs_why, sizeof g_hs_why, "%s", MII_OLD_GAME); g_hs_refused = 1; hs_refuse(g_hs_peer.nonce, g_hs_why);
+            }
+            if (!g_hs_have_prop && g_hs_have_peer && !lwr && !g_hs_refused && rbs_popc(g_rbs_seats) >= g_rbs_need && hs_auto_delay(my_delay(), g_hs_peer.m.pad0, now - t0) > 0) {      /* (2.2) a hall's line: every spectator's HELLO (or the grace over) */
                 if (g_hs_peer.exe_stamp != exe_stamp()) printf("[rbnet] handshake: NOTE the other game's exe was linked at another time (stamp %08x here, %08x there): a different build may desync\n", exe_stamp(), g_hs_peer.exe_stamp);
                 RbhMatch m = *mine;
                 m.chara[1] = g_hs_peer.m.chara[0]; m.colour[1] = g_hs_peer.m.colour[0];
@@ -833,15 +883,20 @@ hs_loop:
                 m.pad0 = (uint8_t)hs_auto_delay(my_delay(), g_hs_peer.m.pad0, now - t0);
                 hs_stage_rule(&m, &g_hs_peer.m);
                 hs_tourney_rules(&m);
+                memset(&g_hs_prop_mii, 0, sizeof g_hs_prop_mii); g_hs_prop_mii.magic = RBH_MII_MAGIC;
+                g_hs_prop_mii.has[0] = (uint8_t)rbn_own_mii(m.chara[0], g_hs_prop_mii.block[0]);
+                if (mii_kind_of_chara(m.chara[1]) >= 0) { g_hs_prop_mii.has[1] = 1; memcpy(g_hs_prop_mii.block[1], g_hs_peer_mii.block[0], MII_BLOCK); }
                 hs_head(&g_hs_prop, RBH_PROPOSE); g_hs_prop.echo = g_hs_peer.nonce; g_hs_prop.m = m; g_hs_have_prop = 1;
             }
             if (g_hs_accepted && g_hs_have_prop) { *out = g_hs_prop.m; ok = 1; }
-            else if (g_hs_have_prop && now - last_tx >= 100) { last_tx = now; hs_send(&g_hs_prop, sizeof g_hs_prop); }
+            else if (g_hs_have_prop && now - last_tx >= 100) { last_tx = now; hs_send_mii(&g_hs_prop, &g_hs_prop_mii); }
         } else {                                        /* joiner: our choice until the proposal comes */
             if (g_hs_have_prop) {
                 if (g_hs_prop.exe_stamp != exe_stamp()) printf("[rbnet] handshake: NOTE the other game's exe was linked at another time (stamp %08x here, %08x there): a different build may desync\n", exe_stamp(), g_hs_prop.exe_stamp);
                 *out = g_hs_prop.m; ok = 1;
-            } else if (now - last_tx >= 100 && net_rb_ready()) { last_tx = now; RbhMsg c; hs_head(&c, RBH_CHOICE); c.m = *mine; c.m.pad0 = (uint8_t)my_delay(); hs_send(&c, sizeof c); }
+            } else if (now - last_tx >= 100 && net_rb_ready()) { last_tx = now; RbhMsg c; hs_head(&c, RBH_CHOICE); c.m = *mine; c.m.pad0 = (uint8_t)my_delay();
+                RbhMii t; memset(&t, 0, sizeof t); t.magic = RBH_MII_MAGIC; if (!lwr) t.has[0] = (uint8_t)rbn_own_mii(c.m.chara[0], t.block[0]);
+                hs_send_mii(&c, &t); }
         }
         if (ok) g_hs_waiting = 0;
         ReleaseSRWLockExclusive(&g_hs_lock);
@@ -938,6 +993,7 @@ hs_loop:
     }
     menu_notice(NULL);
     g_hs_lwr = lwr;
+    if (!lwr) g_hs_mii = g_hs_prop_mii;                 /* (2026-12-27) both games: the proposal's */
     if (g_rbs_gid) {                                    /* (2026-11-02) an arena with spectators: they are fed (MATCH from player 1's player-2 record, PADS every pass) */
         InterlockedExchange(&g_rbs_need, 0); g_rbs_agreed = *out; rbs_hist_reset(); InterlockedExchange(&g_rbs_fighter, 1);      /* (the history of an older match never answers a NACK of this one) */
         printf("[arena] handshake %ld: agreed with the other fighter%s: this game sends its final pads to the arena's group every pass\n", (long)round, g_local == 0 ? " and every spectator (HELLO)" : "");
@@ -2271,7 +2327,7 @@ static int rbs_spectate(long round, uint32_t gid, int players, int seat, const i
         fflush(stdout);
         return 0;
     }
-    *out = mm.m;
+    *out = mm.m; g_hs_mii = mm.mii;
     AcquireSRWLockExclusive(&g_hs_lock);
     g_spec_saved_local = g_local; g_local = -1; InterlockedExchange(&g_spec, 1);
     memcpy(g_spec_lay, mm.lay, sizeof g_spec_lay); memcpy(g_spec_ctl, mm.ctl, sizeof g_spec_ctl); g_spec_ctl_ok = mm.ctl_ok;
@@ -2299,7 +2355,9 @@ void rbn_spec_match_send(const uint16_t lay[2][11], const uint8_t ctl[2][RBS_LCT
     if (!g_rbs_fighter || g_local != 0 || !g_rbs_gid) return;
     RbsMatch m; memset(&m, 0, sizeof m); rbs_head(&m, RBS_MATCH);
     m.match_id = g_match_id; m.seat_of_rank[0] = (uint8_t)g_rbs_sor[0]; m.seat_of_rank[1] = (uint8_t)g_rbs_sor[1]; m.ctl_ok = (uint8_t)(ctl_ok != 0);
-    m.m = g_rbs_agreed; memcpy(m.lay, lay, sizeof m.lay); memcpy(m.ctl, ctl, sizeof m.ctl);
+    m.m = g_rbs_agreed; m.mii = g_hs_mii; m.mii.magic = RBH_MII_MAGIC;
+    if (g_hs_mii.has[0] || g_hs_mii.has[1]) m.h.proto = RBH_PROTO_MII;      /* (2026-12-27) an older watcher would build other fighters: it does not take this one */
+    memcpy(m.lay, lay, sizeof m.lay); memcpy(m.ctl, ctl, sizeof m.ctl);
     AcquireSRWLockExclusive(&g_rbs_lock); g_rbs_match = m; g_rbs_match_until = GetTickCount64() + (g_rbs_loose ? 600000 : 25000); ReleaseSRWLockExclusive(&g_rbs_lock);
     rbs_send(&m, sizeof m);
     InterlockedExchange(&g_rbs_match_tx, 1);
@@ -2694,9 +2752,9 @@ void rbs_rx(uint32_t src, const uint8_t *p, int n) {
         if (fresh) fflush(stdout);
         break; }
     case RBS_MATCH:                                     /* (a spectator at its set-up) */
-        if (!g_rbs_wait || n < (int)sizeof(RbsMatch)) break;
+        if (!g_rbs_wait || n < (int)offsetof(RbsMatch, mii)) break;
         AcquireSRWLockExclusive(&g_rbs_lock);
-        if (!g_rbs_got && h.proto == RBH_PROTO) { memcpy(&g_rbs_match, p, sizeof g_rbs_match); InterlockedExchange(&g_rbs_got, 1); }
+        if (!g_rbs_got && (h.proto == RBH_PROTO || h.proto == RBH_PROTO_MII)) { memcpy(&g_rbs_match, p, offsetof(RbsMatch, mii)); mii_tail_read(&g_rbs_match.mii, p, n, offsetof(RbsMatch, mii)); InterlockedExchange(&g_rbs_got, 1); }
         ReleaseSRWLockExclusive(&g_rbs_lock);
         break;
     case RBS_NATIVE: {

@@ -44,8 +44,9 @@ the left, the players on the right, the challenge to answer or what to do next u
 player enters a hall and when a challenge comes, and with Capture / Share, F3 or - held for 1 s; A sits or challenges (or
 accepts), B closes (or declines), Y stands up, X takes a challenge back, - twice leaves the hall. F1 > Arena has the same
 actions. While both are closed a small box over the game shows the stations and scores. Not done yet: watching another
-station's match. The fighter can be chosen in the hall's screen (X: a list of names; no Mii fighters or Random; the ones
-with * need their add-on content): it replaces this player's fighter of the character select when the match is set up.
+station's match. The fighter can be chosen in the hall's screen (X: a list of names; no Random; the ones
+with * need their add-on content; a Mii Fighter asks next which of the save's Miis and its four specials, `runtime/mii_pick.c`,
+and both games get its data with the handshake: a rival with an older game is refused with a message): it replaces this player's fighter of the character select when the match is set up.
 A Smash match started while in a hall WAITS for the hall's match (no time limit, the hall's screen opens over it), and
 (2026-11-22) the matches start from the hall's screen: nothing but the game's own screens starts a fight, so the port
 presses their buttons itself (`runtime/nnhid.c`, "the hall's pilot": only with hall = on, as player 1, the real pads off

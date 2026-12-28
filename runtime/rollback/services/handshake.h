@@ -5,6 +5,7 @@
 #ifndef RB_HS_H
 #define RB_HS_H
 #include <stdint.h>
+#include "../../mii_pick.h"
 #pragma pack(push, 1)
 typedef struct {
     uint64_t chara[2];             /* ui_chara id of player 1 (the host's own choice) and player 2 (the joiner's own choice) */
@@ -25,7 +26,15 @@ typedef struct {
     uint8_t ctx_rules[0xb0];       /* (2026-11-03) match block + 0x4d0 .. 0x57f, the rest of the rules before the player records: two
                                     * games with + 0x501 / + 0x503 different desynced from frame 1 (the host's copied, as ctx_stage) */
 } RbhMatch;
+/* (2026-12-27) the Mii Fighters of the match (mii_pick.h: the panel's Mii block), sent as a TAIL after CHOICE, PROPOSE and the
+ * spectators' MATCH, and kept after a replay's match: RbhMatch itself keeps its size, so games and replays from before stay
+ * readable (a receiver takes a longer message, and one without the tail comes from an older game). */
+#define RBH_MII_MAGIC 0x3149494du                       /* "MII1" */
+typedef struct { uint32_t magic; uint8_t has[2], pad[2]; uint8_t block[2][MII_BLOCK]; } RbhMii;
 #pragma pack(pop)
+void rbn_mii_panel(uint64_t chara, const uint8_t block[MII_BLOCK]);      /* before rbn_handshake: this game's own panel (a Mii of the game's select screen) */
+int rbn_match_mii(int player, uint8_t out[MII_BLOCK]);  /* after it: player 0 / 1's Mii, 0 = no Mii (or the match was not agreed) */
+int rbn_own_mii(uint64_t chara, uint8_t out[MII_BLOCK]);         /* this game's own player's Mii for that fighter, 0 = no Mii */
 int rbn_handshake_wanted(void);                         /* SSBU_RB_NET=net (not loop) and SSBU_RB_NET_HANDSHAKE not 0: env only */
 long rbn_setup_round(void);                             /* (2026-11-07) the match set-ups so far: a fight with none of its own (a replay) is local */
 /* main thread, at the match set-up (player 1's record): `mine` = this game's own choice in chara[0] / colour[0] /

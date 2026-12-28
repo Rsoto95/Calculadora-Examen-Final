@@ -50,11 +50,14 @@ static long long g_rr_f0;
 static char g_rr_names[2][RPL_NAME];
 
 /* debug_mode.c: an agreed match, as this game builds it (kind 0: a Smash match; 1: a room's / Battle Arena's) */
+static RbhMii g_rr_mii;                                  /* (rr_lock) the recorded match's Mii Fighters */
 void rpl_note_match(const RbhMatch *m, const uint16_t lay[2][11], const uint8_t ctl[2][RPL_LCTL], int ctl_ok, int kind) {
     if (!rpl_on() || rbn_spectating()) return;
     rr_lock();
     memset(&g_rr_match, 0, sizeof g_rr_match);
     g_rr_match.m = *m; memcpy(g_rr_match.lay, lay, sizeof g_rr_match.lay); memcpy(g_rr_match.ctl, ctl, sizeof g_rr_match.ctl);
+    memset(&g_rr_mii, 0, sizeof g_rr_mii); g_rr_mii.magic = RBH_MII_MAGIC;
+    for (int i = 0; i < 2; i++) g_rr_mii.has[i] = (uint8_t)rbn_match_mii(i, g_rr_mii.block[i]);      /* (2026-12-27) the Mii Fighters */
     g_rr_match.ctl_ok = (uint8_t)(ctl_ok != 0); g_rr_match.kind = (uint8_t)kind;
     g_rr_armed = 1;
     /* the names now, while the set-up's opponent and the hall's station are still this match's */
@@ -112,8 +115,9 @@ void rpl_rec_end(int agreed) {
     rr_unlock();
     if (!on) return;
     if (!agreed || g_rr_n < 60) { printf("[replay] %s: not kept\n", agreed ? "a match under one second" : "the match was not played to its end as agreed"); fflush(stdout); return; }
+    const int mii = g_rr_mii.has[0] || g_rr_mii.has[1];      /* (only then: every other replay is as before) */
     RplHead h; memset(&h, 0, sizeof h);
-    memcpy(h.magic, RPL_MAGIC, 4); h.version = RPL_VERSION; h.head_size = sizeof h; h.match_size = sizeof g_rr_match; h.pad_size = sizeof(RbPad);
+    memcpy(h.magic, RPL_MAGIC, 4); h.version = RPL_VERSION; h.head_size = sizeof h; h.match_size = sizeof g_rr_match + (mii ? sizeof g_rr_mii : 0); h.pad_size = sizeof(RbPad);
     h.seed = g_rr_match.m.seed; h.match_id = (uint32_t)(h.seed ^ (h.seed >> 32)) | 1u;
     h.created = (uint64_t)time(NULL); h.kind = g_rr_match.kind; h.recorder = (uint8_t)rbn_local_player();
     h.f0 = (uint32_t)g_rr_f0; h.frames = (uint32_t)g_rr_n; h.nchecks = (uint32_t)g_rr_nck;
@@ -134,6 +138,7 @@ void rpl_rec_end(int agreed) {
     FILE *f = fopen(tmp, "wb"); int ok = 0;
     if (f) {
         ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(&g_rr_match, sizeof g_rr_match, 1, f) == 1
+          && (!mii || fwrite(&g_rr_mii, sizeof g_rr_mii, 1, f) == 1)
           && fwrite(g_rr_pads, sizeof *g_rr_pads, (size_t)g_rr_n, f) == (size_t)g_rr_n
           && (!g_rr_nck || fwrite(g_rr_ck, sizeof *g_rr_ck, (size_t)g_rr_nck, f) == (size_t)g_rr_nck);
         ok = fclose(f) == 0 && ok;
@@ -173,7 +178,7 @@ static volatile LONG g_fa_seq; static int g_fa_adv, g_fa_att, g_fa_shown_kind;
 static volatile LONG64 g_rp_cd_until, g_rp_go_until;    /* (2026-12-06) taken over: the 3-2-1 before the fighter is this pad's (GetTickCount64 ms); GO! shown until */
 static volatile LONG g_rp_go;                            /* the countdown is over: the pad held now is the next frame's */                          /* back to the frame it was taken at, asked for */
 static char g_rp_again[600]; static long long g_rp_again_at;      /* the replay played again from its start up to that frame (too far back for the ring) */              /* (2026-12-06) the takeover: asked for (player + 1), taken (player + 1) */
-static RplHead g_rp_h; static RplMatch g_rp_m;
+static RplHead g_rp_h; static RplMatch g_rp_m; static RbhMii g_rp_mii;
 static RbPad (*g_rp_pads)[2]; static RplCheck *g_rp_ck;
 static char g_rp_file[600];
 int rpl_play_active(void) { return (int)g_rp_on; }
@@ -184,24 +189,27 @@ static int rp_load(const char *path, char *err, int n) {
     err[0] = 0;
     FILE *f = fopen(path, "rb");
     if (!f) { snprintf(err, n, "the file could not be opened"); return 0; }
-    RplHead h; RplMatch m; long long len = -1;
+    RplHead h; RplMatch m; RbhMii mii; long long len = -1; memset(&mii, 0, sizeof mii);
     if (fseek(f, 0, SEEK_END) == 0) len = ftell(f);
     fseek(f, 0, SEEK_SET);
     int ok = fread(&h, sizeof h, 1, f) == 1;
     if (!ok || memcmp(h.magic, RPL_MAGIC, 4)) { fclose(f); snprintf(err, n, "not a replay file"); return 0; }
-    if (h.version != RPL_VERSION || h.head_size != sizeof h || h.match_size != sizeof m || h.pad_size != sizeof(RbPad)) {
+    if (h.version != RPL_VERSION || h.head_size != sizeof h || (h.match_size != sizeof m && h.match_size != sizeof m + sizeof mii) || h.pad_size != sizeof(RbPad)) {
         fclose(f); snprintf(err, n, "a replay of another version (%u; this game reads %d)", h.version, RPL_VERSION); return 0; }
     if (h.kind != 0) { fclose(f); snprintf(err, n, "a room's match: not playable"); return 0; }
     if (h.frames < 60 || h.frames > RPL_MAX_FRAMES || h.nchecks > h.frames / RPL_CHECK_EVERY + 1
-        || len != (long long)sizeof h + (long long)sizeof m + (long long)h.frames * 2 * (long long)sizeof(RbPad) + (long long)h.nchecks * (long long)sizeof(RplCheck)) {
+        || len != (long long)sizeof h + (long long)h.match_size + (long long)h.frames * 2 * (long long)sizeof(RbPad) + (long long)h.nchecks * (long long)sizeof(RplCheck)) {
         fclose(f); snprintf(err, n, "the file is damaged (its size does not match)"); return 0; }
     RbPad (*pads)[2] = malloc((size_t)h.frames * sizeof *pads);
     RplCheck *ck = malloc(((size_t)h.nchecks + 1) * sizeof *ck);
-    ok = pads && ck && fread(&m, sizeof m, 1, f) == 1 && fread(pads, sizeof *pads, h.frames, f) == h.frames
+    ok = pads && ck && fread(&m, sizeof m, 1, f) == 1 && (h.match_size == sizeof m || fread(&mii, sizeof mii, 1, f) == 1) && fread(pads, sizeof *pads, h.frames, f) == h.frames
       && (!h.nchecks || fread(ck, sizeof *ck, h.nchecks, f) == h.nchecks);
     fclose(f);
     if (!ok) { free(pads); free(ck); snprintf(err, n, "the file could not be read"); return 0; }
     rp_free();
+    if (mii.magic != RBH_MII_MAGIC) memset(&mii, 0, sizeof mii);
+    for (int i = 0; i < 2; i++) mii_block_clean(mii.block[i]);
+    g_rp_mii = mii;
     g_rp_h = h; g_rp_m = m; g_rp_pads = pads; g_rp_ck = ck;
     g_rp_h.names[0][RPL_NAME - 1] = g_rp_h.names[1][RPL_NAME - 1] = 0;
     if (strncmp(h.build, net_build_id(), sizeof h.build)) snprintf(err, n, "recorded with another build of the game (%.12s; this one %.12s): it may not play the same", h.build, net_build_id());
@@ -230,6 +238,7 @@ int rpl_play_start(const char *path, char *err, int n) {
     fflush(stdout);
     return 1;
 }
+void rpl_play_mii(RbhMii *out) { *out = g_rp_mii; }
 /* net_session.c rbn_handshake: the replay's match (1), as a hall spectator gets it from player 1; 0 = no replay asked */
 int rpl_play_match(RbhMatch *out, uint16_t lay[2][11], uint8_t ctl[2][RPL_LCTL], int *ctl_ok) {
     if (g_rp_on == 2) {                                  /* (a second fight after the replay's: not a replay; the Replays screen comes back) */

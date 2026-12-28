@@ -68,6 +68,7 @@ extern "C" {
 #include "menu.h"
 #include "nnpad.h"
 #include "hall_art.h"
+#include "mii_pick.h"                   /* (2026-12-27) the save's Mii Fighters */
 #include "arcade.h"                     /* (2026-12-15) the Ranked Room's arcade machines */
 #include "tv_stream.h"                  /* (2026-12-15) the Tournament Room's giant screen (stage) */
 #include "libretro.h"                  /* (2026-12-04) the hall screen's pictures from the game's own files */
@@ -2893,8 +2894,9 @@ static void hall_leave_all(const char *code) {          /* (2026-12-05, owner: "
     match_start_home();
     printf("menu: hall %s left (confirmed)%c", code, 10); fflush(stdout);
 }                             /* (2026-12-05, owner) "are you sure you want to leave the Custom Room?" shown */
-/* the fighters one can choose in the hall's screen: internal name (ui_chara_<name>), shown name. Not here: the Mii
- * fighters and Random (how the match's set-up takes them is not known) and the Pokemon Trainer's three alone. The last
+/* the fighters one can choose in the hall's screen: internal name (ui_chara_<name>), shown name. Not here:
+ * Random (how the match's set-up takes it is not known) and the Pokemon Trainer's three alone. (2026-12-27) The Mii Fighters:
+ * which Mii and its specials are asked next (mii_* below). The last
  * ones are add-on fighters: only with that content installed. (2026-12-05) Pyra and Mythra are two entries; (2026-12-09) ui_chara_flame_first
  * and ui_chara_light_first, read off the records of the game's own select screen (fighter kinds 90 / 91). The eflame_first /
  * elight_first of 12-05 are no ui_chara_db entry: the record got fighter kind 0, Mario (Porky's Mythra, 2026-12-09). Before that:
@@ -2906,7 +2908,7 @@ static const struct { const char *id, *name; } k_hall_fighters[] = {
     {"younglink", "Young Link"}, {"ganon", "Ganondorf"}, {"mewtwo", "Mewtwo"}, {"roy", "Roy"}, {"chrom", "Chrom"}, {"gamewatch", "Mr. Game & Watch"}, {"metaknight", "Meta Knight"}, {"pit", "Pit"},
     {"pitb", "Dark Pit"}, {"szerosuit", "Zero Suit Samus"}, {"wario", "Wario"}, {"snake", "Snake"}, {"ike", "Ike"}, {"ptrainer", "Pokemon Trainer"}, {"diddy", "Diddy Kong"}, {"lucas", "Lucas"},
     {"sonic", "Sonic"}, {"dedede", "King Dedede"}, {"pikmin", "Olimar"}, {"lucario", "Lucario"}, {"robot", "R.O.B."}, {"toonlink", "Toon Link"}, {"wolf", "Wolf"}, {"murabito", "Villager"},
-    {"rockman", "Mega Man"}, {"wiifit", "Wii Fit Trainer"}, {"rosetta", "Rosalina & Luma"}, {"littlemac", "Little Mac"}, {"gekkouga", "Greninja"}, {"palutena", "Palutena"}, {"pacman", "Pac-Man"}, {"reflet", "Robin"},
+    {"rockman", "Mega Man"}, {"wiifit", "Wii Fit Trainer"}, {"rosetta", "Rosalina & Luma"}, {"littlemac", "Little Mac"}, {"gekkouga", "Greninja"}, {"miifighter", "Mii Brawler"}, {"miiswordsman", "Mii Swordfighter"}, {"miigunner", "Mii Gunner"}, {"palutena", "Palutena"}, {"pacman", "Pac-Man"}, {"reflet", "Robin"},
     {"shulk", "Shulk"}, {"koopajr", "Bowser Jr."}, {"duckhunt", "Duck Hunt"}, {"ryu", "Ryu"}, {"ken", "Ken"}, {"cloud", "Cloud"}, {"kamui", "Corrin"}, {"bayonetta", "Bayonetta"},
     {"inkling", "Inkling"}, {"ridley", "Ridley"}, {"simon", "Simon"}, {"richter", "Richter"}, {"krool", "King K. Rool"}, {"shizue", "Isabelle"}, {"gaogaen", "Incineroar"},
     {"packun", "Piranha Plant *"}, {"jack", "Joker *"}, {"brave", "Hero *"}, {"buddy", "Banjo & Kazooie *"}, {"dolly", "Terry *"}, {"master", "Byleth *"}, {"tantan", "Min Min *"},
@@ -2933,6 +2935,33 @@ static const char *hs_fighter_of_crc(uint32_t crc) {   /* (lobby 2.8) a station 
     return "";
 }
 static int g_hs_pick_open, g_hs_pick_at;                /* the fighter list is shown; the entry under the cursor */
+/* (2026-12-27, owner: "Mii guardado + especiales") a Mii Fighter chosen in a fighter grid (Ranked Room, tournaments): which of
+ * the save's Miis, and its four specials, over that grid. The names are the ones the game's players know the moves by. */
+static int g_mii_open, g_mii_kind, g_mii_row, g_mii_at, g_mii_n; static MiiSaved g_mii_list[MII_LIST_MAX]; static uint8_t g_mii_sp[4];
+static const char *const k_mii_kind[MII_KINDS] = {"MII BRAWLER", "MII SWORDFIGHTER", "MII GUNNER"};
+static const char *const k_mii_dir[4] = {"Neutral special", "Side special", "Up special", "Down special"};
+static const char *const k_mii_moves[MII_KINDS][4][3] = {
+    {{"Shot Put", "Flashing Mach Punch", "Exploding Side Kick"}, {"Onslaught", "Burning Dropkick", "Suplex"}, {"Soaring Axe Kick", "Helicopter Kick", "Thrust Uppercut"}, {"Head-On Assault", "Feint Jump", "Counter Throw"}},
+    {{"Gale Strike", "Shuriken of Light", "Blurring Blade"}, {"Airborne Assault", "Gale Stab", "Chakram"}, {"Stone Scabbard", "Skyward Slash Dash", "Hero's Spin"}, {"Blade Counter", "Reversal Slash", "Power Thrust"}},
+    {{"Charge Blast", "Laser Blaze", "Grenade Launch"}, {"Flame Pillar", "Stealth Burst", "Gunner Missile"}, {"Lunar Launch", "Cannon Jump Kick", "Arm Rocket"}, {"Echo Reflector", "Bomb Drop", "Absorbing Vortex"}}};
+static void mii_open(int kind) {
+    int file = 0;
+    g_mii_open = 1; g_mii_kind = kind; g_mii_row = 0; g_mii_at = 0;
+    g_mii_n = mii_list(kind, g_mii_list, MII_LIST_MAX);
+    mii_choice_get(kind, &file, g_mii_sp);
+    for (int i = 0; i < g_mii_n; i++) if (g_mii_list[i].file == file) g_mii_at = i;
+}
+static int mii_keys(uint64_t down) {                    /* 1 = chosen (A): the grid goes on with this fighter */
+    if (down & BIT(B_UP)) g_mii_row = (g_mii_row + 4) % 5;
+    if (down & BIT(B_DOWN)) g_mii_row = (g_mii_row + 1) % 5;
+    int d = (down & BIT(B_RIGHT)) ? 1 : (down & BIT(B_LEFT)) ? -1 : 0;
+    if (d && g_mii_row == 0 && g_mii_n > 1) { g_mii_at = (g_mii_at + g_mii_n + d) % g_mii_n; memcpy(g_mii_sp, g_mii_list[g_mii_at].sp, 4); }      /* (with the specials it was made with) */
+    if (d && g_mii_row > 0) g_mii_sp[g_mii_row - 1] = (uint8_t)((g_mii_sp[g_mii_row - 1] + 3 + d) % 3);
+    if (down & BIT(B_A)) { mii_choice_set(g_mii_kind, g_mii_list[g_mii_at].file, g_mii_sp); g_mii_open = 0; return 1; }
+    if (down & BIT(B_B)) g_mii_open = 0;
+    return 0;
+}
+static void mii_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H);      /* (below) */
 /* (2026-12-04, owner) the stage, chosen here too: the legal ones only (normal form, hazards off). The two players' picks
  * go to the handshake, which draws one of them (net_session.c hs_stage_rule). */
 static const struct { const char *id, *name; } k_hall_stages[] = {
@@ -3585,6 +3614,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         return;
     }
     if (g_hs_pick_open && !h.from) {                     /* the fighter list: its own keys */
+        int mii_ok = 0; if (g_mii_open) { mii_ok = mii_keys(down); if (!mii_ok) return; down = BIT(B_A); }
         int rows_ = (HALL_FIGHTERS + HALL_PICK_COLS - 1) / HALL_PICK_COLS, r = g_hs_pick_at / HALL_PICK_COLS, c = g_hs_pick_at % HALL_PICK_COLS;
         if (down & BIT(B_LEFT)) c = (c + HALL_PICK_COLS - 1) % HALL_PICK_COLS;
         if (down & BIT(B_RIGHT)) c = (c + 1) % HALL_PICK_COLS;
@@ -3594,6 +3624,7 @@ static void hall_screen_tick(uint64_t b, uint64_t down) {
         if (g_hs_pick_at >= HALL_FIGHTERS) g_hs_pick_at = HALL_FIGHTERS - 1;
         if (down & (BIT(B_L) | BIT(B_R)))               /* (2026-12-05, owner) L / R: the fighter's colour (2026-12-10: then its skins) */
             look_step(k_hall_fighters[g_hs_pick_at].id, (down & BIT(B_R)) ? 1 : -1, "hall screen");
+        if ((down & BIT(B_A)) && mii_ok != 1 && mii_kind_of_id(k_hall_fighters[g_hs_pick_at].id) >= 0) { mii_open(mii_kind_of_id(k_hall_fighters[g_hs_pick_at].id)); return; }      /* (2026-12-27) which Mii first */
         if (down & BIT(B_A)) { net_hall_pick_set(k_hall_fighters[g_hs_pick_at].id); printf("menu: hall screen: fighter %s\n", k_hall_fighters[g_hs_pick_at].id); fflush(stdout); g_hs_pick_open = 0;
             look_fix_colour(k_hall_fighters[g_hs_pick_at].id, "hall screen");
                                hall_ctl_for_fighter(k_hall_fighters[g_hs_pick_at].id);      /* (its remembered controls, else the list) */
@@ -3994,6 +4025,36 @@ static void hs_background(ImDrawList *dl, float W, float H) {
         for (float x = step * 0.5f + fmodf(t * H * 0.004f, step); x < W; x += step) dl->AddCircleFilled(ImVec2(x, y), r, IM_COL32(140, 160, 255, 18), 4);
 }
 
+/* (2026-12-27) the Mii and its specials, over a fighter grid */
+static void mii_draw(ImDrawList *dl, ImFont *f, ImFont *F, float W, float H) {
+    const ImU32 white = IM_COL32(255, 255, 255, 255), gold = IM_COL32(255, 214, 90, 255), dim = IM_COL32(190, 195, 215, 255);
+    ImVec2 p0(W * 0.24f, H * 0.16f), p1(W * 0.76f, H * 0.86f);
+    char t[160], cut[160];
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, 170));
+    hs_slant(dl, p0, p1, H * 0.03f, IM_COL32(28, 30, 72, 252), IM_COL32(10, 10, 28, 252));
+    hs_slant_edge(dl, p0, p1, H * 0.03f, white, H * 0.004f);
+    const float x = p0.x + W * 0.03f, x1 = p1.x - W * 0.03f;
+    hs_text_outline(dl, F, H * 0.042f, ImVec2(x, p0.y + H * 0.018f), white, IM_COL32(30, 30, 60, 255), k_mii_kind[g_mii_kind]);
+    snprintf(t, sizeof t, "%d%d%d%d", g_mii_sp[0] + 1, g_mii_sp[1] + 1, g_mii_sp[2] + 1, g_mii_sp[3] + 1);
+    hs_text_outline(dl, F, H * 0.042f, ImVec2(x1 - hs_w(F, H * 0.042f, t), p0.y + H * 0.018f), gold, IM_COL32(30, 30, 60, 255), t);
+    const float y = p0.y + H * 0.095f, rh = H * 0.078f, fs = H * 0.029f;
+    for (int i = 0; i < 5; i++) {
+        float cy = y + rh * i + (i ? H * 0.012f : 0.0f); int on = i == g_mii_row;
+        ImVec2 c0(x, cy), c1(x1, cy + rh - H * 0.01f);
+        dl->AddRectFilled(c0, c1, on ? IM_COL32(60, 70, 140, 240) : IM_COL32(20, 22, 50, 230));
+        if (on) dl->AddRect(c0, c1, white, 0.0f, 0, H * 0.003f);
+        dl->AddText(f, H * 0.022f, ImVec2(x + W * 0.012f, cy + (rh - H * 0.01f - H * 0.022f) * 0.5f), dim, i == 0 ? "Your Mii" : k_mii_dir[i - 1]);
+        if (i == 0) { if (g_mii_n > 1) snprintf(t, sizeof t, "<  %s  >   (%d of %d)", g_mii_list[g_mii_at].name, g_mii_at + 1, g_mii_n); else snprintf(t, sizeof t, "%s", g_mii_list[g_mii_at].name); }
+        else snprintf(t, sizeof t, "<  %d  %s  >", g_mii_sp[i - 1] + 1, k_mii_moves[g_mii_kind][i - 1][g_mii_sp[i - 1]]);
+        hs_fit(cut, sizeof cut, f, fs, (x1 - x) * 0.66f, t);
+        dl->AddText(f, fs, ImVec2(x + (x1 - x) * 0.31f, cy + (rh - H * 0.01f - fs) * 0.5f), on ? gold : white, cut);
+    }
+    float yy = y + rh * 5 + H * 0.022f;
+    dl->AddText(f, H * 0.02f, ImVec2(x, yy), dim, "Your Miis are the ones made in the game: main menu > Games & More > Mii Fighters.");
+    dl->AddText(f, H * 0.02f, ImVec2(x, yy + H * 0.027f), dim, "Specials changed here are only for these matches. They are remembered.");
+    float bx = x, by = p1.y - H * 0.052f, bs = H * 0.024f;
+    hs_button(dl, f, bs, &bx, by, "Up/Down", "Line"); hs_button(dl, f, bs, &bx, by, "Left/Right", "Change"); hs_button(dl, f, bs, &bx, by, "A", "Use this Mii"); hs_button(dl, f, bs, &bx, by, "B", "Back");
+}
 #include "ranking_screen.inc"                           /* (2026-12-15) the Ranking screen, inside the game */
 #include "hall_map.inc"
 #include "tv_screen.inc"                               /* (2026-12-15) the stage's giant screen and the stream on the whole screen */
@@ -4606,6 +4667,7 @@ static void draw_hall_screen_(void) {
         }
         float bx = p0.x, by = p1.y + H * 0.012f, bs = H * 0.024f;
         hs_button(dl, f, bs, &bx, by, "A", "Choose"); hs_button(dl, f, bs, &bx, by, "L/R", "Colour"); hs_button(dl, f, bs, &bx, by, "B", "Back");
+        if (g_mii_open) mii_draw(dl, f, F, W, H);
     }
     if (g_hs_mm_to && !h.from) {                         /* ---- (lobby 3.5) challenge: normal or moneymatch, over everything */
         ImVec2 p0(W * 0.25f, H * 0.3f), p1(W * 0.75f, H * 0.7f);
@@ -5993,6 +6055,7 @@ extern "C" int menu_frame(int width, int height, MenuDraw *out) {
         if (fresh && g_last_t.QuadPart) { g_ft[g_ft_pos] = (float)((double)(now.QuadPart - g_last_t.QuadPart) * 1000.0 / (double)g_qpf.QuadPart); g_ft_pos = (g_ft_pos + 1) % 120; }
         if (fresh) g_last_t = now; }
     if (!g_sections_inited) { settings_init(width, height); g_sections_inited = 1; CreateThread(NULL, 0, redraw_thread, NULL, 0, NULL); }
+    if (!g_hs_pick_open && !g_tt_pick_open) g_mii_open = 0;      /* (2026-12-27) its grid was closed under it */
     test_tick();
     rooms_test_tick();
     MFS("test_ticks");
