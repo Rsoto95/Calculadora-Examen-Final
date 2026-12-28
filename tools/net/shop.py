@@ -66,14 +66,13 @@ CHALLENGE_MAX_S = 2 * 3600.0      # a held moneymatch not finished by then: both
 # (2026-12-10, owner: "el fight club" grows by invitation; "incentivar a la gente que invite gente") a member's invitation link
 INV_MIN_GAMES = 10                # who can invite: this many counted ranked games,
 INV_AGE_DAYS = 7                  # the first of them this many days ago,
-INV_ACTIVE_DAYS = 5               # ranked games on this many different days within 7, once in its life (Shop.invite_week),
+                                  # and an elo (owner 2026-12-27: no more "5 different days in a week"),
 INV_OPEN_MAX = 20                 # links not used yet at most (owner 2026-12-18: 20; the game's panel lists the newest 12),
 INV_DAILY = 20                    # new links a day at most (owner 2026-12-18: 20, all of them in one day)
 INV_TTL_DAYS = 7                  # a link opens for this many days
 INV_GUEST_GAMES = 10              # the guest's counted ranked games that pay the reward
 INV_REWARD = 500                  # coins for the member who invited
 INV_WELCOME = 500                 # coins for the guest (both win: the owner wants people to invite)
-INV_DAY_SHIFT = 6 * 3600.0        # the days of INV_ACTIVE_DAYS are Mexico City's (UTC-6)
 CLUB_URL = "https://elvergalarga.tailea9178.ts.net:10000/alta/unirse/"   # alta.py serves the link (the mini PC)
 DAY = 24 * 3600.0
 UTC = datetime.timezone.utc
@@ -875,30 +874,13 @@ class Shop:
         return out
 
     # ---- (2026-12-10) the club's invitations: a member's one-use link brings a friend; both get coins once the friend plays
-    def invite_week(self, acc):
-        """(2026-12-27, owner: "si ya pudiste invitar una vez no tenes que seguir jugando") the account made an invitation
-        before, or once played on INV_ACTIVE_DAYS different days within 7: it is not asked again"""
-        if self.db.execute("SELECT 1 FROM club_invites WHERE inviter = ? LIMIT 1", (acc,)).fetchone():
-            return True
-        first, last = {}, {}                         # each day's first and last game
-        for (at,) in self.db.execute("SELECT at FROM games WHERE state IN ('ok', 'left') AND (p1 = ? OR p2 = ?)", (acc, acc)):
-            d = int((at - INV_DAY_SHIFT) // DAY)
-            first[d] = min(at, first.get(d, at))
-            last[d] = max(at, last.get(d, at))
-        ds = sorted(first)
-        return any(first[b] - last[a] < 7 * DAY for a, b in zip(ds, ds[INV_ACTIVE_DAYS - 1:]))
-
     def invite_progress(self, acc):
-        """(why not, or None; games, first game's age in days, active days of the last 7: all of them once it had its week)"""
+        """(why not, or None; games, first game's age in days)"""
         row = self.db.execute("SELECT banned, rank FROM players WHERE id = ?", (acc,)).fetchone()
         g = self.counted(acc)
         first = self.db.execute("SELECT MIN(at) FROM games WHERE state IN ('ok', 'left') AND (p1 = ? OR p2 = ?)", (acc, acc)).fetchone()[0]
         t = self.now()
         age = int((t - first) // DAY) if first else 0
-        days = len({int((at - INV_DAY_SHIFT) // DAY) for (at,) in self.db.execute(
-            "SELECT at FROM games WHERE state IN ('ok', 'left') AND (p1 = ? OR p2 = ?) AND at > ?", (acc, acc, t - 7 * DAY))})
-        if days < INV_ACTIVE_DAYS and self.invite_week(acc):
-            days = INV_ACTIVE_DAYS                   # (the game's panel shows it done)
         if row is None or row[0]:
             why = "Necesitas una cuenta ranked."
         elif g < INV_MIN_GAMES:
@@ -907,11 +889,9 @@ class Shop:
             why = "Termina tus partidas de clasificacion para tener elo."
         elif age < INV_AGE_DAYS:
             why = "Tu primera ranked fue hace %d dia(s): faltan %d." % (age, INV_AGE_DAYS - age)
-        elif days < INV_ACTIVE_DAYS:
-            why = "Juega ranked %d dias distintos en una semana (llevas %d)." % (INV_ACTIVE_DAYS, days)
         else:
             why = None
-        return why, g, age, days
+        return why, g, age
 
     def invite_issue(self, acc, secret):
         """-> (code, None) or (None, why not)"""
@@ -969,8 +949,8 @@ class Shop:
     def invite_lines(self, acc):
         """ivp <can 0/1> <games> <need> <age> <need> <days> <need>|<why not>; ivl <state> <expires> <link>|<guest> (state 0 waiting,
         1 joined, 2 reward paid, 3 expired, 4 no reward: same home); ivt <kind 1 joined / 2 paid> <coins>|<guest> once each"""
-        why, g, age, days = self.invite_progress(acc)
-        out = ["ivp %d %d %d %d %d %d %d|%s" % (int(why is None), g, INV_MIN_GAMES, age, INV_AGE_DAYS, days, INV_ACTIVE_DAYS, why or "")]
+        why, g, age = self.invite_progress(acc)
+        out = ["ivp %d %d %d %d %d 1 1|%s" % (int(why is None), g, INV_MIN_GAMES, age, INV_AGE_DAYS, why or "")]      # (1 1: the games' bar of days, always done)
         t = self.now()
         rows = self.db.execute("SELECT c.code, c.inviter_name, c.expires, c.account, c.rewarded, c.told, p.name FROM club_invites c"
                                " LEFT JOIN players p ON p.id = c.account WHERE c.inviter = ? ORDER BY c.created DESC LIMIT 12", (acc,)).fetchall()

@@ -48,7 +48,7 @@ class ClubTest(unittest.TestCase):
         self.ld.db.commit()
 
     def member(self, acc):
-        """a member who may invite: 10 games, the first 8 days ago, 5 days of the last 7, an elo"""
+        """a member who may invite: 10 games, the first 8 days ago, an elo"""
         self.games(acc, 6, self.clock() - 8 * S.DAY)
         for d in range(5):
             self.games(acc, 1, self.clock() - d * S.DAY - 3600)
@@ -63,30 +63,21 @@ class ClubTest(unittest.TestCase):
         self.ld.db.execute("UPDATE players SET rank = 5 WHERE id = ?", (self.a,))
         self.assertIn("faltan", self.shop.invite_progress(self.a)[0])          # (all played today: not a week yet)
         self.games(self.a, 1, self.clock() - 8 * S.DAY)
-        self.assertIn("dias distintos", self.shop.invite_progress(self.a)[0])  # (one day of the last 7)
-        for d in range(1, 5):
-            self.games(self.a, 1, self.clock() - d * S.DAY)
         self.assertIsNone(self.shop.invite_progress(self.a)[0])
 
-    def test_once_able_always_able(self):
-        """(2026-12-27) the week of 5 days is asked once: weeks without playing do not take the invitations away"""
-        self.member(self.a)
-        self.clock.t += 60 * S.DAY
-        why, _, _, days = self.shop.invite_progress(self.a)                      # (no link made yet: its games say it)
-        self.assertIsNone(why)
-        self.assertEqual(days, S.INV_ACTIVE_DAYS)
+    def test_no_need_to_keep_playing(self):
+        """(2026-12-27, owner) 10 games in one day and a week later: may invite, and still may after weeks without playing"""
+        self.games(self.a, 10)
+        self.ld.db.execute("UPDATE players SET rank = 5 WHERE id = ?", (self.a,))
+        self.clock.t += 6 * S.DAY
+        self.assertIn("faltan 1", self.shop.invite_progress(self.a)[0])
+        for wait in (1, 60):
+            self.clock.t += wait * S.DAY
+            self.assertIsNone(self.shop.invite_progress(self.a)[0])
+        self.assertRegex(self.shop.invite_lines(self.a)[0], r"^ivp 1 10 10 67 7 1 1\|$")     # (the game reads 7 numbers)
         self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])
-        self.ld.db.execute("DELETE FROM games")
-        self.games(self.a, 10, T0)
-        self.assertIsNone(self.shop.invite_progress(self.a)[0])                  # (a link made before is enough)
         self.ld.db.execute("UPDATE players SET banned = 1 WHERE id = ?", (self.a,))
         self.assertIn("cuenta ranked", self.shop.invite_progress(self.a)[0])     # (a banned one never)
-
-    def test_spread_days_are_not_a_week(self):
-        for d in range(0, 50, 5):
-            self.games(self.a, 1, self.clock() - d * S.DAY)
-        self.ld.db.execute("UPDATE players SET rank = 5 WHERE id = ?", (self.a,))
-        self.assertIn("dias distintos", self.shop.invite_progress(self.a)[0])
 
     def test_paid_and_expired_links_do_not_count(self):
         self.member(self.a)
