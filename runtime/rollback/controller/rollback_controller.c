@@ -322,6 +322,30 @@ static void rbg_wait_until(double t) {                  /* a high-resolution tim
         else YieldProcessor();
     }
 }
+#ifdef __linux__
+/* After a long stall, the peer can send its backlog one pad at a time.
+ * The wait loop has already released the snapshot hold. Collect at most
+ * four ticks of input, stopping as soon as this frame is confirmed. */
+static int rbg_collect_late_pads(long long frame, int mismatch) {
+    long long first = rbn_confirmed();
+    if (first >= frame || g_rbg_refused_tick || g_rb_audio_off ||
+        rbn_spectating() || rbn_loop() || rbn_peer_gone()) return mismatch;
+    long long missing = frame - first;
+    double start = now_ms();
+    double deadline = start + (missing < 4 ? missing : 4) * (1000.0 / 60.0);
+    /* Input history retains the earliest mismatch across all drains. */
+    rbn_put_mismatch(mismatch);
+    while (rbn_confirmed() < frame && !rbn_peer_gone() && now_ms() < deadline) {
+        Sleep(1);
+        rbn_drain(frame);
+    }
+    int earliest = rbn_take_mismatch();
+    if (rbn_confirmed() > first)
+        LOG("r1: RB NET: after stall at %lld, collected input through %lld (was %lld) in %.1f ms\n",
+            frame, rbn_confirmed(), first, now_ms() - start);
+    return earliest > 0 && earliest < mismatch ? earliest : mismatch;
+}
+#endif
 static int rbg_rollback(Ctx *c, long long i, int m) {
     long long target = m - 1, best = -1;
     best = rg_best_state(target);                          /* the newest QUIET state at or before target (snapshot_ring.c) */
@@ -717,6 +741,10 @@ static void rbg_step_body(Ctx *c) {
                 break;
             } }
         int m = rbn_take_mismatch();
+#ifdef __linux__
+        if (stalled && !g_rbg_noring && m > 0 && m <= i && now_ms() - ts >= 100.0)
+            m = rbg_collect_late_pads(i, m);
+#endif
         if (m > 0 && m <= i) { if (g_rbg_noring) { g_rbg_miss++; if (g_rbg_miss <= 10) LOG("r1: RB NET: wrong guess at frame %d WITHOUT the ring: cannot be rolled back (desync)\n", m); }
                                else { if (stalled) { g_rbg_stall_ms += now_ms() - ts; } rbn_lag_wait(0); if (rbg_rollback(c, i, m)) return; } }
         rbg_fallback_watch();                       /* failures piling up: no rollback for the rest of the match, once no guess is outstanding */

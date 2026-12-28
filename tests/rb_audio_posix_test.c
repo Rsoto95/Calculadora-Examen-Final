@@ -13,12 +13,42 @@ int g_rg_nomem;
 long long g_rg_cap_fail, g_rg_caps, g_rg_refused;
 static long long confirmed;
 static int attempts, lockstep;
-double now_ms(void) { return 0; }
+volatile LONG g_rb_audio_off;
+static int elapsed, pending, deliver;
+double now_ms(void) { return elapsed; }
+void Sleep(DWORD ms) { elapsed += ms; }
+int rbn_peer_gone(void) { return 0; }
+int rbn_spectating(void) { return 0; }
+int rbn_loop(void) { return 0; }
+void rbn_put_mismatch(int m) { if (!pending || m < pending) pending = m; }
+int rbn_take_mismatch(void) { int m = pending; pending = 0; return m; }
+void rbn_drain(long long frame) {
+    if (deliver && elapsed % 16 == 0) {
+        confirmed++;
+        rbn_put_mismatch((int)confirmed);
+    }
+}
 void rbn_set_lockstep(int on) { lockstep = on; }
 long long rbn_confirmed(void) { return confirmed; }
 void r1_ring_let_go(void) {}
 void ls_fight_over(void) {}
 int r1_ring_rebase(long long frame, Ctx *ctx) { return ++attempts == 3; }
+
+static void check_late_inputs(void) {
+    g_log = stdout;
+    confirmed = 4632;
+    deliver = 1;
+    assert(rbg_collect_late_pads(4636, 4632) == 4632);
+    assert(confirmed == 4636 && elapsed == 64 && !pending);
+    elapsed = 0;
+    assert(rbg_collect_late_pads(4636, 4635) == 4635 && !elapsed);
+    confirmed = 4632;
+    assert(rbg_collect_late_pads(4636, 4635) == 4633 && !pending);
+    elapsed = deliver = 0;
+    confirmed = 4630;
+    assert(rbg_collect_late_pads(4636, 4631) == 4631);
+    assert(elapsed == 67 && !pending);
+}
 
 static void check_fallback(void) {
     g_log = stdout;
@@ -43,7 +73,7 @@ static void check_fallback(void) {
 static VoiceLinks voices[5];
 uint8_t *g_win1 = (uint8_t *)voices;
 uint64_t g_wn1 = sizeof voices;
-static uint64_t head;
+static uint64_t head, groups[MIX_GROUPS], retired;
 static int wakes;
 static long long ticks;
 
@@ -54,7 +84,12 @@ BOOL ReadProcessMemory(HANDLE proc, LPCVOID src, LPVOID dst, SIZE_T n, SIZE_T *g
     return TRUE;
 }
 BOOL QueryPerformanceCounter(LARGE_INTEGER *t) { t->QuadPart = ticks; return TRUE; }
-uint64_t ga(uint64_t addr) { assert(addr == 0x7106dd47d8ULL); return (uintptr_t)&head; }
+uint64_t ga(uint64_t addr) {
+    if (addr == 0x7106dd4428ULL) return (uintptr_t)&retired;
+    if (addr == 0x7106dd4448ULL) return (uintptr_t)groups;
+    assert(addr == 0x7106dd47d8ULL);
+    return (uintptr_t)&head;
+}
 void os_signal_event(uint64_t key) { assert(key == g_event); wakes++; }
 MMRESULT waveOutUnprepareHeader(HWAVEOUT w, WAVEHDR *h, UINT size) { abort(); }
 
@@ -86,6 +121,38 @@ static void check_voices(void) {
     assert(!repair_voice_cycle(head));
 }
 
+static void check_groups(void) {
+    /* Group header at +40, links at +24/+32, owner at +48. */
+    uint64_t objects[4][7] = {0};
+    g_win1 = (uint8_t *)objects;
+    g_wn1 = sizeof objects;
+    retired = (uintptr_t)objects[0];
+    groups[17] = (uintptr_t)objects[1];
+    uint64_t a = (uintptr_t)objects[2], b = (uintptr_t)objects[3];
+    objects[0][5] = a;
+    objects[2][3] = objects[2][4] = a;
+    objects[2][6] = retired;
+    objects[1][5] = b;
+    objects[3][3] = objects[3][4] = b;
+    objects[3][6] = groups[17];
+    nnaudio_group_locked(0);
+    assert(!objects[2][3] && !objects[2][4] && objects[3][3] == b);
+    nnaudio_group_locked(17);
+    assert(!objects[3][3] && !objects[3][4]);
+    objects[2][3] = b;
+    objects[2][4] = b;
+    objects[3][3] = a;
+    objects[3][4] = a;
+    assert(!repair_group_cycle(retired)); /* mixed ownership */
+    objects[3][6] = retired;
+    nnaudio_group_locked(0);
+    assert(objects[3][3] == a); /* already checked this pass */
+    assert(repair_group_cycle(retired));
+    assert(!objects[2][4] && !objects[3][3] && objects[2][3] == b && objects[3][4] == a);
+    g_win1 = (uint8_t *)voices;
+    g_wn1 = sizeof voices;
+    retired = groups[17] = 0;
+}
 int main(void) {
     setenv("SSBU_AUTO_SOUND_OFF", "1", 1);
     assert(!gfx_fight_sound_auto_off() && !gfx_fight_sound_was_auto_off());
@@ -112,16 +179,18 @@ int main(void) {
     audio_GetReleasedAudioOutBuffer(&c);
     assert(!c.x[0] && wakes == prev + 1); /* no extra grant on a normal tick */
     check_voices();
+    check_groups();
     nnaudio_replay(1);
     nnaudio_gate(0);
     audio_GetReleasedAudioOutBuffer(&c);
-    assert(c.x[0] == 3 && !g_replaying && !g_check_voices);
+    assert(c.x[0] == 3 && !g_replaying && !g_check_voices && !g_group_checks);
     nnaudio_gate(1);
     audio_GetReleasedAudioOutBuffer(&c);
     assert(!c.x[0]);
     nnaudio_grant(2);
     audio_GetReleasedAudioOutBuffer(&c);
     assert(c.x[0] == 4);
+    check_late_inputs();
     check_fallback();
     puts("Linux rollback audio passed");
 }

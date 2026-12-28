@@ -769,6 +769,14 @@ static void mtx_lock(Ctx *c) {
     if (g_mstat) { mtx_lock_stat(c); return; }
     mtx_enter(obj(A0));
 }
+#ifdef __linux__
+static uint64_t mixer_group_lock_return;
+void nnaudio_group_locked(uint64_t group);
+static void recursive_mtx_lock(Ctx *c) {
+    mtx_lock(c);
+    if (c->x[30] == mixer_group_lock_return) nnaudio_group_locked(c->x[26]);
+}
+#endif
 static void mtx_unlock(Ctx *c) { Obj *o = obj(A0); LeaveCriticalSection(&o->cs); mtx_released(o); }
 static void mtx_trylock(Ctx *c) { Obj *o = obj(A0); int ok = TryEnterCriticalSection(&o->cs) ? 1 : 0; if (ok) mtx_got(o); RET(ok); }
 /* hitch.c (SSBU_HITCH): host thread id that owns the guest mutex `key` now, 0 = nobody. Diagnostics only. */
@@ -1463,7 +1471,11 @@ static const ImportDef thread_imports[] = {
     {"pthread_mutex_init", ret0}, {"pthread_mutex_destroy", ret0}, {"pthread_mutex_lock", pmtx_lock}, {"pthread_mutex_unlock", pmtx_unlock},
     {"pthread_mutex_trylock", pmtx_trylock},
     {"_ZNSt3__15mutex4lockEv", mtx_lock}, {"_ZNSt3__15mutex6unlockEv", mtx_unlock}, {"_ZNSt3__15mutex8try_lockEv", mtx_trylock},
+#ifdef __linux__
+    {"_ZNSt3__115recursive_mutex4lockEv", recursive_mtx_lock}, {"_ZNSt3__115recursive_mutex6unlockEv", mtx_unlock},
+#else
     {"_ZNSt3__115recursive_mutex4lockEv", mtx_lock}, {"_ZNSt3__115recursive_mutex6unlockEv", mtx_unlock},
+#endif
     {"_ZNSt3__115recursive_mutex8try_lockEv", mtx_trylock},
     {OS("15InitializeEventEPNS0_9EventTypeEbNS0_14EventClearModeE"), ev_init}, {OS("13FinalizeEventEPNS0_9EventTypeE"), nothing},
     {OS("11SignalEventEPNS0_9EventTypeE"), ev_signal}, {OS("10ClearEventEPNS0_9EventTypeE"), ev_clear}, {OS("9WaitEventEPNS0_9EventTypeE"), ev_wait},
@@ -1525,6 +1537,9 @@ static const ImportDef thread_imports[] = {
 };
 
 void register_thread_imports(void) {
+#ifdef __linux__
+    mixer_group_lock_return = GA(0x7103964044ULL);
+#endif
     register_imports(thread_imports, (int)(sizeof thread_imports / sizeof thread_imports[0]));
 }
 int guest_thread_count(void) { return (int)g_thread_count; }
