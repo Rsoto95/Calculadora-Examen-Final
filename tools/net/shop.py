@@ -66,9 +66,7 @@ CHALLENGE_MAX_S = 2 * 3600.0      # a held moneymatch not finished by then: both
 # (2026-12-10, owner: "el fight club" grows by invitation; "incentivar a la gente que invite gente") a member's invitation link
 INV_MIN_GAMES = 10                # who can invite: this many counted ranked games,
 INV_AGE_DAYS = 7                  # the first of them this many days ago,
-                                  # and an elo (owner 2026-12-27: no more "5 different days in a week"),
-INV_OPEN_MAX = 20                 # links not used yet at most (owner 2026-12-18: 20; the game's panel lists the newest 12),
-INV_DAILY = 20                    # new links a day at most (owner 2026-12-18: 20, all of them in one day)
+                                  # and an elo (owner 2026-12-27: no more "5 different days in a week"). No limit of links (owner 2026-12-27)
 INV_TTL_DAYS = 7                  # a link opens for this many days
 INV_GUEST_GAMES = 10              # the guest's counted ranked games that pay the reward
 INV_REWARD = 500                  # coins for the member who invited
@@ -901,14 +899,6 @@ class Shop:
         if why:
             return None, why
         t = self.now()
-        n_open = self.db.execute("SELECT COUNT(*) FROM club_invites WHERE inviter = ? AND account IS NULL AND expires > ?", (acc, t)).fetchone()[0]
-        if n_open >= INV_OPEN_MAX:
-            return None, "Ya tienes %d enlaces sin usar: espera a que tus amigos entren." % INV_OPEN_MAX
-        # (2026-12-27, owner) an invitation already paid or expired does not count against the member
-        n_day = self.db.execute("SELECT COUNT(*) FROM club_invites WHERE inviter = ? AND created > ? AND expires > ?"
-                                " AND (rewarded IS NULL OR rewarded < 0)", (acc, t - DAY, t)).fetchone()[0]
-        if n_day >= INV_DAILY:
-            return None, "Hoy ya creaste %d enlaces: manana puedes crear mas." % INV_DAILY
         name = self.db.execute("SELECT name FROM players WHERE id = ?", (acc,)).fetchone()[0]
         exp = int(t + INV_TTL_DAYS * DAY)
         code = club_code(secret, name, exp)
@@ -953,10 +943,11 @@ class Shop:
         out = ["ivp %d %d %d %d %d 1 1|%s" % (int(why is None), g, INV_MIN_GAMES, age, INV_AGE_DAYS, why or "")]      # (1 1: the games' bar of days, always done)
         t = self.now()
         rows = self.db.execute("SELECT c.code, c.inviter_name, c.expires, c.account, c.rewarded, c.told, p.name FROM club_invites c"
-                               " LEFT JOIN players p ON p.id = c.account WHERE c.inviter = ? ORDER BY c.created DESC LIMIT 12", (acc,)).fetchall()
-        for code, iname, exp, guest, paid, told, gname in rows:
+                               " LEFT JOIN players p ON p.id = c.account WHERE c.inviter = ? ORDER BY c.created DESC", (acc,)).fetchall()
+        for k, (code, iname, exp, guest, paid, told, gname) in enumerate(rows):
             st = (2 if paid and paid > 0 else 4) if paid else (1 if guest else (3 if exp <= t else 0))
-            out.append("ivl %d %d %s|%s" % (st, int(exp), club_link(code, iname), clean_text(gname or "", 32)))
+            if k < 12:                               # (the game's panel holds the newest 12; the news below are of all of them)
+                out.append("ivl %d %d %s|%s" % (st, int(exp), club_link(code, iname), clean_text(gname or "", 32)))
             if guest and told < 1:
                 out.append("ivt 1 0|%s" % clean_text(gname or "", 32))
                 self.db.execute("UPDATE club_invites SET told = 1 WHERE code = ?", (code,))

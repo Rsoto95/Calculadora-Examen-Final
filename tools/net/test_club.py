@@ -6,7 +6,6 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -79,20 +78,22 @@ class ClubTest(unittest.TestCase):
         self.ld.db.execute("UPDATE players SET banned = 1 WHERE id = ?", (self.a,))
         self.assertIn("cuenta ranked", self.shop.invite_progress(self.a)[0])     # (a banned one never)
 
-    def test_paid_and_expired_links_do_not_count(self):
+    def test_no_limit_of_links(self):
+        """(2026-12-27, owner: "no deberia de tener limite al invitar") the panel gets the newest 12, the news come from all"""
         self.member(self.a)
-        with mock.patch.object(S, "INV_DAILY", 2), mock.patch.object(S, "INV_OPEN_MAX", 2):
-            code, _ = self.shop.invite_issue(self.a, SECRET)
-            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])
-            self.assertIsNotNone(self.shop.invite_issue(self.a, SECRET)[1])      # (two waiting: full)
-            g = self.account(b"G" * 16, "Gus", 7, invite=code)
-            self.assertIn("Hoy ya creaste", self.shop.invite_issue(self.a, SECRET)[1])
-            self.games(g, 10)
-            self.shop.invite_rewards()
-            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])         # (paid: its place is free the same day)
-            self.assertIn("sin usar", self.shop.invite_issue(self.a, SECRET)[1])
-            self.clock.t += (S.INV_TTL_DAYS + 1) * S.DAY
-            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])         # (expired: they do not count)
+        codes = []
+        for _ in range(50):
+            self.clock.t += 1
+            code, why = self.shop.invite_issue(self.a, SECRET)
+            self.assertIsNone(why)
+            codes.append(code)
+        self.assertEqual(len(set(codes)), 50)
+        self.account(b"G" * 16, "Gus", 7, invite=codes[0])                       # (the oldest link, not among the 12)
+        lines = self.shop.invite_lines(self.a)
+        ivl = [l for l in lines if l.startswith("ivl ")]
+        self.assertEqual(len(ivl), 12)
+        self.assertIn(codes[-1], ivl[0])
+        self.assertIn("ivt 1 0|Gus", lines)
 
     def test_streamers(self):
         self.assertEqual(self.shop.streamer_lines(self.a), [])                  # (no shop folder: nobody)
@@ -103,25 +104,13 @@ class ClubTest(unittest.TestCase):
             f.write("# who may stream\n  ANA \nOtro\n")
         self.assertEqual(sh.streamer_lines(self.a), ["cap 1"])                   # (case and spaces do not matter)
 
-    def test_link_limits_and_code(self):
-        with mock.patch.object(S, "INV_DAILY", 3), mock.patch.object(S, "INV_OPEN_MAX", 5):      # (the rule, with small numbers)
-            self.link_limits_and_code()
-
-    def link_limits_and_code(self):
+    def test_link_code(self):
         self.assertIsNotNone(self.shop.invite_issue(self.a, SECRET)[1])          # (not a member yet)
         self.member(self.a)
         self.assertIn("no estan activas", self.shop.invite_issue(self.a, None)[1])
         code, why = self.shop.invite_issue(self.a, SECRET)
         self.assertIsNone(why)
         self.assertLessEqual(len(code), 40)                                      # (the game's ladder_invite)
-        for _ in range(S.INV_DAILY - 1):
-            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])
-        self.assertIn("Hoy ya creaste", self.shop.invite_issue(self.a, SECRET)[1])      # (INV_DAILY a day)
-        for _ in range(S.INV_OPEN_MAX - S.INV_DAILY):
-            self.clock.t += S.DAY + 1
-            self.games(self.a, 1)                                                # (still playing every day)
-            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])
-        self.assertIn("sin usar", self.shop.invite_issue(self.a, SECRET)[1])     # (INV_OPEN_MAX open at most)
         # alta.py checks the code with the same secret and the inviter's name
         exp = AL.club_check(SECRET, code, "Ana")
         self.assertEqual(exp, int(T0 + S.INV_TTL_DAYS * S.DAY))
@@ -131,7 +120,7 @@ class ClubTest(unittest.TestCase):
         self.assertIsNone(AL.club_check(SECRET, code[:9] + ("A" if code[9] != "A" else "B") + code[10:], "Ana"))
         lines = self.shop.invite_lines(self.a)
         self.assertTrue(lines[0].startswith("ivp 1 "))
-        self.assertEqual(sum(1 for l in lines if l.startswith("ivl 0 ")), S.INV_OPEN_MAX)
+        self.assertEqual(sum(1 for l in lines if l.startswith("ivl 0 ")), 1)
         self.assertIn("unirse/" + code + "?de=Ana", "\n".join(lines))
 
     def test_guest_joins_and_both_get_coins(self):
