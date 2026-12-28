@@ -399,6 +399,13 @@ static void rg_gstk_load(const RgSlot *s) {
 static void rg_meta_capture(RgSlot *s, Ctx *c) {       /* threads still held: their places, the fibers, the command buffers */
     s->ctx = *c;
     nnsdk_tls_save(s->tls);
+    {   size_t need = os_tls_save(s->otls, s->otls_cap);
+        if (need > s->otls_cap) {
+            uint64_t *p = realloc(s->otls, need * 2);
+            if (p) { s->otls = p; s->otls_cap = need * 2; need = os_tls_save(p, s->otls_cap); }
+        }
+        s->otls_used = need <= s->otls_cap ? need : 0;    /* (0: no memory for it, a load leaves the values as they are) */
+    }
     s->nth = g_guest_threads.count; s->ninfo = g_guest_threads.info_count;
     memcpy(s->th, g_guest_threads.table, (size_t)g_guest_threads.count * sizeof *g_guest_threads.table);
     for (int i = 0; i < s->nth; i++) { s->th[i].held = 0; s->th[i].cok = 0; }
@@ -423,6 +430,7 @@ static void rg_free_all(void) {                         /* (hs13) a ring that co
         if (s->ent) VirtualFree(s->ent, 0, MEM_RELEASE);
         if (s->fpool) VirtualFree(s->fpool, 0, MEM_RELEASE);
         if (s->gstk) VirtualFree(s->gstk, 0, MEM_RELEASE);
+        free(s->otls);
         if (s->opg) VirtualFree(s->opg, 0, MEM_RELEASE);
         if (s->cbd) VirtualFree(s->cbd, 0, MEM_RELEASE);
         free(s->fib); free(s->cbs);
@@ -1011,7 +1019,10 @@ int r1_ring_load(long long frame, Ctx *c) {
     g_guest_fibers.count = g->nfib; memcpy(g_guest_fibers.table, g->fib, (size_t)g->nfib * sizeof *g_guest_fibers.table);
     if (g->fpool_used) memcpy(g_guest_fibers.pool, g->fpool, g->fpool_used);
     g_guest_fibers.pool_used = g->fpool_used;
-    { static int on = -1; if (on < 0) { const char *e = getenv("SSBU_R1_TLS"); on = !(e && e[0] == '0'); } if (on) nnsdk_tls_load(g->tls); }      /* (SSBU_R1_TLS=0: not restored, to compare) */
+    { static int on = -1; if (on < 0) { const char *e = getenv("SSBU_R1_TLS"); on = !(e && e[0] == '0'); } if (on) nnsdk_tls_load(g->tls);
+      if (g->otls_used) {                               /* (2026-12-28) and each thread's own: its malloc cache is found through them */
+          static long long loads, values; char t[700]; int d = os_tls_load(g->otls, g->otls_used, on, t, sizeof t);
+          if (d) { loads++; values += d; if (loads <= 20 || loads % 200 == 0) LOG("r1: THREAD VALUES: load of frame %lld: %d thread-local values were not that state's: %s:%s (%lld loads, %lld values so far)\n", frame, d, on ? "put back" : "LEFT (SSBU_R1_TLS=0)", t, loads, values); } } }      /* (SSBU_R1_TLS=0: not restored, to compare) */
     restore_thread_regs(); double t2a = now_ms();
     long long lr_kept0 = g_rgc_kept, lr_dropped0 = g_rgc_dropped, lr_dead0 = g_rgc_dead;
     fibers_restore_all(); double t2b = now_ms();

@@ -95,6 +95,7 @@ int os_r1_obj_set(uint64_t key, int signaled, int count);      /* os_threads.c: 
 /* controller/fault_recovery.c: the safety net (absorb a fault in a leaf helper, reload the last healthy state at the end of the pass) */
 int rb_fault_pending(void); int rb_fault_walk_depth(void); int rb_fault_recover(long long i, Ctx *c, long long *best_out); void rb_fault_pass_clean(long long i); void rb_fault_give_up(void); void rb_fault_contain(void); void rb_fault_contain_off(void); void rb_fault_match_start(void); void rb_fault_report(void); void rb_fault_test_tick(void);
 void nnsdk_tls_save(uint64_t *out); void nnsdk_tls_load(const uint64_t *in);      /* nnsdk.c */
+size_t os_tls_save(uint64_t *out, size_t cap); int os_tls_load(const uint64_t *in, size_t bytes, int apply, char *text, size_t cap);      /* os_threads.c: every thread's own values */
 void call_trace_poll(void);                 /* debug/call_trace.c: retries the SSBU_TRACE_BADLR hook until its module is loaded (called each pass) */
 void call_trace_init(void);                 /* debug/call_trace.c (SSBU_TRACE_CALL=<function>,<call site>): log the calls of one guest function from one call site */
 void sm_capture(long long frame);            /* debug/state_measure.c (SSBU_STATE_MEASURE=1): fingerprints of threads and objects at a capture */
@@ -227,6 +228,7 @@ typedef struct {
     int ncbs; uint8_t *cbs; uint8_t *cbd; size_t cbd_used, cbd_com;
     size_t pages, xpages;
     uint64_t tls[64];                                   /* nn::os thread-local storage slots (nnsdk.c: one host table), as at the capture */
+    uint64_t *otls; size_t otls_used, otls_cap;         /* (2026-12-28) every thread's own values (os_threads.c os_tls_save) */
     int quiet, qset;                                    /* every worker at a usual pause when it was taken (snapshot_ring.c rg_best_state) */
     uint8_t *gstk; size_t gstk_used, gstk_com;
     unsigned long long nex_cyc;                         /* (2026-11-23) the NEX threads' CPU cycles at the capture, 0 = none (runahead.c ra_nex_cycles) */

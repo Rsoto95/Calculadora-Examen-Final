@@ -207,7 +207,39 @@ static int host_priority(int prio) {
 
 /* ---------------------------------------------------------------- threads */
 static __declspec(thread) uint64_t t_thread;          /* guest ThreadType* of the running thread */
-static __declspec(thread) uint64_t t_tls[64];
+/* (2026-12-28) The thread-local values of every guest thread (nn::os slots and pthread keys), in blocks the snapshot ring can
+ * reach. They are guest state kept by the host: the game's malloc keeps each thread's cache in memory it finds through one of
+ * them. While they were __declspec(thread) variables a rollback put back the memory and not the pointer: a thread that made its
+ * cache in the frames rolled back (nu::GraphicsDevice::Update in Cloud against Cloud) then used one that was all zeros or
+ * somebody else's memory, and the game closed. Blocks are never freed (a reader needs no lock), only used again. */
+#define PKEY_MAX 1024
+typedef struct { uint64_t value[PKEY_MAX]; LONG gen[PKEY_MAX]; } PkeyValues;
+typedef struct { volatile LONG used, serial; DWORD tid; int pkey_hi; uint64_t v[64]; PkeyValues *pk; } TlsBlock;      /* pkey_hi: the highest key ever set in it */
+#define TLS_BLOCKS 1024
+static TlsBlock *volatile g_tls_blk[TLS_BLOCKS];
+static volatile LONG g_tls_serial;
+static __declspec(thread) TlsBlock *t_tlsb;
+static TlsBlock *tls_block(void) {                    /* the running thread's block, made at its first use */
+    TlsBlock *b = t_tlsb;
+    if (b) return b;
+    for (int i = 0; i < TLS_BLOCKS; i++) {
+        b = g_tls_blk[i];
+        if (!b) {
+            TlsBlock *n = calloc(1, sizeof *n); if (!n) break;
+            n->used = 1; n->tid = GetCurrentThreadId(); n->serial = InterlockedIncrement(&g_tls_serial);
+            if (!InterlockedCompareExchangePointer((void *volatile *)&g_tls_blk[i], n, NULL)) return t_tlsb = n;
+            free(n); b = g_tls_blk[i];
+        }
+        if (InterlockedCompareExchange(&b->used, 1, 0) == 0) {
+            memset(b->v, 0, sizeof b->v); if (b->pk) memset(b->pk, 0, sizeof *b->pk);
+            b->pkey_hi = 0; b->tid = GetCurrentThreadId(); InterlockedExchange(&b->serial, InterlockedIncrement(&g_tls_serial));
+            return t_tlsb = b;
+        }
+    }
+    printf("nn::os: no room for a thread's local values (more than %d threads)\n", TLS_BLOCKS); fflush(stdout);
+    abort();
+}
+static void tls_block_end(void) { TlsBlock *b = t_tlsb; if (b) { t_tlsb = NULL; InterlockedExchange(&b->used, 0); } }      /* the thread is over, its destructors ran */
 static uint64_t g_tls_dtor[64];                       /* guest destructor of each slot, 0 = none */
 static volatile LONG g_tls_used[64];
 static void tls_run_destructors(Ctx *c);
@@ -626,14 +658,56 @@ static void os_AllocateTlsSlot(Ctx *c) {
 }
 static void os_FreeTlsSlot(Ctx *c) { uint32_t i = (uint32_t)A0 & 63; g_tls_dtor[i] = 0; InterlockedExchange(&g_tls_used[i], 0); }
 static void tls_run_destructors(Ctx *c) {
+    TlsBlock *b = t_tlsb;
+    if (!b) return;
     for (int i = 0; i < 64; i++) {
-        uint64_t v = t_tls[i], fn = g_tls_dtor[i];
-        t_tls[i] = 0;
+        uint64_t v = b->v[i], fn = g_tls_dtor[i];
+        b->v[i] = 0;
         if (v && fn && g_tls_used[i]) { c->x[0] = v; call_guest(c, fn); }
     }
+    tls_block_end();
 }
-static void os_GetTlsValue(Ctx *c) { RET(t_tls[A0 & 63]); }
-static void os_SetTlsValue(Ctx *c) { t_tls[A0 & 63] = A1; }
+static void os_GetTlsValue(Ctx *c) { RET(tls_block()->v[A0 & 63]); }
+static void os_SetTlsValue(Ctx *c) { tls_block()->v[A0 & 63] = A1; }
+/* The snapshot ring's side (rollback/model/snapshot_ring.c), with the guest threads held. One record per block in use: serial,
+ * highest key, the 64 slots, then value and generation of keys 1..highest. os_tls_save returns the bytes needed; it writes
+ * only when they fit in `cap`. os_tls_load counts the values that differ; it changes them only with `apply`. */
+size_t os_tls_save(uint64_t *out, size_t cap) {
+    size_t n = 0;
+    for (int i = 0; i < TLS_BLOCKS && g_tls_blk[i]; i++) {
+        TlsBlock *b = g_tls_blk[i];
+        if (!b->used) continue;
+        int hi = b->pk ? b->pkey_hi : 0; size_t w = 2 + 64 + 2 * (size_t)hi;
+        if ((n + w) * 8 <= cap) {
+            uint64_t *o = out + n; o[0] = (uint64_t)(uint32_t)b->serial; o[1] = (uint64_t)hi; memcpy(o + 2, b->v, sizeof b->v);
+            for (int k = 1; k <= hi; k++) { o[66 + 2 * (k - 1)] = b->pk->value[k]; o[67 + 2 * (k - 1)] = (uint64_t)(uint32_t)b->pk->gen[k]; }
+        }
+        n += w;
+    }
+    return n * 8;
+}
+int os_tls_load(const uint64_t *in, size_t bytes, int apply, char *text, size_t cap) {
+    int diff = 0; if (cap) text[0] = 0;
+    for (int i = 0; i < TLS_BLOCKS && g_tls_blk[i]; i++) {
+        TlsBlock *b = g_tls_blk[i];
+        if (!b->used) continue;
+        const uint64_t *r = NULL;                     /* none: the thread began after that state, its values are of a time that is gone */
+        for (size_t n = 0; n < bytes / 8; n += 66 + 2 * (size_t)in[n + 1]) if (in[n] == (uint64_t)(uint32_t)b->serial) { r = in + n; break; }
+        int hi = r ? (int)r[1] : 0;
+        for (int k = 0; k < 64 + (b->pk ? b->pkey_hi : 0); k++) {
+            uint64_t *at = k < 64 ? &b->v[k] : &b->pk->value[k - 63], want = 0; LONG gen = 0;
+            if (k < 64) want = r ? r[2 + k] : 0;
+            else if (k - 63 <= hi) { want = r[66 + 2 * (k - 64)]; gen = (LONG)(uint32_t)r[67 + 2 * (k - 64)]; }
+            if (*at != want) {
+                size_t l = strlen(text); const char *nm = guest_thread_name_of(b->tid);
+                if (cap > l + 1 && diff < 6) snprintf(text + l, cap - l, " [%s %s %d: %llx -> %llx]", nm ? nm : "main or unnamed", k < 64 ? "slot" : "key", k < 64 ? k : k - 63, (unsigned long long)*at, (unsigned long long)want);
+                diff++;
+            }
+            if (apply) { *at = want; if (k >= 64) b->pk->gen[k - 63] = gen; }
+        }
+    }
+    return diff;
+}
 
 /* ---------------------------------------------------------------- mutexes */
 static void mtx_init(Ctx *c) { (void)obj(A0); }
@@ -1211,12 +1285,9 @@ static void musl_errno_location(Ctx *c) { RET(&t_errno); }      /* __nnmusl_Errn
 /* thread-specific data: keys 1..PKEY_MAX-1 (0 is never handed out: Rust's StaticKey takes 0 for "not created yet").
  * Values live per host thread; a generation per key makes the values of a deleted key read as null once it is reused,
  * as musl's pthread_key_delete clears them in every thread. Destructors run at thread exit, up to 4 rounds. */
-#define PKEY_MAX 1024
 static uint64_t g_pkey_dtor[PKEY_MAX];
 static volatile LONG g_pkey_used[PKEY_MAX];
 static volatile LONG g_pkey_gen[PKEY_MAX];
-typedef struct { uint64_t value[PKEY_MAX]; LONG gen[PKEY_MAX]; } PkeyValues;
-static __declspec(thread) PkeyValues *t_pkey;
 static void pt_key_create(Ctx *c) {                   /* (pthread_key_t *key, void (*destructor)(void *)) */
     for (int i = 1; i < PKEY_MAX; i++)
         if (InterlockedCompareExchange(&g_pkey_used[i], 1, 0) == 0) {
@@ -1238,30 +1309,32 @@ static void pt_key_delete(Ctx *c) {
 }
 static void pt_getspecific(Ctx *c) {
     uint32_t k = (uint32_t)A0;
-    RET(k < PKEY_MAX && t_pkey && t_pkey->gen[k] == g_pkey_gen[k] ? t_pkey->value[k] : 0);
+    PkeyValues *p = tls_block()->pk;
+    RET(k < PKEY_MAX && p && p->gen[k] == g_pkey_gen[k] ? p->value[k] : 0);
 }
 static void pt_setspecific(Ctx *c) {
     uint32_t k = (uint32_t)A0;
     if (k == 0 || k >= PKEY_MAX || !g_pkey_used[k]) { RET(P_EINVAL); return; }
-    if (!t_pkey && !(t_pkey = calloc(1, sizeof *t_pkey))) { RET(P_ENOMEM); return; }
-    t_pkey->value[k] = A1;
-    t_pkey->gen[k] = g_pkey_gen[k];
+    TlsBlock *b = tls_block();
+    if (!b->pk && !(b->pk = calloc(1, sizeof *b->pk))) { RET(P_ENOMEM); return; }
+    b->pk->value[k] = A1;
+    b->pk->gen[k] = g_pkey_gen[k];
+    if ((int)k > b->pkey_hi) b->pkey_hi = (int)k;
     RET(0);
 }
 static void pkey_run_destructors(Ctx *c) {
-    if (!t_pkey) return;
+    PkeyValues *p = t_tlsb ? t_tlsb->pk : NULL;       /* (kept with the block for the next thread) */
+    if (!p) return;
     for (int round = 0; round < 4; round++) {
         int any = 0;
         for (int k = 1; k < PKEY_MAX; k++) {
-            uint64_t v = t_pkey->value[k], fn = g_pkey_dtor[k];
-            if (!v || t_pkey->gen[k] != g_pkey_gen[k]) continue;
-            t_pkey->value[k] = 0;
+            uint64_t v = p->value[k], fn = g_pkey_dtor[k];
+            if (!v || p->gen[k] != g_pkey_gen[k]) continue;
+            p->value[k] = 0;
             if (fn && g_pkey_used[k]) { c->x[0] = v; call_guest(c, fn); any = 1; }
         }
         if (!any) break;
     }
-    free(t_pkey);
-    t_pkey = NULL;
 }
 
 /* attributes: only the stack size is used, kept host-side by the attribute's address */
