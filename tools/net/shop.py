@@ -66,7 +66,7 @@ CHALLENGE_MAX_S = 2 * 3600.0      # a held moneymatch not finished by then: both
 # (2026-12-10, owner: "el fight club" grows by invitation; "incentivar a la gente que invite gente") a member's invitation link
 INV_MIN_GAMES = 10                # who can invite: this many counted ranked games,
 INV_AGE_DAYS = 7                  # the first of them this many days ago,
-INV_ACTIVE_DAYS = 5               # ranked games on this many different days of the last 7 ("1 semana jugando seguido"),
+INV_ACTIVE_DAYS = 5               # ranked games on this many different days within 7, once in its life (Shop.invite_week),
 INV_OPEN_MAX = 20                 # links not used yet at most (owner 2026-12-18: 20; the game's panel lists the newest 12),
 INV_DAILY = 20                    # new links a day at most (owner 2026-12-18: 20, all of them in one day)
 INV_TTL_DAYS = 7                  # a link opens for this many days
@@ -875,8 +875,21 @@ class Shop:
         return out
 
     # ---- (2026-12-10) the club's invitations: a member's one-use link brings a friend; both get coins once the friend plays
+    def invite_week(self, acc):
+        """(2026-12-27, owner: "si ya pudiste invitar una vez no tenes que seguir jugando") the account made an invitation
+        before, or once played on INV_ACTIVE_DAYS different days within 7: it is not asked again"""
+        if self.db.execute("SELECT 1 FROM club_invites WHERE inviter = ? LIMIT 1", (acc,)).fetchone():
+            return True
+        first, last = {}, {}                         # each day's first and last game
+        for (at,) in self.db.execute("SELECT at FROM games WHERE state IN ('ok', 'left') AND (p1 = ? OR p2 = ?)", (acc, acc)):
+            d = int((at - INV_DAY_SHIFT) // DAY)
+            first[d] = min(at, first.get(d, at))
+            last[d] = max(at, last.get(d, at))
+        ds = sorted(first)
+        return any(first[b] - last[a] < 7 * DAY for a, b in zip(ds, ds[INV_ACTIVE_DAYS - 1:]))
+
     def invite_progress(self, acc):
-        """(why not, or None; games, first game's age in days, active days of the last 7)"""
+        """(why not, or None; games, first game's age in days, active days of the last 7: all of them once it had its week)"""
         row = self.db.execute("SELECT banned, rank FROM players WHERE id = ?", (acc,)).fetchone()
         g = self.counted(acc)
         first = self.db.execute("SELECT MIN(at) FROM games WHERE state IN ('ok', 'left') AND (p1 = ? OR p2 = ?)", (acc, acc)).fetchone()[0]
@@ -884,6 +897,8 @@ class Shop:
         age = int((t - first) // DAY) if first else 0
         days = len({int((at - INV_DAY_SHIFT) // DAY) for (at,) in self.db.execute(
             "SELECT at FROM games WHERE state IN ('ok', 'left') AND (p1 = ? OR p2 = ?) AND at > ?", (acc, acc, t - 7 * DAY))})
+        if days < INV_ACTIVE_DAYS and self.invite_week(acc):
+            days = INV_ACTIVE_DAYS                   # (the game's panel shows it done)
         if row is None or row[0]:
             why = "Necesitas una cuenta ranked."
         elif g < INV_MIN_GAMES:
@@ -909,7 +924,9 @@ class Shop:
         n_open = self.db.execute("SELECT COUNT(*) FROM club_invites WHERE inviter = ? AND account IS NULL AND expires > ?", (acc, t)).fetchone()[0]
         if n_open >= INV_OPEN_MAX:
             return None, "Ya tienes %d enlaces sin usar: espera a que tus amigos entren." % INV_OPEN_MAX
-        n_day = self.db.execute("SELECT COUNT(*) FROM club_invites WHERE inviter = ? AND created > ?", (acc, t - DAY)).fetchone()[0]
+        # (2026-12-27, owner) an invitation already paid or expired does not count against the member
+        n_day = self.db.execute("SELECT COUNT(*) FROM club_invites WHERE inviter = ? AND created > ? AND expires > ?"
+                                " AND (rewarded IS NULL OR rewarded < 0)", (acc, t - DAY, t)).fetchone()[0]
         if n_day >= INV_DAILY:
             return None, "Hoy ya creaste %d enlaces: manana puedes crear mas." % INV_DAILY
         name = self.db.execute("SELECT name FROM players WHERE id = ?", (acc,)).fetchone()[0]

@@ -68,6 +68,41 @@ class ClubTest(unittest.TestCase):
             self.games(self.a, 1, self.clock() - d * S.DAY)
         self.assertIsNone(self.shop.invite_progress(self.a)[0])
 
+    def test_once_able_always_able(self):
+        """(2026-12-27) the week of 5 days is asked once: weeks without playing do not take the invitations away"""
+        self.member(self.a)
+        self.clock.t += 60 * S.DAY
+        why, _, _, days = self.shop.invite_progress(self.a)                      # (no link made yet: its games say it)
+        self.assertIsNone(why)
+        self.assertEqual(days, S.INV_ACTIVE_DAYS)
+        self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])
+        self.ld.db.execute("DELETE FROM games")
+        self.games(self.a, 10, T0)
+        self.assertIsNone(self.shop.invite_progress(self.a)[0])                  # (a link made before is enough)
+        self.ld.db.execute("UPDATE players SET banned = 1 WHERE id = ?", (self.a,))
+        self.assertIn("cuenta ranked", self.shop.invite_progress(self.a)[0])     # (a banned one never)
+
+    def test_spread_days_are_not_a_week(self):
+        for d in range(0, 50, 5):
+            self.games(self.a, 1, self.clock() - d * S.DAY)
+        self.ld.db.execute("UPDATE players SET rank = 5 WHERE id = ?", (self.a,))
+        self.assertIn("dias distintos", self.shop.invite_progress(self.a)[0])
+
+    def test_paid_and_expired_links_do_not_count(self):
+        self.member(self.a)
+        with mock.patch.object(S, "INV_DAILY", 2), mock.patch.object(S, "INV_OPEN_MAX", 2):
+            code, _ = self.shop.invite_issue(self.a, SECRET)
+            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])
+            self.assertIsNotNone(self.shop.invite_issue(self.a, SECRET)[1])      # (two waiting: full)
+            g = self.account(b"G" * 16, "Gus", 7, invite=code)
+            self.assertIn("Hoy ya creaste", self.shop.invite_issue(self.a, SECRET)[1])
+            self.games(g, 10)
+            self.shop.invite_rewards()
+            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])         # (paid: its place is free the same day)
+            self.assertIn("sin usar", self.shop.invite_issue(self.a, SECRET)[1])
+            self.clock.t += (S.INV_TTL_DAYS + 1) * S.DAY
+            self.assertIsNone(self.shop.invite_issue(self.a, SECRET)[1])         # (expired: they do not count)
+
     def test_streamers(self):
         self.assertEqual(self.shop.streamer_lines(self.a), [])                  # (no shop folder: nobody)
         d = tempfile.mkdtemp()
