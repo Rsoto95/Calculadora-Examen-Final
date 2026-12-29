@@ -450,12 +450,113 @@ static int g_replaying;
 #define CREDIT_STALE_MS 100                               /* no capture gave credit for this long (the ring went off, a long stall): the mixer runs freely */
 static long long g_gate_refused, g_gate_given, g_gate_stale;
 static LONGLONG g_grant_at;
+#ifdef __linux__
+/* The mixer owns this list. Check it on that thread after the command drain,
+ * before the first voice walk. The "vlkt" command appends a voice by writing
+ * tail->next and voice->prev. Appending an already linked voice makes a
+ * cycle, so the mixer never reaches another SDK wait or releases a buffer.
+ * Only undo that exact pair of writes. All other links must agree. */
+typedef struct { uint32_t tag, size; uint64_t next, prev; } VoiceLinks;
+static int audio_heap_read(uint64_t addr, void *out, size_t size) {
+    extern uint8_t *g_win1;
+    extern uint64_t g_wn1;
+    if (!g_win1 || (addr & 7) || g_wn1 < size ||
+        addr - (uintptr_t)g_win1 > g_wn1 - size) return 0;
+    SIZE_T got;
+    return ReadProcessMemory(GetCurrentProcess(), (void *)(uintptr_t)addr, out, size, &got)
+        && got == size;
+}
+static int voice_links(uint64_t addr, VoiceLinks *out) {
+    return audio_heap_read(addr, out, sizeof *out) && out->tag == 0x4f56534e; /* NSVO */
+}
+/* Earlier in the mixer, the queue step walks 18 active groups and moves
+ * finished objects onto a shared list. These links are distinct from NSVO.
+ * The recursive mutex protects the group being visited and the shared list.
+ * Only repair a closed duplicate append with consistent ownership and a
+ * single overwritten predecessor. Never truncate a list on a read failure. */
+enum { MIX_GROUPS = 18, GROUP_FIRST = 40, SOUND_NEXT = 24, VOICE_NEXT = 8 };
+typedef struct { uint64_t next, prev, unused, owner; } SoundLinks;
+static int repair_audio_cycle(uint64_t head, uint64_t node, unsigned next_offset) {
+    uint64_t prev = next_offset == VOICE_NEXT ? head : 0;
+    uint64_t duplicate = 0, before = 0, tail = 0;
+    for (int n = 0; node && n < 4096; n++) {
+        uint64_t next, back;
+        if (node == head) return 0;
+        if (next_offset == VOICE_NEXT) {
+            VoiceLinks link;
+            if (!voice_links(node, &link) || link.size < 312) return 0;
+            static int reported;
+            if (!reported) {
+                reported = 1;
+                if (getenv("SSBU_AUDIO_LOG")) printf("nn::audio: checking active mixer voices after rollback\n");
+            }
+            next = link.next;
+            back = link.prev;
+        } else {
+            SoundLinks link;
+            if (node > UINT64_MAX - SOUND_NEXT ||
+                !audio_heap_read(node + SOUND_NEXT, &link, sizeof link) || link.owner != head) return 0;
+            next = link.next;
+            back = link.prev;
+        }
+        if (back != prev) {
+            if (duplicate || !back) return 0;
+            duplicate = node;
+            before = prev;
+            tail = back;
+        }
+        if (node == tail && next == duplicate) {
+            wr64(tail + next_offset, 0);
+            wr64(duplicate + next_offset + 8, before);
+            return 1;
+        }
+        prev = node;
+        node = next;
+    }
+    return 0;
+}
+static int repair_voice_cycle(uint64_t head) {
+    VoiceLinks link;
+    if (!voice_links(head, &link) || link.size || link.prev) return 0;
+    return repair_audio_cycle(head, link.next, VOICE_NEXT);
+}
+static int repair_group_cycle(uint64_t group) {
+    uint64_t first;
+    if (!group || group > UINT64_MAX - GROUP_FIRST ||
+        !audio_heap_read(group + GROUP_FIRST, &first, sizeof first)) return 0;
+    return repair_audio_cycle(group, first, SOUND_NEXT);
+}
+static int g_check_voices;
+static unsigned g_group_checks;
+void nnaudio_group_locked(uint64_t group) {
+    if (group >= MIX_GROUPS || !__atomic_load_n(&g_group_checks, __ATOMIC_ACQUIRE)) return;
+    /* One inspection per group on the first mixer pass after replay. The
+     * shared list must be safe before the first group appends to it. */
+    unsigned bit = 1u << group;
+    if (!(__atomic_fetch_and(&g_group_checks, ~bit, __ATOMIC_ACQ_REL) & bit)) return;
+    if (!group && repair_group_cycle(rd64(GA(0x7106dd4428ULL))))
+        printf("nn::audio: removed a duplicate retired sound link after rollback\n");
+    if (repair_group_cycle(rd64(GA(0x7106dd4448ULL) + group * 8)))
+        printf("nn::audio: removed a duplicate sound link in group %u after rollback\n", (unsigned)group);
+}
+void nnaudio_before_mix(void) {
+    if (!__atomic_load_n(&g_check_voices, __ATOMIC_ACQUIRE)) return;
+    if (repair_voice_cycle(rd64(GA(0x7106dd47d8ULL)))) {
+        printf("nn::audio: removed a duplicate voice link after rollback\n");
+        fflush(stdout);
+    }
+}
+#endif
 void nnaudio_gate(int on) {
     EnterCriticalSection(&g_lock);
     LONG was = g_credit;
     if ((was >= 0) == (on != 0)) { LeaveCriticalSection(&g_lock); return; }
     g_credit = on ? 0 : -1;
     g_replaying = 0;
+#ifdef __linux__
+    __atomic_store_n(&g_check_voices, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_group_checks, 0, __ATOMIC_RELEASE);
+#endif
     g_grant_at = now_ticks();
     uint64_t ev = g_event;
     LeaveCriticalSection(&g_lock);
@@ -468,12 +569,29 @@ void nnaudio_gate(int on) {
 /* Called with the mixer parked, before releasing a restored snapshot.
  * Neither old credits nor the stall timeout should feed speculative passes. */
 void nnaudio_replay(int on) {
+#ifdef __linux__
+    uint64_t wake = 0;
+#endif
     EnterCriticalSection(&g_lock);
     if (g_credit >= 0) {
+#ifdef __linux__
+        if (on) __atomic_store_n(&g_check_voices, 1, __ATOMIC_RELEASE);
+        else if (g_replaying) {
+            /* The last replay pass can skip capture. Give the mixer its
+             * normal turn exactly once when the real timeline resumes. */
+            __atomic_store_n(&g_group_checks, (1u << MIX_GROUPS) - 1, __ATOMIC_RELEASE);
+            g_credit = 2;
+            g_grant_at = now_ticks();
+            wake = g_event;
+        }
+#endif
         g_replaying = on;
         if (on) g_credit = 0;
     }
     LeaveCriticalSection(&g_lock);
+#ifdef __linux__
+    if (wake) os_signal_event(wake);
+#endif
 }
 void nnaudio_grant(int n) {                               /* snapshot_ring.c, after a capture of a real pass */
     EnterCriticalSection(&g_lock);

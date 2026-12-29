@@ -133,6 +133,10 @@ static const uint64_t g_code_13_0_5[][2] = {         /* 13.0.4 -> 13.0.5 offsets
     {0x392e590, 0x392eb40},     /* free_default (the game's free) */
     {0x392e8a0, 0x392ee50},     /* jemalloc malloc_size (rb_learned.c) */
     {0x3963010, 0x39635c0},     /* sound engine command queue step (debug_mode.c, the audio pump), 5,540 bytes in both */
+#ifdef __linux__
+    {0x3964044, 0x39645f4},     /* recursive lock return before each sound group, +0x1034 inside the matched queue step */
+    {0x3988390, 0x3988940},     /* mixer after voice commands, traced GetSystemTick LR on 13.0.5, local text delta +0x5b0 */
+#endif
     {0x39a3e70, 0x39a4420},     /* zstd: free stream (nvn_vk_store.c) */
     {0x39a4040, 0x39a45f0},     /* zstd: decompress stream (nvn_vk_store.c) */
     {0x39bfb30, 0x39c00e0}, /* raw copy of uncompressed files (loose_files.c) */
