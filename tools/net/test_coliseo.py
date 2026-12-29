@@ -168,6 +168,16 @@ class ColiseoTest(unittest.TestCase):
         self.fight()
         self.assertIn("misma casa", self.col.put(twin, 1, 100))
 
+    def test_old_copy_on_a_friends_pc_is_no_home(self):
+        """an older game (no PC id) with Caro's identity, run at Ana's: Ana's network is not Caro's home"""
+        key, nonce = b"\x0b" * 32, b"n" * 16
+        zoe, _ = self.ld.identify(b"Z" * 16, "Zoe", key=key, machine=bytes([11]) * 16, ip="10.0.77.5")
+        got, _ = self.ld.identify(b"Z" * 16, "Zoe", nonce=nonce, proof=LD.join_proof(key, nonce), ip="10.0.1.5")
+        self.assertEqual(got, zoe)
+        self.shop.give(zoe, 500)
+        self.fight()
+        self.assertIsNone(self.col.put(zoe, 1, 100))
+
     def test_late_and_favourite_get_less(self):
         col, t0 = self.col, self.total()
         caro, dani, eli, fito = (self.acc[n] for n in ("Caro", "Dani", "Eli", "Fito"))

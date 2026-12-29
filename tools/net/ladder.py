@@ -440,7 +440,11 @@ class Ladder:
             self.set_name(acc, want)
             cur = want
         self.db.execute("UPDATE players SET seen = ? WHERE id = ?", (self.now(), acc))
-        self.note_home(acc, net)
+        # (2026-12-29) an older game sends no PC id: a copy of a member's folder on a friend's PC joined as that member and the
+        # friend's network stayed as the member's home (no bets on the friend: "misma casa"). Not noted once the PC is known
+        pc = self.db.execute("SELECT machine FROM players WHERE id = ?", (acc,)).fetchone()[0]
+        if machine is not None or pc is None:
+            self.note_home(acc, net)
         self.db.commit()
         return acc, cur
 
