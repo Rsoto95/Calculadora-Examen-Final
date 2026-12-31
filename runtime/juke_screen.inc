@@ -170,6 +170,18 @@ static void jk_mine_scan(void) {
     g_jk_mine_at = ImGui::GetTime();
 }
 static JkMine g_jk_up_job;
+/* (2026-12-31, Pirri: no song could be sent any more) a song marked read-only in Windows made sending.mp3 read-only too: it was
+ * not deleted, and every song after it failed (access denied), with nothing on screen or in the log */
+static void jk_tmp_gone(const char *tmp) {
+#ifdef _WIN32
+    SetFileAttributesA(tmp, FILE_ATTRIBUTE_NORMAL);
+#endif
+    remove(tmp);
+}
+static void jk_unread(const char *name, DWORD err) {     /* a song that could not be copied: said on screen and in the log */
+    snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "That file could not be read (error %lu): copy it to the desktop and try again", (unsigned long)err);
+    printf("menu: rocola: \"%s\" could not be copied (error %lu)\n", name, (unsigned long)err); fflush(stdout);
+}
 static int g_jk_coins = -1;                             /* SotoCoins free to spend (-1: not known) */
 static int jk_can_pay(void) { return g_jk.my_place || g_jk_coins < 0 || g_jk_coins >= 1; }
 /* one song to the club: `tmp` (a copy with a plain name: the file's own may have any letters) -> its club number, 0 when
@@ -206,8 +218,9 @@ static DWORD WINAPI jk_up_thread(LPVOID a) {
     snprintf(tmp, sizeof tmp, "%s/sending.mp3", d);
     const char *base = strrchr(m.file, '/'); base = base ? base + 1 : m.file;
     uint32_t id = 0;
-    if (CopyFileA(m.file, tmp, FALSE)) { id = jk_send(tmp, m.title, m.size, base); remove(tmp); }
-    else snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "That file could not be read");
+    jk_tmp_gone(tmp);
+    if (CopyFileA(m.file, tmp, FALSE)) { id = jk_send(tmp, m.title, m.size, base); jk_tmp_gone(tmp); }
+    else jk_unread(m.shown, GetLastError());
     if (id) jk_sent_queue(id, m.title, 1);
     g_jk_up_t = ImGui::GetTime();
     g_jk_mine_at = -100;                                 /* (scanned again: its club number) */
@@ -272,6 +285,7 @@ static DWORD WINAPI jk_pick_thread(LPVOID a) {
     for (int i = 0; i < n; i++) {
         char base[MAX_PATH], shown[MAX_PATH * 2], title[64];
         int ok = 0;
+        jk_tmp_gone(tmp);
 #ifdef _WIN32
         const wchar_t *wb = wcsrchr(wpaths[i], L'\\'); wb = wb ? wb + 1 : wpaths[i];
         WideCharToMultiByte(CP_ACP, 0, wb, -1, base, sizeof base, NULL, NULL);
@@ -289,15 +303,15 @@ static DWORD WINAPI jk_pick_thread(LPVOID a) {
         if (strcmp(dest, paths[i])) CopyFileA(paths[i], dest, FALSE);
         ok = CopyFileA(paths[i], tmp, FALSE);
 #endif
-        if (!ok) continue;
+        if (!ok) { jk_unread(shown, GetLastError()); continue; }
         FILE *f = fopen(tmp, "rb"); long size = 0;
         if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fclose(f); }
-        if (size > (15l << 20)) { big++; remove(tmp); continue; }
+        if (size > (15l << 20)) { big++; jk_tmp_gone(tmp); printf("menu: rocola: \"%s\" is too big (%ld bytes)\n", shown, size); fflush(stdout); continue; }
         jk_mp3_title(tmp, shown, title, sizeof title);
         if (n > 1) snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Sending %d of %d: %s...", i + 1, n, title);
         else snprintf(g_jk_up_msg, sizeof g_jk_up_msg, "Sending %s to the club...", title);
         uint32_t id = jk_send(tmp, title, size, base);
-        remove(tmp);
+        jk_tmp_gone(tmp);
         if (id) { sent++; if (!first) { first = id; snprintf(first_title, sizeof first_title, "%s", title); } }
     }
     if (first) jk_sent_queue(first, first_title, sent);

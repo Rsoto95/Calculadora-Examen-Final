@@ -1436,9 +1436,10 @@ static int hs_auto_delay(int dm, int dp, uint64_t waited_ms) {
     }
     if (dm > 0 && dp > 0) return dm > dp ? dm : dp;
     int n; long mid = rtt_mid_us(&n);
-    {   int net_rb_direct_gen(void), net_relay_sending(void), net_relay_preferred(void); unsigned long long net_rb_path_since_ms(void);
+    {   int net_rb_direct_gen(void), net_relay_sending(void), net_relay_preferred(void), net_relay_in_use(void); unsigned long long net_rb_path_since_ms(void);
         if (net_rb_direct_gen() != g_rttr_gen) n = 0;   /* (the round trips kept are the old path's: dropped at the next answer) */
-        if (auto_delay_wait(n, waited_ms, !g_loop && rb_direct_now(), net_relay_sending() && !net_relay_preferred(), net_rb_path_since_ms())) return -1; }
+        int dir = !g_loop && rb_direct_now();
+        if (auto_delay_wait(n, waited_ms, dir || (!g_loop && net_relay_in_use()), dir && net_relay_sending() && !net_relay_preferred(), net_rb_path_since_ms())) return -1; }
     if (n < 3 && waited_ms < 6000) return -1;           /* (2026-11-30) the lobby's round trips were just dropped: a few of the direct path first */
     /* (2026-11-22) the direct path usually answers within a second: its round trips, not the lobby's. (2026-11-28, owner:
      * "rollback but at 7 frames of delay and our ping was very low") against Laslowoomy the first path did not answer, the
@@ -1449,7 +1450,12 @@ static int hs_auto_delay(int dm, int dp, uint64_t waited_ms) {
       if (!g_loop && !rb_direct_now() && waited_ms < wait_direct) return -1; }
     /* (2026-12-02, owner: a fight is direct or through the relay, never through the lobby) without a direct path the fight
      * goes through the relay: the delay from its round trip, not from the pings that went through the lobby meanwhile */
-    { int net_relay_path_rtt_ms(void); int rr = net_relay_path_rtt_ms();
+    /* (2026-12-31, Siyei vs N7: 79 ms -> 4, the fight at 52 ms) that round trip is the sum of each game's ONE latest ping to
+     * the relay: a late one gave a frame too many (15 of 100 fights through the relay in a day). Once the match's own messages
+     * go through the relay both ways (net_relay.c counts a path change then: the round trips start over), ten of them
+     * decide instead */
+    { int net_relay_path_rtt_ms(void), net_relay_in_use(void); int rr = net_relay_path_rtt_ms();
+      if (!g_loop && !rb_direct_now() && n >= 10 && net_relay_in_use()) rr = -1;
       if (!g_loop && !rb_direct_now() && rr > 0) { mid = (long)rr * 1000; if (!n) n = 1; }
       /* (2026-12-09) an owner's match sent through the relay on purpose (the direct path jitters): its round trip, or the
        * measured one when that is longer (the first pings may still have gone the direct way) */
@@ -1936,6 +1942,8 @@ void rbn_put_mismatch(int m) { rb_input_put_mismatch(m); if (m) g_stat_mis--; } 
  * SSBU_RB_NET_RAISE=0: neither. */
 static long long g_ask_win0_f, g_ask_win0_mis, g_ask_last_f = -100000, g_raise_last_f = -100000; static int g_asks, g_raises, g_peer_ask_prev = 1;
 static int g_base_delay = -1;                           /* (2026-12-11) the delay this match started with (the floor of a lowering) */
+static int g_low_min;                                   /* (2026-12-31) auto_delay_floor's low */
+static int own_auto(void) { return (g_delay_cfg >= 0 ? g_delay_cfg : gfx_input_delay()) <= 0; }      /* this player's own setting (F1) is Auto */
 static long long g_peer_ask_f = -100000;                /* (2026-12-18) the newest frame the other game's ask (0x40) was seen on */
 static void spike_end(long long cur) {
     if (!g_spk.on) return;
@@ -1967,7 +1975,9 @@ static void delay_adjust(long long cur) {
      *     49 ms at delay 2: ~25 ms to spare at 3) it stays raised, as the owner wanted.
      *   - LOWER: a raised delay whose other game (0x10: a game of this kind) stopped holding it goes down by one, 5 s after the
      *     last change at the earliest, at a frame where the local pad is the same as the frame before (input_history.c: the
-     *     one pad dropped is a copy: nothing pressed is lost). */
+     *     one pad dropped is a copy: nothing pressed is lost).
+     *     (2026-12-31) down to the delay the match started with, and on Auto further, to the table's for the round trip of now
+     *     (auto_delay_floor): a match that started too high played too high to its end. */
     static int cap = -1, ask_mis, calm_f;
     if (cap < 0) { const char *e = getenv("SSBU_RB_NET_RAISE_MAX"); cap = e && *e ? atoi(e) : 3; if (cap < 0) cap = 0;
                    e = getenv("SSBU_RB_NET_ASK_MIS"); ask_mis = e && atoi(e) > 0 ? atoi(e) : 4;
@@ -2007,10 +2017,12 @@ static void delay_adjust(long long cur) {
     /* (2026-11-30) never in the first 4 s: a real ask comes after 300 frames, and a 2defedc game sends the bit at its start */
     if (ask && !g_peer_ask_prev && cur >= 240 && g_delay - g_base_delay < cap && cur - g_raise_last_f >= (g_delay > g_base_delay ? 300 : 60)) {
         int was = g_delay; g_raises++; g_raise_last_f = cur; g_delay++; rb_input_raise_delay(g_delay);
+        if (was < g_base_delay) g_low_min = g_delay;     /* (2026-12-31) taken back too far: not again in this match */
         printf("[rbnet] frame %lld: the other game got this game's pads late: input delay %d -> %d frames (at most %d above this match's %d)\n", cur, was, g_delay, cap, g_base_delay); fflush(stdout);
     }
     g_peer_ask_prev = ask;
-    if (g_delay > g_base_delay && peer_new && !(g_peer_mode & 0x20) && cur - g_raise_last_f >= 300) {
+    int low; { int n; long mid = rtt_mid_us(&n); low = auto_delay_floor(g_base_delay, mid, n, own_auto() && !g_lockstep && !peer_lockstep(), g_low_min); }
+    if (g_delay > low && peer_new && !(g_peer_mode & 0x20) && cur - g_raise_last_f >= 300) {
         if (rb_input_delay() < g_delay) {               /* taken at a frame whose pad repeats the one before */
             printf("[rbnet] frame %lld: the other player's game says this game's pads come with a frame to spare for %d s: input delay %d -> %d frames (no pad lost: it was a copy)\n", cur, calm_f / 60, g_delay, rb_input_delay()); fflush(stdout);
             g_delay = rb_input_delay(); g_raise_last_f = cur;
@@ -2178,7 +2190,7 @@ void rbn_match_reset(void) {
     { void nnaudio_egg(int on, uint32_t match_id); nnaudio_egg(0, 0); }      /* (2026-12-08) the easter egg's song ends with its match */
     g_started = 0; g_peer_started = 0; g_f0 = 0; InterlockedExchange(&g_peer_mode, -1); g_peer_ack = 0; g_sent_newest = 0;
     if (g_spk.on) spike_end(0);                        /* (2026-12-11) a spike still open at the match's end: its line */
-    g_base_delay = -1; InterlockedExchange(&g_hold, 0);
+    g_base_delay = -1; g_low_min = 0; InterlockedExchange(&g_hold, 0);
     g_stat_pred = g_stat_padget = g_stat_mis = 0; g_ts_n = 0; g_ts_extra = 0; g_ts_left = 0; lt_reset();
     g_ask_until = 0; g_ask_win0_f = g_ask_win0_mis = 0; g_ask_last_f = g_raise_last_f = g_peer_ask_f = -100000; g_asks = g_raises = 0; g_peer_ask_prev = 1;
     g_hacc = 0xcbf29ce484222325ull; g_hlines = 0; g_lacc_n = 0;
@@ -2210,7 +2222,7 @@ void rbn_report(FILE *o, long long frames) {
     if (g_hlog) fflush(g_hlog);
     fprintf(o, "[rbnet] report (match %d, id %08x): %lld frames; delay %d; round trip mean %.1f ms (best %.1f, %lld samples); clock offset estimate %.1f ms, time-sync corrections %lld\n",
             g_match_n, g_match_id, frames, g_delay, g_rtt_n ? g_rtt_sum / g_rtt_n / 1000.0 : -1.0, g_rtt_min_us > 0 ? g_rtt_min_us / 1000.0 : -1.0, g_rtt_n, rb_ts_offset() / 1000.0, g_ts_n);
-    {   int base = g_base_delay > 0 ? g_base_delay : g_delay, end = g_delay > base + (g_asks ? 1 : 0) ? g_delay : base + (g_asks ? 1 : 0);
+    {   int base = g_base_delay > 0 ? g_base_delay : g_delay, low = g_delay < base ? g_delay : base, end = g_delay > low + (g_asks ? 1 : 0) ? g_delay : low + (g_asks ? 1 : 0);      /* (2026-12-31: under base when the calm took it there) */
         static uint32_t kept_id;                        /* (the report is asked for more than once: the raises count once) */
         if (g_hs_opp[0] && !g_spec && kept_id != g_match_id) { kept_id = g_match_id; g_keep_extra = auto_delay_extra(strcmp(g_keep_opp, g_hs_opp) ? 0 : g_keep_extra, base, end); snprintf(g_keep_opp, sizeof g_keep_opp, "%s", g_hs_opp); g_keep_delay = end > 7 ? 7 : end; } }
     if (g_asks || g_raises) fprintf(o, "[rbnet] report: in-match delay: asked the other game for one more frame %d time(s); raised this game's delay %d time(s) (delay at the end %d)\n", g_asks, g_raises, g_delay);

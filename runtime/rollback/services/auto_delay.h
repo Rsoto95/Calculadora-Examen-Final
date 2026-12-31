@@ -37,6 +37,15 @@ static int auto_delay_next(int measured, int *last, int extra, int end, int *why
     if (b > a) { a = b; *why = AD_RAISED; }
     return a;
 }
+/* (2026-12-31, owner: "no hay problema que el delay baje enmedio de la pelea") how low the calm may take this game's delay in a
+ * match that started with `base`: on Auto down to the table's for the round trip measured now (2 ms from a line: the higher
+ * row), else base. low: not under this one (a frame taken back too far was raised again in this match; 0 = none) */
+static int auto_delay_floor(int base, long mid_us, int n, int is_auto, int low) {
+    if (!is_auto || n < 10 || mid_us <= 0) return base;
+    int t = delay_for_rtt(mid_us + 2000);
+    if (t < low) t = low;
+    return t < base ? t : base;
+}
 /* at a match's end: before: extra of the games before it against the same opponent (0: another one) */
 static int auto_delay_extra(int before, int start, int end) {
     int e = before + (end > start ? end - start : 0);

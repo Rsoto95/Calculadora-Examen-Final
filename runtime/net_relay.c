@@ -1478,6 +1478,8 @@ static void relay_rx(const uint8_t *b, int n) {         /* (client thread) a dat
     if (b[3] != T_RLY_DATA || n <= 16 || !g_joined) return;
     uint32_t from = g32(b + 8), to = g32(b + 12);
     if (to != g_ip || !from || from != g_rb_match_peer) return;
+    /* (2026-12-31) the opponent's messages begin to come this way: the round trips until now came back another way (net_session.c) */
+    if (g_relay_used && !(g_relay_data_rx_ms && ms_now() - (uint64_t)g_relay_data_rx_ms < 1500)) rb_path_changed();
     InterlockedIncrement64(&g_relay_rx); InterlockedExchange64(&g_relay_data_rx_ms, (LONG64)ms_now());
     g_rb_peer = from;
     rbn_rx_one(b + 16, n - 16, 0);
@@ -1491,6 +1493,7 @@ int net_relay_in_use(void) { return g_relay_used && g_relay_data_rx_ms && ms_now
 static int same_net24(uint32_t a, uint32_t b) { return (ntohl(a) >> 8) == (ntohl(b) >> 8); }
 static void rbd_rx(const uint8_t *b, int n, const struct sockaddr_in *from) {      /* (client thread) RB_DIRECT */
     if (n <= 8 || !g_joined) return;
+    { static int off = -1; if (off < 0) { const char *e = getenv("SSBU_NET_SIM_NODIRECT"); off = e && e[0] == '1'; } if (off) return; }      /* TEST SWITCH: no direct path ever answers (the relay, on one PC) */
     AcquireSRWLockShared(&g_rbd_lock);
     int ok = g_rbd_at.sin_port && from->sin_addr.s_addr == g_rbd_at.sin_addr.s_addr && g32(b + 4) == g_rbd_peer && g_rbd_peer == g_rb_match_peer;
     int moved = !ok && g_rbd_at.sin_port && same_net24(from->sin_addr.s_addr, g_rbd_at.sin_addr.s_addr) && g32(b + 4) == g_rbd_peer && g_rbd_peer == g_rb_match_peer;
