@@ -283,7 +283,7 @@ except (ImportError, OSError):
     replays_mod = None
 
 PROTO = 1
-LOBBY_VERSION = "3.28"
+LOBBY_VERSION = "3.29"
 (JOIN, WELCOME, REJECT, PING, PONG, DATA, LEAVE, LIST, LISTING, LIST_END,
  PEERS, PUNCH, DIRECT, BCAST) = range(1, 15)
 RB = 16          # online rollback messages between two games (recomp-study/net_relay.c T_RB, rb_net.c)
@@ -509,6 +509,7 @@ HOUSE_LOGO = 78
 # 3.26 (2026-12-27): to invite: 10 ranked, an elo and a week since the first one; no days of play asked (shop.py).
 # 3.27 (2026-12-27): no limit of invitation links (shop.py).
 # 3.28 (2026-12-29): an older game without a PC id no longer leaves its network as the account's home (ladder.py).
+# 3.29 (2026-12-31): a planned season starts by itself at its time, everyone at one rating (ladder.py plan_season).
 HOUSE_DOOR = (128, 411)       # (the place "soon1" of hall_town.map: where an older game sees someone that is in a house)
 T_CHAT_KEEP = 8
 # (2.9, 2026-12-06) the RESULT flags a cut game's culprit is read from (runtime net_stats.h NET_LADDER_F_*)
@@ -8075,6 +8076,7 @@ def main():
         lobby.say("status endpoint on http://%s:%d/status%s" % (srv.server_address[:2] + (" (ladder: /ladder)" if ladder is not None else "",)))
     last_sweep = last_stats = last_walk = last_voice = time.monotonic()
     last_decay = last_sweep - 3600.0            # (2026-12-03) ladder.py decay (rule 1): at the start, then every hour
+    last_season = last_sweep - 10.0             # 3.29: ladder.py season_due, before the first decay
     while True:
         r, _, _ = select.select([sock], [], [], 0.05)      # (3.6: 0.2 before; the map's walkers go out every WALK_EVERY s)
         now = time.monotonic()
@@ -8104,6 +8106,14 @@ def main():
         if now - last_sweep >= 1.0:
             last_sweep = now
             lobby.sweep(now)
+        if lobby.ladder is not None and now - last_season >= 10.0:      # 3.29: a planned season starts at its time
+            last_season = now
+            try:
+                name = lobby.ladder.season_due(o.ladder_db + time.strftime(".before-season-%Y%m%d", time.gmtime()))
+                if name:
+                    lobby.say("ranked: season %s started: everyone at %d points, placement again" % (name, lobby.ladder.start_rating()))
+            except Exception as e:  # never stops the lobby
+                lobby.say("ranked: the planned season did not start: %r" % (e,))
         if lobby.ladder is not None and now - last_decay >= 3600.0:
             last_decay = now
             try:

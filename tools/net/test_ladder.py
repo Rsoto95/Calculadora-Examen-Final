@@ -619,6 +619,50 @@ class LadderTest(unittest.TestCase):
         self.assertEqual(self.ld.standing(self.a)["rank"], LD.T_PLACEMENT)
         self.assertEqual(self.ld.history("Roberto")["seasons"][0]["rank_name"], "Platino II")
 
+    def test_planned_season(self):
+        self.counted(self.a, [os.urandom(16) for _ in range(LD.PLACEMENT_GAMES)])
+        self.set_rating(self.a, 1700)
+        self.set_rating(self.b, 900)
+        self.ld.update_rank(self.a)
+        self.ld.db.commit()
+        old, bak = self.ld.season(), os.path.join(self.dir.name, "before.db")
+        self.ld.plan_season("Vieja", self.clock() + 50, 1300)
+        self.ld.plan_season("Temporada 2", self.clock() + 100, 1400)          # (replaces the one not done)
+        self.assertIsNone(self.ld.season_due(bak))
+        self.assertEqual(self.ld.season(), old)
+        self.assertFalse(os.path.exists(bak))
+        self.clock.t += 101
+        self.assertEqual(self.ld.season_due(bak), "Temporada 2")
+        self.assertEqual(self.ld.season_name(), "Temporada 2")
+        self.assertEqual([r[0] for r in self.ld.db.execute("SELECT rating FROM players")], [1400.0, 1400.0])
+        self.assertEqual({r[0] for r in self.ld.db.execute("SELECT rd FROM players")}, {LD.RD0})
+        self.assertEqual(self.ld.standing(self.a)["rank"], LD.T_PLACEMENT)
+        self.assertEqual(self.ld.history("Roberto")["seasons"][0]["rank_name"], "Platino II")
+        old_db = LD.sqlite3.connect(bak)
+        self.assertEqual(old_db.execute("SELECT rating FROM players WHERE id = ?", (self.a,)).fetchone()[0], 1700)
+        old_db.close()
+        self.play(77)                                                          # once only: ratings move and stay moved
+        self.clock.t += 9999
+        moved = self.ld.player(self.a)[1]
+        self.assertGreater(moved, 1400)
+        self.assertIsNone(self.ld.season_due(bak))
+        self.assertEqual(self.ld.player(self.a)[1], moved)
+        self.ld.open_signup = True                                             # a newcomer starts where the others did
+        c = os.urandom(16)
+        self.ld.identify(c, "Nuevo", key=os.urandom(32))
+        self.assertEqual(self.ld.player(c)[1], 1400)
+
+    def test_planned_season_is_all_or_nothing(self):
+        self.set_rating(self.a, 1700)
+        self.ld.db.commit()
+        self.ld.plan_season("Temporada 2", self.clock(), 1400)
+        self.ld.db.execute("CREATE TRIGGER x BEFORE UPDATE OF done ON season_plan BEGIN SELECT RAISE(ABORT, 'no'); END")
+        name = self.ld.season_name()
+        self.assertRaises(LD.sqlite3.Error, self.ld.season_due)
+        self.assertEqual((self.ld.season_name(), self.ld.player(self.a)[1]), (name, 1700))
+        self.ld.db.execute("DROP TRIGGER x")
+        self.assertEqual(self.ld.season_due(), "Temporada 2")
+
     # identity (2026-12-01): the account is the PC
     def test_the_account_is_the_pc(self):
         pc1, pc2 = b"\x01" * 16, b"\x02" * 16

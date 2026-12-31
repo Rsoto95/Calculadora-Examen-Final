@@ -31,7 +31,7 @@ RANKS (the code the game is told, u8): 0 none (no account), 1 placement (fewer t
 season), 2 .. 19 Hierro III .. Diamante I (each rank RANK_STEP * 3 wide, three divisions), 20 Maestro (MAESTRO_AT), 21 Gran
 Maestro (GRAN_MAESTRO_AT; 2026-12-01: it came in between, Leyenda was 21 before and no season had ended), 22 Leyenda (the
 #1 of the table, at least Gran Maestro: 2026-12-03, owner: every rank first; it was Diamante). A player drops a division only RANK_HYSTERESIS below its line. Seasons: new_season()
-keeps each player's final rank and pulls every rating halfway back to 1500.
+keeps each player's final rank and pulls every rating halfway back to 1500, or puts everyone at one rating (plan_season).
 
 Python 3.8+, standard library only (sqlite3). No game content."""
 import hashlib
@@ -265,11 +265,13 @@ CREATE TABLE IF NOT EXISTS aliases (id BLOB PRIMARY KEY, key BLOB NOT NULL, acco
 CREATE TABLE IF NOT EXISTS names (account BLOB NOT NULL, name TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS homes (account BLOB NOT NULL, net BLOB NOT NULL, seen REAL NOT NULL, PRIMARY KEY (account, net));
 CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS season_plan (id INTEGER PRIMARY KEY, name TEXT NOT NULL, at REAL NOT NULL, rating REAL, done REAL);
 CREATE TABLE IF NOT EXISTS season_results (season INTEGER NOT NULL, account BLOB NOT NULL, rank INTEGER NOT NULL,
     rating REAL NOT NULL, place INTEGER NOT NULL, PRIMARY KEY (season, account));
 """
 # (2026-12-01) columns added to a database of an older lobby
 ADD_COLUMNS = (
+    ("seasons", "start_rating", "REAL"),   # (2026-12-31) what every account began the season with, new ones too (NULL: RATING0)
     ("players", "banned", "INTEGER NOT NULL DEFAULT 0"), ("sets", "tid", "INTEGER"), ("players", "machine", "BLOB"),
     ("players", "rank", "INTEGER NOT NULL DEFAULT 1"), ("players", "played", "REAL"), ("players", "seen", "REAL"),
     ("games", "season", "INTEGER"), ("games", "p1", "BLOB"), ("games", "p2", "BLOB"),
@@ -316,6 +318,11 @@ class Ladder:
 
     def season(self):
         return self.db.execute("SELECT id FROM seasons WHERE ended IS NULL ORDER BY id DESC").fetchone()[0]
+
+    def start_rating(self):
+        """the rating a new account begins with: the season's (new_season), else RATING0"""
+        row = self.db.execute("SELECT start_rating FROM seasons WHERE ended IS NULL ORDER BY id DESC").fetchone()
+        return row[0] if row is not None and row[0] is not None else RATING0
 
     def season_name(self):
         return self.db.execute("SELECT name FROM seasons WHERE ended IS NULL ORDER BY id DESC").fetchone()[0]
@@ -423,7 +430,7 @@ class Ladder:
                 if self.db.execute("SELECT 1 FROM players WHERE name = ?", (nm,)).fetchone():
                     return None, "name taken"
                 self.db.execute("INSERT INTO players (id, key, name, rating, rd, vol, created, machine, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                                (pid, key, nm, RATING0, RD0, VOL0, self.now(), machine, T_PLACEMENT))
+                                (pid, key, nm, self.start_rating(), RD0, VOL0, self.now(), machine, T_PLACEMENT))
                 if inv is not None:
                     self.db.execute("UPDATE invites SET used_by = ? WHERE code = ?", (pid, invite))
                 if club is not None:
@@ -1059,23 +1066,65 @@ class Ladder:
         return None
 
     # ---- seasons
-    def new_season(self, name):
+    def plan_season(self, name, at, rating=None):
+        """(2026-12-31, owner: "todos vuelven a estar en 1400 ... deja ese job para que sea automatico") the next season:
+        `name` starts by itself at `at` (epoch s; the lobby asks season_due). It replaces a plan not done yet; name None:
+        only drops it."""
+        with self.db:
+            self.db.execute("DELETE FROM season_plan WHERE done IS NULL")
+            if name:
+                self.db.execute("INSERT INTO season_plan (name, at, rating) VALUES (?, ?, ?)", (name, float(at), rating))
+
+    def season_due(self, backup=None):
+        """starts the planned season once its time has come (a lobby that was down then: at its next start). backup: a file
+        for a copy of the database as it was before. Returns the season's name, or None (nothing to do)."""
+        row = self.db.execute("SELECT id, name, rating FROM season_plan WHERE done IS NULL AND at <= ? ORDER BY at LIMIT 1", (self.now(),)).fetchone()
+        if row is None:
+            return None
+        if backup and not os.path.exists(backup):
+            self.db.commit()
+            fd = os.open(backup, os.O_CREAT | os.O_WRONLY, 0o600)      # (it holds the accounts' keys)
+            os.close(fd)
+            dst = sqlite3.connect(backup)
+            try:
+                self.db.backup(dst)
+            finally:
+                dst.close()
+        self.new_season(row[1], row[2], row[0])
+        return row[1]
+
+    def new_season(self, name, rating=None, plan=None):
         """ends the season (each player's final rank and place kept) and starts `name`: every rating halfway back to
-        1500, the RD up to at least 200, placement again. Returns the new season's id."""
+        1500, the RD up to at least 200, placement again. With `rating`: everyone there, as a new account (RD0, VOL0), and
+        so the accounts made during the season. plan: the season_plan row this is. All or nothing. Returns the new
+        season's id."""
+        try:
+            return self._new_season(name, rating, plan)
+        except Exception:
+            self.db.rollback()
+            raise
+
+    def _new_season(self, name, rating, plan):
         old = self.season()
         lead = self.leader()
         place = 0
         for r in self.board():
-            pid, rating, code = r[0], r[2], r[8]
+            pid, final, code = r[0], r[2], r[8]
             if code < T_FIRST:
                 continue
             place += 1
             self.db.execute("INSERT OR REPLACE INTO season_results (season, account, rank, rating, place) VALUES (?, ?, ?, ?, ?)",
-                            (old, pid, T_LEYENDA if bytes(pid) == lead else code, rating, place))
+                            (old, pid, T_LEYENDA if bytes(pid) == lead else code, final, place))
         self.db.execute("UPDATE seasons SET ended = ? WHERE id = ?", (self.now(), old))
-        cur = self.db.execute("INSERT INTO seasons (name, started) VALUES (?, ?)", (name, self.now()))
-        self.db.execute("UPDATE players SET rating = 1500 + (rating - 1500) / 2, rd = MAX(rd, 200), rank = ?, decayed = 0, active = NULL", (T_PLACEMENT,))
+        cur = self.db.execute("INSERT INTO seasons (name, started, start_rating) VALUES (?, ?, ?)", (name, self.now(), rating))
+        if rating is not None:
+            self.db.execute("UPDATE players SET rating = ?, rd = ?, vol = ?, rank = ?, decayed = 0, active = NULL", (rating, RD0, VOL0, T_PLACEMENT))
+        else:
+            self.db.execute("UPDATE players SET rating = 1500 + (rating - 1500) / 2, rd = MAX(rd, 200), rank = ?, decayed = 0, active = NULL", (T_PLACEMENT,))
+        if plan is not None:
+            self.db.execute("UPDATE season_plan SET done = ? WHERE id = ?", (self.now(), plan))
         self.db.commit()
+        self._lead_at = None                             # (nobody leads yet)
         return cur.lastrowid
 
     # ---- sets (the ladder queue's matches and tournaments: a record of the set; each game was rated by itself)
