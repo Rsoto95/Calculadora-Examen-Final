@@ -1059,6 +1059,7 @@ static int rb_direct_now(void) {
     long long a, b, c, d; int dn = 0; net_rb_path_stats(&a, &b, &c, &d, &dn); return dn;
 }
 static long long g_jit_n, g_jit_spk; static long g_jit_min;      /* (2026-12-09) this match's round trips, those 30+ ms above its best one so far, that best (opp_path_learn) */
+static int g_rttr_gen;                                  /* (2026-12-31) the path (net_rb_direct_gen) g_rttr was measured on */
 static long g_rttr[RTTR]; static unsigned g_rttr_n;    /* (2026-11-03) the latest round trips (under g_rq_lock): their 75th percentile chooses the auto delay */
 #define TSQ 64
 static int32_t g_tsq[TSQ]; static int g_tsq_n;          /* clock-offset samples waiting for the main thread (under g_rq_lock) */
@@ -1312,17 +1313,23 @@ void rbn_rx(const uint8_t *p, int n) {
         if (rtt <= 0 || rtt >= 5000000) return;
         int dropped = 0;
         AcquireSRWLockExclusive(&g_rq_lock);
+        /* (2026-12-31) the match is straight now, and this answer still came another way (the other game follows the relay a
+         * moment longer): half a round trip of each path, not taken. Only just after the change: an opponent that never
+         * answers straight is measured the way it answers */
+        { int net_rb_rx_direct(void), net_relay_sending(void); unsigned long long net_rb_path_since_ms(void);
+          if (!g_started && net_rb_path_since_ms() < 2500 && !net_rb_rx_direct() && !net_relay_sending() && rb_direct_now()) { ReleaseSRWLockExclusive(&g_rq_lock); return; } }
         /* (2026-11-22) the direct path began to answer before the match: the round trips so far were the lobby's way, measured
          * again. (2026-11-30, owner: Fumino vs napky at delay 6-7 over a 4.5 ms path) the old check looked at "direct now", which
          * still said yes from the last match's direct messages, so the change was never seen and 183 ms through the lobby chose
          * the delay. Now: every DIRECT connection notice of net_relay.c counts, and a round trip whose ping left before the
-         * latest one is not taken (the first answers after the change still went out through the lobby: 183 ms). */
-        {   int net_rb_direct_gen(void); static int gen_seen; static uint64_t gen_at;
+         * latest one is not taken (the first answers after the change still went out through the lobby: 183 ms).
+         * (2026-12-31) the relay taken or left counts too. */
+        {   int net_rb_direct_gen(void); static uint64_t gen_at;
             int gen = net_rb_direct_gen();
-            if (gen != gen_seen) { gen_seen = gen; gen_at = now_us();
+            if (gen != g_rttr_gen) { g_rttr_gen = gen; gen_at = now_us();
                 if (!g_started && g_rttr_n) { dropped = (int)g_rttr_n; g_rtt_sum = 0; g_rtt_n = 0; g_rttr_n = 0; InterlockedExchange(&g_rtt_min_us, -1); } }
             if (!g_started && gen_at && m.echo_us < gen_at) { ReleaseSRWLockExclusive(&g_rq_lock);
-                if (dropped) { printf("[rbnet] round trip: the direct path answers now: %d round trip(s) measured through the lobby dropped, measured again\n", dropped); fflush(stdout); }
+                if (dropped) { printf("[rbnet] round trip: the path changed: %d round trip(s) of the old one dropped, measured again\n", dropped); fflush(stdout); }
                 return; } }
         InterlockedExchange(&g_rtt_us, rtt); if (g_rtt_min_us < 0 || rtt < g_rtt_min_us) InterlockedExchange(&g_rtt_min_us, rtt);
         g_rtt_sum += rtt; g_rtt_n++; g_rttr[g_rttr_n++ % RTTR] = rtt;
@@ -1337,7 +1344,7 @@ void rbn_rx(const uint8_t *p, int n) {
             g_tsq[g_tsq_n++] = (int32_t)off;
         }
         ReleaseSRWLockExclusive(&g_rq_lock);
-        if (dropped) { printf("[rbnet] round trip: the direct path answers now: %d round trip(s) measured through the lobby dropped, measured again (now %.1f ms)\n", dropped, rtt / 1000.0); fflush(stdout); }
+        if (dropped) { printf("[rbnet] round trip: the path changed: %d round trip(s) of the old one dropped, measured again (now %.1f ms)\n", dropped, rtt / 1000.0); fflush(stdout); }
         return;
     }
     lg_rx(p[0], 0);
@@ -1401,18 +1408,12 @@ static long rtt_p75_us(int *n) {
  * 6 or 7 on Auto). Delay 1 stays up to 9 ms, under the 70% (54-66%), by the owner's wish: there its rollbacks are of one
  * frame (3-5 a minute; of 3+ frames 0.7-1.5), and a pair it does not hold for starts its next game at 2 (g_keep_delay).
  * This replaces the formula above (one-way + 18 ms, never under 2), which was never published. */
-static int delay_for_rtt(long rtt_us) {
-    static const long cut_us[] = { 9500, 27500, 64500, 104500, 139500, 170500 };      /* (round trips are shown rounded: "up to 9 ms" is under 9.5) */
-    if (rtt_us <= 0) return 3;
-    int d = 1;
-    while (d < 7 && rtt_us > cut_us[d - 1]) d++;
-    return d;
-}
+#include "rollback/services/auto_delay.h"               /* delay_for_rtt and the rest of the arithmetic */
 /* (2026-12-19) the delay a match ENDED with, against whom: the next game against the same opponent starts with it (it
  * started again at the measured one, and every game of a set began with seconds of rollbacks until the raise came:
  * Poldo vs Kaine, 18 ms, 6 s of them in each game). Set by rbn_report; one more frame too when this game had to ask
  * the other one for it (its raise is not seen from here). */
-static char g_keep_opp[64]; static int g_keep_delay;
+static char g_keep_opp[64]; static int g_keep_delay, g_keep_extra;      /* (2026-12-31) extra: how many of its frames were raised (auto_delay.h) */
 /* (2026-11-05, owner: "the delay changes by itself, it does not feel good") the auto delay is measured on at least 10 round
  * trips (1 s; at most 3 s of waiting) and taken from their MIDDLE one (before: the highest of 3 taken during the stage's
  * loading: one spike of 103 ms at a 47 ms ping gave 5 instead of 3), and against the same opponent in this session it stays
@@ -1435,7 +1436,9 @@ static int hs_auto_delay(int dm, int dp, uint64_t waited_ms) {
     }
     if (dm > 0 && dp > 0) return dm > dp ? dm : dp;
     int n; long mid = rtt_mid_us(&n);
-    if (n < 10 && waited_ms < 3000) return -1;          /* (pings every 100 ms: about a second) */
+    {   int net_rb_direct_gen(void), net_relay_sending(void), net_relay_preferred(void); unsigned long long net_rb_path_since_ms(void);
+        if (net_rb_direct_gen() != g_rttr_gen) n = 0;   /* (the round trips kept are the old path's: dropped at the next answer) */
+        if (auto_delay_wait(n, waited_ms, !g_loop && rb_direct_now(), net_relay_sending() && !net_relay_preferred(), net_rb_path_since_ms())) return -1; }
     if (n < 3 && waited_ms < 6000) return -1;           /* (2026-11-30) the lobby's round trips were just dropped: a few of the direct path first */
     /* (2026-11-22) the direct path usually answers within a second: its round trips, not the lobby's. (2026-11-28, owner:
      * "rollback but at 7 frames of delay and our ping was very low") against Laslowoomy the first path did not answer, the
@@ -1453,16 +1456,16 @@ static int hs_auto_delay(int dm, int dp, uint64_t waited_ms) {
       { int net_relay_preferred(void); if (!g_loop && net_relay_preferred() && rr > 0 && (long)rr * 1000 > mid) { mid = (long)rr * 1000; if (!n) n = 1; } } }
     int a = delay_for_rtt(n ? mid : -1), measured = a;
     static char last_opp[64]; static int last_a;
-    int kept = 0;
-    if (g_hs_opp[0] && last_a > 0 && !strcmp(last_opp, g_hs_opp) && abs(a - last_a) <= 1) { a = last_a; kept = 1; }
-    if (g_hs_opp[0] && !kept) { snprintf(last_opp, sizeof last_opp, "%s", g_hs_opp); last_a = a; }
-    int ended = 0;
-    if (g_hs_opp[0] && g_keep_delay > a && !strcmp(g_keep_opp, g_hs_opp) && g_keep_delay <= measured + 2) { a = g_keep_delay > 7 ? 7 : g_keep_delay; ended = 1; last_a = a; }
+    int why = AD_MEASURED;
+    if (g_hs_opp[0]) {
+        if (strcmp(last_opp, g_hs_opp)) { snprintf(last_opp, sizeof last_opp, "%s", g_hs_opp); last_a = 0; }
+        a = auto_delay_next(measured, &last_a, strcmp(g_keep_opp, g_hs_opp) ? 0 : g_keep_extra, g_keep_delay, &why);
+    }
     if (dm <= 0) dm = a;
     if (dp <= 0) dp = a;
     { static uint64_t said; if (GetTickCount64() - said > 2000) { said = GetTickCount64();
         printf("[rbnet] handshake: auto input delay %d (round trip %.1f ms, the middle of the latest %d; measured %d%s)\n", a, mid / 1000.0, n, measured,
-               ended ? ", the delay the last game against this opponent ended with" : kept ? ", the same opponent's delay kept" : ""); fflush(stdout); } }
+               why == AD_RAISED ? ", with what the last games against this opponent raised" : why == AD_KEPT ? ", the same opponent's delay kept" : ""); fflush(stdout); } }
     return dm > dp ? dm : dp;
 }
 /* a thread that pings the other player every 100 ms from the start (the delay is chosen from it when the match begins) */
@@ -2208,7 +2211,8 @@ void rbn_report(FILE *o, long long frames) {
     fprintf(o, "[rbnet] report (match %d, id %08x): %lld frames; delay %d; round trip mean %.1f ms (best %.1f, %lld samples); clock offset estimate %.1f ms, time-sync corrections %lld\n",
             g_match_n, g_match_id, frames, g_delay, g_rtt_n ? g_rtt_sum / g_rtt_n / 1000.0 : -1.0, g_rtt_min_us > 0 ? g_rtt_min_us / 1000.0 : -1.0, g_rtt_n, rb_ts_offset() / 1000.0, g_ts_n);
     {   int base = g_base_delay > 0 ? g_base_delay : g_delay, end = g_delay > base + (g_asks ? 1 : 0) ? g_delay : base + (g_asks ? 1 : 0);
-        if (g_hs_opp[0] && !g_spec) { snprintf(g_keep_opp, sizeof g_keep_opp, "%s", g_hs_opp); g_keep_delay = end > 7 ? 7 : end; } }
+        static uint32_t kept_id;                        /* (the report is asked for more than once: the raises count once) */
+        if (g_hs_opp[0] && !g_spec && kept_id != g_match_id) { kept_id = g_match_id; g_keep_extra = auto_delay_extra(strcmp(g_keep_opp, g_hs_opp) ? 0 : g_keep_extra, base, end); snprintf(g_keep_opp, sizeof g_keep_opp, "%s", g_hs_opp); g_keep_delay = end > 7 ? 7 : end; } }
     if (g_asks || g_raises) fprintf(o, "[rbnet] report: in-match delay: asked the other game for one more frame %d time(s); raised this game's delay %d time(s) (delay at the end %d)\n", g_asks, g_raises, g_delay);
     fprintf(o, "[rbnet] report: pads given %lld, predicted %lld (%.1f%%), mispredictions %lld; finalized frames %lld; checksums compared %lld, DESYNCS %lld (first %lld)\n",
             g_stat_padget, g_stat_pred, g_stat_padget ? 100.0 * g_stat_pred / g_stat_padget : 0.0, g_stat_mis, g_hfinal_upto, g_check_ok + g_desync, g_desync, g_desync_first);
